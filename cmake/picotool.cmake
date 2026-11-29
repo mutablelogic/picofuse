@@ -43,12 +43,15 @@ function(picofuse_install_picotool)
         set(_generator CMAKE_GENERATOR "Unix Makefiles")
     endif()
 
+    # Built each time, which its own build makes quick, as otherwise a new
+    # picotool, or SDK, in third_party isn't built once it's been built before
     include(ExternalProject)
     ExternalProject_Add(picotool
         SOURCE_DIR ${_source}
         BINARY_DIR ${_build}
         ${_generator}
         CMAKE_ARGS ${_args}
+        BUILD_ALWAYS TRUE
         INSTALL_COMMAND ""
     )
 

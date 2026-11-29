@@ -11,10 +11,10 @@
 // Precedence matches the Pico SDK's own board-config convention: a board
 // that defines PICO_DEFAULT_LED_PIN takes priority over the CYW43/WS2812
 // fallbacks (most non-W boards only ever define one of these anyway), and
-// PIMORONI_PRESTO is checked first since that board's "default LED" pin
-// is actually driven as a NeoPixel, not a plain GPIO.
+// PIMORONI_PRESTO is checked first: its LEDs are the seven NeoPixels behind
+// its display, and the pico-sdk's header gives their pin, but not how many.
 uint8_t hw_led_gpio_default(hw_led_type_t *out_type, uint8_t *out_count) {
-#if defined(PIMORONI_PRESTO) && defined(PICO_DEFAULT_LED_PIN)
+#if defined(PIMORONI_PRESTO) && defined(PICO_DEFAULT_WS2812_PIN)
   if (out_type != NULL) {
     *out_type = hw_led_type_neopixel;
   }
@@ -22,10 +22,10 @@ uint8_t hw_led_gpio_default(hw_led_type_t *out_type, uint8_t *out_count) {
 #ifdef PICO_DEFAULT_WS2812_NUM_PIXELS
     *out_count = (uint8_t)PICO_DEFAULT_WS2812_NUM_PIXELS;
 #else
-    *out_count = 1;
+    *out_count = 7;
 #endif
   }
-  return (uint8_t)PICO_DEFAULT_LED_PIN;
+  return (uint8_t)PICO_DEFAULT_WS2812_PIN;
 #elif defined(PICO_DEFAULT_LED_PIN)
   if (out_type != NULL) {
     *out_type = hw_led_type_gpio;

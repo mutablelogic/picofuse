@@ -20,7 +20,9 @@ extern "C" {
 typedef enum sys_stdio_t {
   /** @brief No standard input/output backend. */
   sys_stdio_none = 0,
-  /** @brief UART standard input/output backend. */
+  /** @brief UART standard input/output backend: on a Pico, the board's
+   * default UART, which is the default, or SEGGER RTT on a board which has no
+   * UART, such as a Pimoroni Presto. */
   sys_stdio_uart,
   /** @brief USB standard input/output backend: on a Pico, a CDC serial port,
    * unless it's built with PICOFUSE_USB, which has the USB controller for a

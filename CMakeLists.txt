@@ -5,9 +5,6 @@ if(DEFINED PICO_BOARD)
     set(PICO_SDK_PATH
         "${CMAKE_CURRENT_LIST_DIR}/third_party/pico-sdk"
         CACHE PATH "Path to the Pico SDK used for Pico builds")
-    # Point to the shared boards header directory
-    set(PICO_BOARD_HEADER_DIRS "${CMAKE_CURRENT_LIST_DIR}/include/boards")
-
     # Load the Pico SDK toolchain before project() selects compilers.
     include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
 endif()

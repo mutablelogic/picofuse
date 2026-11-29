@@ -40,7 +40,7 @@ function(picofuse_write_picosdk)
     # config_autogen.h includes the board header, and others, by absolute
     # path. Rewrite each relative to whichever include dir it came from, also
     # copying any that only exist in the project's own include/ (i.e. the
-    # board headers in include/boards).
+    # board headers a project of its own adds).
     set(_autogen "${_root}/include/pico/config_autogen.h")
     if(EXISTS "${_autogen}")
         file(READ "${_autogen}" _content)
