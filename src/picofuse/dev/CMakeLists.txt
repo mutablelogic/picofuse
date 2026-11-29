@@ -18,6 +18,20 @@ else()
     set(_sdl_src sdl/stub.c)
 endif()
 
+# DRM/KMS display backend - Linux only, with the kernel's own headers, which
+# some distributions don't install with their C library's
+set(_drm_src drm/stub.c)
+if(NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(CheckIncludeFile)
+    check_include_file(drm/drm_mode.h PICOFUSE_HAVE_DRM_UAPI)
+    if(PICOFUSE_HAVE_DRM_UAPI)
+        message(STATUS "Found the kernel's DRM headers: enabling DRM display backend")
+        set(_drm_src drm/drm.c)
+    else()
+        message(STATUS "The kernel's DRM headers (drm/drm_mode.h) not found: DRM display backend disabled")
+    endif()
+endif()
+
 picofuse_library(
     NAME picofuse-dev
     SOURCES
@@ -28,6 +42,7 @@ picofuse_library(
         stmpe610/stmpe610.c
         stmpe610/hid.c
         ${_sdl_src}
+        ${_drm_src}
 )
 
 target_include_directories(picofuse-dev PRIVATE ${CMAKE_SOURCE_DIR}/include)

@@ -8,6 +8,7 @@
  * handle. The backends are:
  *
  * - SDL: `dev_sdl_init()`
+ * - Linux DRM/KMS: `dev_drm_init()`
  *
  * A display is usually backed by a bitmap buffer of a specific pixel
  * format, but how that's implemented is up to the backend.

@@ -66,6 +66,8 @@ pix_color_t pix_bitmap_get_pixel(const pix_bitmap_t *bitmap, pix_point_t point) 
     return _pix_bitmap_rgb565_get_pixel(bitmap, point);
   case PIX_FMT_MONO:
     return _pix_bitmap_mono_get_pixel(bitmap, point);
+  case PIX_FMT_XRGB8888:
+    return _pix_bitmap_xrgb8888_get_pixel(bitmap, point);
   }
   return PIX_COLOR_NONE;
 }
@@ -94,6 +96,9 @@ void pix_bitmap_set_pixel(pix_bitmap_t *bitmap, pix_point_t point,
     return;
   case PIX_FMT_MONO:
     _pix_bitmap_mono_set_pixel(bitmap, point, color);
+    return;
+  case PIX_FMT_XRGB8888:
+    _pix_bitmap_xrgb8888_set_pixel(bitmap, point, color);
     return;
   }
 }
@@ -156,6 +161,9 @@ void pix_bitmap_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
     return;
   case PIX_FMT_MONO:
     _pix_bitmap_mono_fill_rect(bitmap, origin, size, color);
+    return;
+  case PIX_FMT_XRGB8888:
+    _pix_bitmap_xrgb8888_fill_rect(bitmap, origin, size, color);
     return;
   }
 }

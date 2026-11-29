@@ -8,6 +8,7 @@ picofuse_library(
         rgb565.c
         rgb888.c
         rgba32.c
+        xrgb8888.c
 )
 
 target_include_directories(picofuse-pix PRIVATE ${CMAKE_SOURCE_DIR}/include)
