@@ -20,7 +20,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
 
-// The stand-in's size on a host
+// The stand-in's size on a host, 8MB
 #ifndef SYS_MEM_PSRAM_HOST_SIZE
 #define SYS_MEM_PSRAM_HOST_SIZE (8u * 1024u * 1024u)
 #endif
@@ -69,9 +69,7 @@ static void _sys_mem_psram_region_free(void *ptr) {
 
 #elif defined(SYSTEM_NAME_PICO)
 
-static size_t _sys_mem_psram_size(void) {
-  return 0;
-}
+static size_t _sys_mem_psram_size(void) { return 0; }
 
 static void *_sys_mem_psram_region(size_t size) {
   (void)size;
@@ -85,9 +83,7 @@ static void _sys_mem_psram_region_free(void *ptr) {
 
 #else
 
-static size_t _sys_mem_psram_size(void) {
-  return SYS_MEM_PSRAM_HOST_SIZE;
-}
+static size_t _sys_mem_psram_size(void) { return SYS_MEM_PSRAM_HOST_SIZE; }
 
 static void *_sys_mem_psram_region(size_t size) {
   if (_sys_mem_psram_taken || size > SYS_MEM_PSRAM_HOST_SIZE) {
@@ -112,8 +108,9 @@ static void _sys_mem_psram_region_free(void *ptr) {
 void _sys_mem_psram_init(void) {
   size_t size = _sys_mem_psram_size();
   if (_sys_mem_psram == NULL && size > 2u * _SYS_MEM_PSRAM_OVERHEAD) {
-    _sys_mem_psram = sys_mem_arena_init(size - _SYS_MEM_PSRAM_OVERHEAD, NULL,
-                                        _sys_mem_psram_region, _sys_mem_psram_region_free);
+    _sys_mem_psram =
+        sys_mem_arena_init(size - _SYS_MEM_PSRAM_OVERHEAD, NULL,
+                           _sys_mem_psram_region, _sys_mem_psram_region_free);
   }
 }
 
@@ -127,6 +124,4 @@ void _sys_mem_psram_exit(void) {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-sys_mem_arena_t *sys_mem_psram(void) {
-  return _sys_mem_psram;
-}
+sys_mem_arena_t *sys_mem_psram(void) { return _sys_mem_psram; }
