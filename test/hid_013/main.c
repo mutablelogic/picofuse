@@ -263,7 +263,9 @@ test_main_hw(0) {
   // A mouse, 100x50, whose pointer starts in the middle: moved, which is a hover, its
   // left button pressed, moved, which is a drag, kept within it, and released, and its
   // right button, which is a key
-  hid_evdev_config_t sized = {.width = 100, .height = 50};
+  hid_evdev_config_t sized = {.width = 100, .height = 50, .exclusive = true};
+  test_assert(hid_register_evdev(hid, mouse, &sized, NULL) == NULL); // a pipe can't be had
+  sized.exclusive = false;
   hid_device_t *pointer = hid_register_evdev(hid, mouse, &sized, NULL);
   test_assert(pointer != NULL);
   fd = open(mouse, O_WRONLY | O_NONBLOCK);

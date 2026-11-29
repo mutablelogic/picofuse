@@ -363,6 +363,14 @@ hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
       evdev->height = _hid_evdev_range(evdev->fd, ABS_Y, &evdev->min_y);
     }
   }
+  // Its events to itself, if it's to have them, which closing it gives back
+  if (config != NULL && config->exclusive && ioctl(evdev->fd, EVIOCGRAB, 1) != 0) {
+    sys_debugf("hid", "evdev: can't have %s to itself: %s", path, strerror(errno));
+    close(evdev->fd);
+    sys_free(evdev);
+    return NULL;
+  }
+
   // A mouse, which reports moving relatively, whose pointer starts in the middle
   unsigned long rel[(REL_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))] = {0};
   if (ioctl(evdev->fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0) {

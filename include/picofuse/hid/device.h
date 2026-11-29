@@ -395,6 +395,9 @@ typedef struct {
   uint16_t width;    ///< The touchscreen's width, in its own points, from 0, or
                      ///< 0 for its axis's range, from where it starts
   uint16_t height;   ///< Its height, or 0 for what the device reports
+  bool exclusive;    ///< true to have its events to itself, so nothing else,
+                     ///< such as the console or a window system, gets them
+                     ///< while it's registered
 } hid_evdev_config_t;
 
 /**
@@ -410,8 +413,8 @@ typedef struct {
  * NULL for as they are.
  * @param userdata Opaque user data retrievable via hid_device_userdata().
  * @return Registered HID device descriptor, or NULL if it can't be opened, the
- * rotation's another, it's turned without a size it reports or is given, or it
- * isn't Linux.
+ * rotation's another, it's turned without a size it reports or is given, it's
+ * to be exclusive but something else has it so already, or it isn't Linux.
  *
  * It's read when it's readable, on a thread of picofuse's, rather than polled:
  *
