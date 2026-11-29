@@ -15,7 +15,8 @@
 // which toggles once, two fingers on a multi-touch device, events the kernel
 // dropped, a contact replaced within a report, a single-touch press before a
 // device's first tracking ID, one finger on a single-touch device, and one on a
-// device which is turned a quarter. Elsewhere there's no evdev.
+// device which is turned a quarter, and a mouse, which hovers, and drags with its left
+// button. Elsewhere there's no evdev.
 
 #if defined(__linux__)
 static struct input_event _buffer[32];
@@ -76,13 +77,15 @@ test_main_hw(0) {
   test_assert(hid_register_evdev(hid, "/dev/input/event0", NULL, NULL) == NULL);
 #else
   test_assert(hid_register_evdev(hid, "/nothing/here", NULL, NULL) == NULL);
-  char path[64], single[64], late[64];
+  char path[64], single[64], late[64], mouse[64];
   snprintf(path, sizeof(path), "/tmp/picofuse_hid_013_%d", (int)getpid());
   snprintf(single, sizeof(single), "/tmp/picofuse_hid_013_single_%d", (int)getpid());
   snprintf(late, sizeof(late), "/tmp/picofuse_hid_013_late_%d", (int)getpid());
   _fifo(path);
   _fifo(single);
   _fifo(late);
+  snprintf(mouse, sizeof(mouse), "/tmp/picofuse_hid_013_mouse_%d", (int)getpid());
+  _fifo(mouse);
   int marker = 0;
   hid_device_t *device = hid_register_evdev(hid, path, NULL, &marker);
   test_assert(device != NULL && hid_device_userdata(device) == &marker);
@@ -256,6 +259,113 @@ test_main_hw(0) {
   _touch(queue, 0, hid_state_off, 200, 699);
   close(fd);
   test_assert(hid_deregister(hid, other));
+
+  // A mouse, 100x50, whose pointer starts in the middle: moved, which is a hover, its
+  // left button pressed, moved, which is a drag, kept within it, and released, and its
+  // right button, which is a key
+  hid_evdev_config_t sized = {.width = 100, .height = 50, .exclusive = true};
+  test_assert(hid_register_evdev(hid, mouse, &sized, NULL) == NULL); // a pipe can't be had
+  sized.exclusive = false;
+  hid_device_t *pointer = hid_register_evdev(hid, mouse, &sized, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_REL, REL_X, 10);
+  _event(EV_REL, REL_Y, 5);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 1);
+  _syn();
+  _event(EV_REL, REL_X, -100);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 0);
+  _syn();
+  _event(EV_KEY, BTN_RIGHT, 1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_hover, 60, 30);
+  _touch(queue, 0, hid_state_on, 60, 30);
+  _touch(queue, 0, hid_state_repeat, 0, 30);
+  _touch(queue, 0, hid_state_off, 0, 30);
+  _key(queue, BTN_RIGHT, hid_state_on);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+
+  // A new mouse, as a pipe can't say it's one: pressed in the same report as its
+  // first movement, which is the pointer's, then moved, dropped, and moved again,
+  // which is from where it was before what was dropped
+  pointer = hid_register_evdev(hid, mouse, &sized, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_LEFT, 1);
+  _event(EV_REL, REL_X, 10);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 0);
+  _syn();
+  _event(EV_REL, REL_X, 20);
+  _event(EV_SYN, SYN_DROPPED, 0);
+  _syn();
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_on, 60, 25);
+  _touch(queue, 0, hid_state_off, 60, 25);
+  _touch(queue, 0, hid_state_hover, 61, 25);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+
+  // And one pressed before it's known to be a mouse, which is a key, and released
+  // as one
+  pointer = hid_register_evdev(hid, mouse, &sized, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_LEFT, 1);
+  _syn();
+  _event(EV_REL, REL_X, 5);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 0);
+  _syn();
+  _send(fd);
+  _key(queue, BTN_LEFT, hid_state_on);
+  _touch(queue, 0, hid_state_hover, 55, 25);
+  _key(queue, BTN_LEFT, hid_state_off);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+
+  // A mouse over a picture turned 180 moves its pointer the other way, so it moves the
+  // way it's seen, and one at half speed moves half as far, the halves adding up
+  hid_evdev_config_t turned_pointer = {.width = 100, .height = 50, .pointer_rotation = 45};
+  test_assert(hid_register_evdev(hid, mouse, &turned_pointer, NULL) == NULL);
+  turned_pointer.pointer_rotation = 180;
+  pointer = hid_register_evdev(hid, mouse, &turned_pointer, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_REL, REL_X, 10);
+  _event(EV_REL, REL_Y, 5);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_hover, 40, 20);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+  hid_evdev_config_t slow = {.width = 100, .height = 50, .pointer_speed = 0.5f};
+  pointer = hid_register_evdev(hid, mouse, &slow, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_hover, 50, 25);
+  _touch(queue, 0, hid_state_hover, 51, 25);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+  unlink(mouse);
   test_assert(hid_deregister(hid, device));
   unlink(single);
   unlink(path);

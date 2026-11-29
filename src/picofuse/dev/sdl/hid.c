@@ -6,8 +6,8 @@
 #include <stdatomic.h>
 
 // SDL's keyboard, mouse and quit, as a HID device: keys as keycodes, the left
-// mouse button as a touch, and quitting, such as by closing the last window,
-// as a quit signal. Its events are read
+// mouse button as a touch, the mouse moving with it up as a hover, and
+// quitting, such as by closing the last window, as a quit signal. Its events are read
 // with the displays' (see _dev_sdl_pump()), so they're read whichever polls
 // first, pix_poll() or hid_poll().
 
@@ -222,11 +222,9 @@ bool _dev_sdl_hid_event(const SDL_Event *event) {
                                  event->type == SDL_MOUSEBUTTONDOWN ? hid_state_on : hid_state_off,
                                  _dev_sdl_point(event->button.x, event->button.y), 0, 0);
   case SDL_MOUSEMOTION:
-    if ((event->motion.state & SDL_BUTTON_LMASK) == 0) {
-      return true;
-    }
-    return hid_event_queue_touch(device, hid_state_repeat,
-                                 _dev_sdl_point(event->motion.x, event->motion.y), 0, 0);
+    return hid_event_queue_touch(
+        device, (event->motion.state & SDL_BUTTON_LMASK) != 0 ? hid_state_repeat : hid_state_hover,
+        _dev_sdl_point(event->motion.x, event->motion.y), 0, 0);
   case SDL_QUIT:
     // Reported already, if it's for closing the last window
     if (_dev_sdl_quitting) {

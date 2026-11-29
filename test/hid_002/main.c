@@ -25,6 +25,8 @@ test_main_sys(0) {
   test_assert(hid_state_to_string(hid_state_on | hid_state_left_shift, buf,
                                   sizeof(buf)) == strlen("on|left_shift"));
   test_assert_strequal(buf, "on|left_shift");
+  test_assert(hid_state_to_string(hid_state_hover, buf, sizeof(buf)) == strlen("hover"));
+  test_assert_strequal(buf, "hover");
 
   // Convenience masks (e.g. hid_state_shift) aren't tested as their own
   // flag - only the atomic left/right bits they're made of are, so both

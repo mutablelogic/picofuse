@@ -57,6 +57,10 @@ typedef enum {
   hid_state_left_windows = (1 << 19), ///< Left Windows/Meta modifier is active.
   hid_state_right_windows =
       (1 << 20), ///< Right Windows/Meta modifier is active.
+  hid_state_hover = (1 << 21), ///< For a hid_touch_t, a pointer, such as a
+                               ///< mouse's, which moved with nothing pressed,
+                               ///< so it isn't a contact: an hid_state_on
+                               ///< follows if it's pressed.
   hid_state_shift = (hid_state_left_shift |
                      hid_state_right_shift), ///< Convenience mask: either left
                                              ///< or right Shift.

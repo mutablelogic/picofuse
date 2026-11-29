@@ -395,6 +395,17 @@ typedef struct {
   uint16_t width;    ///< The touchscreen's width, in its own points, from 0, or
                      ///< 0 for its axis's range, from where it starts
   uint16_t height;   ///< Its height, or 0 for what the device reports
+  bool exclusive;    ///< true to have its events to itself, so nothing else,
+                     ///< such as the console or a window system, gets them
+                     ///< while it's registered
+  uint16_t pointer_rotation; ///< For a mouse: degrees the picture its pointer
+                             ///< moves over is turned clockwise - 0, 90, 180
+                             ///< or 270 - as dev_drm_init() takes it, so it
+                             ///< moves the way it's seen. Its width and
+                             ///< height are the picture's, as turned.
+  float pointer_speed; ///< For a mouse: how far its pointer moves for each
+                       ///< unit the mouse reports, such as 0.5 for half as
+                       ///< far, or 0 for 1
 } hid_evdev_config_t;
 
 /**
@@ -410,8 +421,8 @@ typedef struct {
  * NULL for as they are.
  * @param userdata Opaque user data retrievable via hid_device_userdata().
  * @return Registered HID device descriptor, or NULL if it can't be opened, the
- * rotation's another, it's turned without a size it reports or is given, or it
- * isn't Linux.
+ * rotation's another, it's turned without a size it reports or is given, it's
+ * to be exclusive but something else has it so already, or it isn't Linux.
  *
  * It's read when it's readable, on a thread of picofuse's, rather than polled:
  *
@@ -425,8 +436,15 @@ typedef struct {
  *   high is the picture's (y, W-1-x) at 90, (W-1-x, H-1-y) at 180, and
  *   (H-1-y, x) at 270, the reverse of dev_drm_init()'s.
  *
- * A mouse which moves relatively isn't reported yet. hid_deregister() closes the
- * device.
+ * - A mouse's pointer is a touch too, in slot 0: the device keeps where it is,
+ *   from the mouse's movements, starting in the middle, within the config's
+ *   width and height, or else from 0, turned with the config's
+ *   pointer_rotation and at its pointer_speed. Its left button pressed is
+ *   `hid_state_on`, released `hid_state_off`, moved while it's pressed
+ *   `hid_state_repeat`, and moved while it's not `hid_state_hover`. Its other
+ *   buttons are keys.
+ *
+ * hid_deregister() closes the device.
  */
 hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
                                 const hid_evdev_config_t *config, void *userdata);

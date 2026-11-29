@@ -278,6 +278,7 @@ size_t hid_state_to_string(hid_state_t state, char *buf, size_t buf_size) {
       {hid_state_right_control, "right_control"},
       {hid_state_left_windows, "left_windows"},
       {hid_state_right_windows, "right_windows"},
+      {hid_state_hover, "hover"},
   };
 
   if (buf == NULL || buf_size == 0) {
