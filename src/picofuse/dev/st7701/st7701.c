@@ -607,7 +607,8 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
   hw_gpio_deinit(st->cs);
   hw_gpio_deinit(st->sda);
   hw_gpio_deinit(st->sck);
-  if (st->lines != NULL) {
+  // By its size, as any of them may not have been allocated
+  if (st->row_shift == 0) {
     sys_free(st->lines);
     sys_mem_arena_free(sys_mem_psram(), st->framebuffer[1]);
     sys_mem_arena_free(sys_mem_psram(), st->framebuffer[0]);

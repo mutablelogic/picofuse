@@ -115,7 +115,29 @@ static const pix_display_ops_t _dev_presto_ops = {
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+// Whether it's started, as there's one, and the system clock isn't changed for
+// a second
+static bool _dev_presto_started = false;
+
+///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// The system clock set, unless it's 0 or already that, and PSRAM's timing, which
+// is in system clock cycles, for it
+static bool _dev_presto_clock(uint32_t hz) {
+  if (hz == 0 || clock_get_hz(clk_sys) == hz) {
+    return true;
+  }
+  if (!set_sys_clock_hz(hz, false)) {
+    return false;
+  }
+  return !psram_is_available() ||
+         (psram_configure_params(PICO_DEFAULT_PSRAM_MAX_FREQ, PICO_DEFAULT_PSRAM_MAX_SELECT,
+                                 PICO_DEFAULT_PSRAM_MIN_DESELECT) == PICO_OK &&
+          psram_reinitialize() == PICO_OK);
+}
 
 static void _dev_presto_free(dev_presto_t *presto) {
   hw_led_clear(presto->backlight);
@@ -143,23 +165,19 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
   }
   uint16_t size = config->size == dev_presto_size_480 ? 480 : 240;
 
-  // The system clock first, as the panel's timing and the backlight follow it
-  uint32_t hz = clocks[config->clock];
-  if (hz != 0 && clock_get_hz(clk_sys) != hz) {
-    if (!set_sys_clock_hz(hz, false)) {
-      return NULL;
-    }
-    // PSRAM's timing, which is in system clock cycles, for the new clock
-    if (psram_is_available() &&
-        (psram_configure_params(PICO_DEFAULT_PSRAM_MAX_FREQ, PICO_DEFAULT_PSRAM_MAX_SELECT,
-                                PICO_DEFAULT_PSRAM_MIN_DESELECT) != PICO_OK ||
-         psram_reinitialize() != PICO_OK)) {
-      return NULL;
-    }
+  // Not a second, and then the system clock, as the panel's timing and the
+  // backlight follow it, which is put back if it doesn't start
+  if (_dev_presto_started) {
+    return NULL;
   }
-
+  uint32_t previous_hz = clock_get_hz(clk_sys);
+  if (!_dev_presto_clock(clocks[config->clock])) {
+    _dev_presto_clock(previous_hz);
+    return NULL;
+  }
   dev_presto_t *presto = sys_calloc(1, sizeof(dev_presto_t));
   if (presto == NULL) {
+    _dev_presto_clock(previous_hz);
     return NULL;
   }
 
@@ -206,14 +224,17 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
   }
   if (!ok) {
     _dev_presto_free(presto);
+    _dev_presto_clock(previous_hz);
     return NULL;
   }
+  _dev_presto_started = true;
   return presto;
 }
 
 void dev_presto_deinit(dev_presto_t *presto) {
   if (presto != NULL) {
     _dev_presto_free(presto);
+    _dev_presto_started = false;
   }
 }
 

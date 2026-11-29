@@ -122,6 +122,10 @@ test_main_hw(0) {
   dev_presto_t *presto = dev_presto_init(NULL);
   test_assert(presto != NULL);
   test_assert(dev_presto_init(NULL) == NULL); // it's started
+  uint32_t hz = clock_get_hz(clk_sys);
+  dev_presto_config_t faster = {.clock = dev_presto_clock_200mhz};
+  test_assert(dev_presto_init(&faster) == NULL); // nor at another clock,
+  test_assert(clock_get_hz(clk_sys) == hz);      // which is left as it is
   dev_presto_deinit(presto);
   presto = _start(dev_presto_size_240, 0, dev_presto_clock_keep);
   _show(presto, 0, "corners");
