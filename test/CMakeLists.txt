@@ -792,6 +792,16 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(hw_032 PRIVATE hardware_spi_headers)
 endif()
 
+# I2C in the background on a Pico, by interrupt, against I2C1 as a target wired
+# to I2C0 (GP12-GP14, GP13-GP15) - see hw_034/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(hw_034
+		hw_034/main.c
+		LIBRARIES picofuse-hw
+	)
+	target_link_libraries(hw_034 PRIVATE hardware_i2c_headers hardware_irq_headers)
+endif()
+
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
 # NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
 # cleanly if none is available, as on a Mac, or on Linux without root, see
