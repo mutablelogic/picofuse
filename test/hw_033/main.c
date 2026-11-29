@@ -48,12 +48,13 @@ static void _on_done(hw_deviceio_t *device, size_t transferred, void *userdata) 
   _transferred = transferred;
   _elsewhere = !pthread_equal(pthread_self(), _main);
   bool again = _chained > 0;
-  if (again) {
-    _chained--;
-  }
   pthread_mutex_unlock(&_lock);
-  if (again) {
-    test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
+
+  // The next, unless the device is closing, when it's refused
+  if (again && hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL)) {
+    pthread_mutex_lock(&_lock);
+    _chained--;
+    pthread_mutex_unlock(&_lock);
   }
 }
 
@@ -102,13 +103,19 @@ test_main_hw(0) {
   test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
   test_assert(_wait(6) && _chained == 0 && _transferred == 8);
 
-  // Deinitialized while one runs, which waits for it
+  // Deinitialized while transfers chain from the callback: the one running
+  // finishes, and its callback, before it returns, and no more start
   int xfrs = _xfrs;
+  int before = _count();
+  _chained = 100;
   test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
   hw_deviceio_deinit(device);
-  test_assert(_xfrs == xfrs + 1);
-  test_assert(_wait(7));
+  int after = _count();
+  test_assert(after > before && _xfrs == xfrs + (after - before));
+  sys_sleep_ms(2 * SLOW_MS);
+  test_assert(_count() == after && _xfrs == xfrs + (after - before));
   test_assert(!_overlapped);
+  _chained = 0;
 
   // SPI and I2C, where there are, with whatever they return
   if (access("/dev/spidev0.0", R_OK | W_OK) == 0) {

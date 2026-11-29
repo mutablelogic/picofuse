@@ -47,6 +47,8 @@ struct hw_deviceio_t {
   // A transfer in the background on a host, for a backend without one of its
   // own, which a thread runs with the backend's xfr - guarded by the lock
   bool busy;
+  bool calling; // while its callback runs, which deinitializing waits for
+  bool closing; // once it's being deinitialized, when none can start
   void *data;
   size_t tx;
   size_t rx;
@@ -103,6 +105,11 @@ hw_deviceio_t *_hw_deviceio_alloc_handle(const hw_deviceio_ops_t *ops,
   hw_deviceio_t *device = _hw_deviceio_alloc();
   if (device != NULL) {
     memset(device->context, 0, sizeof(device->context));
+#ifndef SYSTEM_NAME_PICO
+    device->busy = false;
+    device->calling = false;
+    device->closing = false;
+#endif
     device->bus = bus;
     device->ops = ops;
   }
@@ -128,6 +135,17 @@ static void _hw_deviceio_wait(hw_deviceio_t *device) {
   _HW_DEVICEIO_UNLOCK();
 }
 
+// Stops transfers starting in the background, and waits for one which is
+// running, and its callback, to finish, before the device is deinitialized
+static void _hw_deviceio_quiesce(hw_deviceio_t *device) {
+  _HW_DEVICEIO_LOCK();
+  device->closing = true;
+  while (device->busy || device->calling) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  _HW_DEVICEIO_UNLOCK();
+}
+
 // Runs a transfer in the background with the backend's blocking xfr, and calls
 // its callback once the device is free again, so it can start the next
 static void *_hw_deviceio_worker(void *arg) {
@@ -143,9 +161,16 @@ static void *_hw_deviceio_worker(void *arg) {
 
   _HW_DEVICEIO_LOCK();
   device->busy = false;
+  device->calling = true;
   pthread_cond_broadcast(&_hw_deviceio_idle);
   _HW_DEVICEIO_UNLOCK();
+
+  // The device can be used again from here, unless it's closing
   callback(device, transferred, userdata);
+  _HW_DEVICEIO_LOCK();
+  device->calling = false;
+  pthread_cond_broadcast(&_hw_deviceio_idle);
+  _HW_DEVICEIO_UNLOCK();
   return NULL;
 }
 
@@ -154,7 +179,7 @@ static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx
                                     size_t rx, hw_deviceio_callback_t callback,
                                     void *userdata) {
   _HW_DEVICEIO_LOCK();
-  if (device->busy) {
+  if (device->busy || device->closing) {
     _HW_DEVICEIO_UNLOCK();
     return false;
   }
@@ -183,6 +208,7 @@ static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx
 #else
 // On a Pico, a backend's own xfr_async waits for itself
 static inline void _hw_deviceio_wait(hw_deviceio_t *device) { (void)device; }
+static inline void _hw_deviceio_quiesce(hw_deviceio_t *device) { (void)device; }
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -196,7 +222,7 @@ void hw_deviceio_deinit(hw_deviceio_t *device) {
   if (!_hw_deviceio_valid(device)) {
     return;
   }
-  _hw_deviceio_wait(device);
+  _hw_deviceio_quiesce(device);
   if (device->ops->deinit != NULL) {
     device->ops->deinit(device);
   }
