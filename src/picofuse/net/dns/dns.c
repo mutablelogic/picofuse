@@ -20,8 +20,26 @@ static uint8_t _net_dns_message[NET_DNS_MESSAGE_SIZE];
 
 // Guards the resolver, and the message, across threads: each public function
 // takes it, and the HID device's read. Made by the first net_dns_init(), and
-// kept.
+// kept: _net_dns_made is 0 before, 1 while it's made, and 2 once it is, so two
+// first inits at once don't both make one.
 static sys_mutex_t *_net_dns_mutex = NULL;
+static sys_atomic_t _net_dns_made = {0};
+
+// Made once, by whichever init gets there first, while others wait for it
+static bool _net_dns_make_mutex(void) {
+  for (;;) {
+    uint32_t state = 0;
+    if (sys_atomic_compare_swap(&_net_dns_made, &state, 1)) {
+      _net_dns_mutex = sys_mutex_init();
+      sys_atomic_set(&_net_dns_made, _net_dns_mutex != NULL ? 2 : 0);
+      return _net_dns_mutex != NULL;
+    }
+    if (state == 2) {
+      return true;
+    }
+    sys_sleep_ms(1); // another's making it
+  }
+}
 
 void _net_dns_lock(void) {
   if (_net_dns_mutex != NULL) {
@@ -232,11 +250,8 @@ void _net_dns_poll(net_dns_t *dns) {
 // LIFECYCLE
 
 net_dns_t *net_dns_init(uint32_t timeout_ms) {
-  if (_net_dns_mutex == NULL) {
-    _net_dns_mutex = sys_mutex_init();
-    if (_net_dns_mutex == NULL) {
-      return NULL;
-    }
+  if (!_net_dns_make_mutex()) {
+    return NULL;
   }
   _net_dns_lock();
   net_dns_t *dns = &_net_dns_singleton;

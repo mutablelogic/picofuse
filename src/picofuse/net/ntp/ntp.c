@@ -16,6 +16,10 @@
 
 static struct net_ntp_t _net_ntp_singleton = {0};
 
+// 1 while the handle's claimed: net_ntp_init() claims it with a compare and
+// swap, so two threads can't both have it, and net_ntp_deinit() releases it last
+static sys_atomic_t _net_ntp_claimed = {0};
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -44,7 +48,8 @@ hid_device_t *_net_ntp_device(void) {
 
 net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
                         uint32_t timeout_ms) {
-  if (_net_ntp_singleton.active) {
+  uint32_t unclaimed = 0;
+  if (!sys_atomic_compare_swap(&_net_ntp_claimed, &unclaimed, 1)) {
     return NULL;
   }
   // A HID device still registered for the last stays this one's, with its
@@ -99,6 +104,7 @@ void net_ntp_deinit(net_ntp_t *ntp) {
   }
   ntp->host[0] = '\0';
   ntp->active = false;
+  sys_atomic_set(&_net_ntp_claimed, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
