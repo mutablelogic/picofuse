@@ -173,6 +173,40 @@ void sys_mem_arena_free(sys_mem_arena_t *arena, void *ptr);
 
 /** @} */
 
+/** @name PSRAM
+ * @{ */
+
+/**
+ * @brief Return the arena over PSRAM, shared by everything which uses it.
+ * @ingroup SystemArenas
+ * @return The arena, or `NULL` where there's no PSRAM.
+ *
+ * On an RP2350 with PSRAM, such as a Pimoroni Presto, it's the PSRAM which
+ * the SDK sets up as it starts, from the board header's `PICO_PSRAM_CS_PIN`
+ * and `PICO_PSRAM_SIZE_BYTES`, after any static variables placed there. On
+ * a host, it's a stand-in from the heap, of `SYS_MEM_PSRAM_HOST_SIZE` bytes
+ * (8 MiB by default), so the same code runs there. It's `NULL` on other
+ * Picos. It's made by sys_init() and released by sys_exit(), so nothing
+ * allocated from it outlives sys_exit().
+ *
+ * PSRAM is much slower than SRAM, so only what's asked for is put there -
+ * sys_malloc() never is. Use sys_mem_arena_alloc() and sys_mem_arena_free()
+ * with it:
+ *
+ * @code
+ * sys_mem_arena_t *psram = sys_mem_psram();
+ * uint16_t *framebuffer = psram ? sys_mem_arena_alloc(psram, 480 * 480 * 2) : NULL;
+ * ...
+ * sys_mem_arena_free(psram, framebuffer);
+ * @endcode
+ *
+ * @note On an RP2350, PSRAM can't be read or written while flash is being
+ * written, which stops the XIP interface it shares with flash.
+ */
+sys_mem_arena_t *sys_mem_psram(void);
+
+/** @} */
+
 ///////////////////////////////////////////////////////////////////////////////
 
 #ifdef __cplusplus

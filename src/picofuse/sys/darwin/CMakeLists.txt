@@ -27,6 +27,7 @@ picofuse_library(
         ../date/date.c
         ../mem/arena.c
         ../mem/mem.c
+        ../mem/psram.c
         ../event/init.c
         ../event/lock.c
         ../event/pushpop.c

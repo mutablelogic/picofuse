@@ -15,6 +15,8 @@ extern void _sys_timer_module_exit(void);
 extern bool _sys_mem_module_init(size_t capacity, void *(*malloc_fn)(size_t),
                                  void (*free_fn)(void *));
 extern void _sys_mem_module_exit(void);
+extern void _sys_mem_psram_init(void);
+extern void _sys_mem_psram_exit(void);
 
 // Defined in event/runloop.c.
 extern bool _sys_runloop_module_init(void);
@@ -34,6 +36,9 @@ void sys_init(int argc, char *argv[], size_t arena_size, sys_stdio_t stdio) {
   // Configure the default arena backing sys_malloc() and friends, if asked
   _sys_mem_module_init(arena_size, malloc, free);
 
+  // The arena over PSRAM, or a stand-in on a host - see sys_mem_psram()
+  _sys_mem_psram_init();
+
   // Set up standard input and output streams
   _sys_stdio_module_init(stdio);
 
@@ -52,6 +57,9 @@ void sys_init(int argc, char *argv[], size_t arena_size, sys_stdio_t stdio) {
 }
 
 void sys_exit(void) {
+  // Tear down the PSRAM arena, and its region
+  _sys_mem_psram_exit();
+
   // Tear down the default arena, if one was configured
   _sys_mem_module_exit();
 
