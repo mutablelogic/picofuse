@@ -129,6 +129,29 @@ void hw_deviceio_deinit(hw_deviceio_t *device) {
   _HW_DEVICEIO_UNLOCK();
 }
 
+bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
+                           hw_deviceio_callback_t callback, void *userdata) {
+  if (!_hw_deviceio_valid(device) || device->ops->xfr_async == NULL ||
+      (tx == 0 && rx == 0) || data == NULL) {
+    return false;
+  }
+  return device->ops->xfr_async(device, data, tx, rx, callback, userdata);
+}
+
+bool hw_deviceio_xfr_busy(hw_deviceio_t *device) {
+  if (!_hw_deviceio_valid(device) || device->ops->xfr_busy == NULL) {
+    return false;
+  }
+  return device->ops->xfr_busy(device);
+}
+
+size_t hw_deviceio_xfr_wait(hw_deviceio_t *device, uint32_t timeout_ms) {
+  if (!_hw_deviceio_valid(device) || device->ops->xfr_wait == NULL) {
+    return 0;
+  }
+  return device->ops->xfr_wait(device, timeout_ms);
+}
+
 size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                        uint32_t timeout_ms) {
   if (!_hw_deviceio_valid(device) || device->ops->xfr == NULL) {

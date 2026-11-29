@@ -1,6 +1,8 @@
 #include "../../sys/pico/sync.h"
 #include "../deviceio/private.h"
 #include <assert.h>
+#include <hardware/dma.h>
+#include <hardware/irq.h>
 #include <hardware/spi.h>
 #include <pico/mutex.h>
 #include <picofuse/hw.h>
@@ -18,9 +20,28 @@ typedef struct hw_spi_ctx_t {
   hw_gpio_t *tx_pin;
   hw_gpio_t *rx_pin;
   hw_gpio_t *cs_pin; // NULL if this device leaves CS unmanaged
-  mutex_t lock;
+  mutex_t lock; // takes turns at starting blocking transfers
   bool cs_active_low;
   bool owns_pins;
+
+  // The bus, while a transfer is using it, which is claimed and released under
+  // the shared critical section, as a DMA transfer releases it from its
+  // interrupt
+  volatile bool busy;
+
+  // The DMA transfer running, from _hw_spi_dma_begin() until its interrupt
+  // finishes it
+  int8_t tx_chan;
+  int8_t rx_chan;
+  bool reading; // in its read phase
+  uint8_t sink; // what's received while writing, which is thrown away
+  uint8_t zero; // what's sent while reading
+  uint8_t *data;
+  size_t tx;
+  size_t rx;
+  volatile size_t result; // what the last DMA transfer transferred
+  hw_deviceio_callback_t callback;
+  void *userdata;
 } hw_spi_ctx_t;
 
 static_assert(sizeof(hw_spi_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
@@ -31,6 +52,20 @@ static_assert(sizeof(hw_spi_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
 
 // Which handle (if any) currently owns each SPI adapter index
 static hw_deviceio_t *_hw_spi_owner[NUM_SPIS] = {0};
+
+// The device whose DMA transfer each channel's interrupt is, by its receiving
+// channel, which finishes last
+static hw_deviceio_t *volatile _hw_spi_dma_owner[NUM_DMA_CHANNELS] = {0};
+
+// Whether the DMA_IRQ_1 handler is added, which it is once, when DMA is first
+// used; DMA_IRQ_0 is the ADC's
+static volatile bool _hw_spi_dma_irq_added = false;
+
+// Transfers of fewer bytes than this are written and read by the CPU, as
+// setting DMA up costs more than it saves
+#ifndef HW_SPI_DMA_MIN_BYTES
+#define HW_SPI_DMA_MIN_BYTES 32
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
@@ -65,6 +100,167 @@ static inline void _hw_spi_set_cs(const hw_spi_ctx_t *ctx, bool active) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - THE BUS
+
+// Claims the bus, or returns false if a transfer is using it. Safe in an
+// interrupt, and across cores.
+static bool _hw_spi_claim(hw_spi_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  bool claimed = !ctx->busy;
+  ctx->busy = true;
+  _sys_sync_pool_unlock();
+  return claimed;
+}
+
+static void _hw_spi_release(hw_spi_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  ctx->busy = false;
+  _sys_sync_pool_unlock();
+}
+
+// Waits until the bus is claimed, for blocking transfers, which take turns
+// with each other on ctx->lock, and wait here for a DMA transfer to finish
+static void _hw_spi_claim_blocking(hw_spi_ctx_t *ctx) {
+  mutex_enter_blocking(&ctx->lock);
+  while (!_hw_spi_claim(ctx)) {
+    tight_loop_contents();
+  }
+}
+
+static void _hw_spi_release_blocking(hw_spi_ctx_t *ctx) {
+  _hw_spi_release(ctx);
+  mutex_exit(&ctx->lock);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - DMA
+
+// Starts a phase of a DMA transfer on its two channels: writing the bytes to
+// send, while the receiving channel throws away what comes back, or reading,
+// while the sending channel sends zeroes. The receiving channel finishes last,
+// and its interrupt ends the phase. Every byte sent is a byte received, so
+// it's needed when writing too, or the receive FIFO fills and the bus stalls.
+static void _hw_spi_dma_phase(hw_spi_ctx_t *ctx) {
+  spi_hw_t *hw = spi_get_hw(ctx->instance);
+  size_t n = ctx->reading ? ctx->rx : ctx->tx;
+
+  // What's left in the receive FIFO would be read first
+  while (spi_is_readable(ctx->instance)) {
+    (void)hw->dr;
+  }
+  hw->icr = SPI_SSPICR_RORIC_BITS;
+
+  dma_channel_config tx = dma_channel_get_default_config((uint)ctx->tx_chan);
+  channel_config_set_transfer_data_size(&tx, DMA_SIZE_8);
+  channel_config_set_dreq(&tx, spi_get_dreq(ctx->instance, true));
+  channel_config_set_read_increment(&tx, !ctx->reading);
+  channel_config_set_write_increment(&tx, false);
+  dma_channel_configure((uint)ctx->tx_chan, &tx, &hw->dr,
+                        ctx->reading ? &ctx->zero : ctx->data, n, false);
+
+  dma_channel_config rx = dma_channel_get_default_config((uint)ctx->rx_chan);
+  channel_config_set_transfer_data_size(&rx, DMA_SIZE_8);
+  channel_config_set_dreq(&rx, spi_get_dreq(ctx->instance, false));
+  channel_config_set_read_increment(&rx, false);
+  channel_config_set_write_increment(&rx, ctx->reading);
+  dma_channel_configure((uint)ctx->rx_chan, &rx,
+                        ctx->reading ? ctx->data + ctx->tx : &ctx->sink, &hw->dr, n,
+                        false);
+
+  dma_start_channel_mask((1u << ctx->tx_chan) | (1u << ctx->rx_chan));
+}
+
+// Ends a phase: starts the read phase after the write phase of a transfer which
+// has both, and otherwise finishes it, releasing the bus and the channels
+static void _hw_spi_dma_irq_handler(void) {
+  for (uint chan = 0; chan < NUM_DMA_CHANNELS; chan++) {
+    hw_deviceio_t *device = _hw_spi_dma_owner[chan];
+    if (device == NULL || !dma_channel_get_irq1_status(chan)) {
+      continue;
+    }
+    dma_channel_acknowledge_irq1(chan);
+    hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+    if (!ctx->reading && ctx->rx > 0) {
+      ctx->reading = true;
+      _hw_spi_dma_phase(ctx);
+      continue;
+    }
+
+    _hw_spi_set_cs(ctx, false);
+    dma_channel_set_irq1_enabled(chan, false);
+    _hw_spi_dma_owner[chan] = NULL;
+    dma_channel_unclaim((uint)ctx->tx_chan);
+    dma_channel_unclaim((uint)ctx->rx_chan);
+    hw_deviceio_callback_t callback = ctx->callback;
+    void *userdata = ctx->userdata;
+    size_t transferred = ctx->tx + ctx->rx;
+    ctx->result = transferred;
+    _hw_spi_release(ctx);
+
+    // The device can be used again from here
+    if (callback != NULL) {
+      callback(device, transferred, userdata);
+    }
+  }
+}
+
+// Starts a DMA transfer on the bus, which the caller has claimed, and which
+// its interrupt releases. False if two channels can't be claimed, when the
+// caller still has the bus.
+static bool _hw_spi_dma_begin(hw_deviceio_t *device, hw_spi_ctx_t *ctx, void *data,
+                              size_t tx, size_t rx, hw_deviceio_callback_t callback,
+                              void *userdata) {
+  int tx_chan = dma_claim_unused_channel(false);
+  int rx_chan = tx_chan < 0 ? -1 : dma_claim_unused_channel(false);
+  if (rx_chan < 0) {
+    if (tx_chan >= 0) {
+      dma_channel_unclaim((uint)tx_chan);
+    }
+    return false;
+  }
+
+  _sys_sync_pool_lock();
+  bool add = !_hw_spi_dma_irq_added;
+  _hw_spi_dma_irq_added = true;
+  _sys_sync_pool_unlock();
+  if (add) {
+    irq_add_shared_handler(DMA_IRQ_1, _hw_spi_dma_irq_handler,
+                           PICO_SHARED_IRQ_HANDLER_DEFAULT_ORDER_PRIORITY);
+    irq_set_enabled(DMA_IRQ_1, true);
+  }
+
+  ctx->tx_chan = (int8_t)tx_chan;
+  ctx->rx_chan = (int8_t)rx_chan;
+  ctx->data = data;
+  ctx->tx = tx;
+  ctx->rx = rx;
+  ctx->reading = tx == 0;
+  ctx->result = 0;
+  ctx->callback = callback;
+  ctx->userdata = userdata;
+  _hw_spi_dma_owner[rx_chan] = device;
+  dma_channel_acknowledge_irq1((uint)rx_chan);
+  dma_channel_set_irq1_enabled((uint)rx_chan, true);
+
+  _hw_spi_set_cs(ctx, true);
+  _hw_spi_dma_phase(ctx);
+  return true;
+}
+
+// Waits until the bus isn't busy, for up to timeout_ms, or 0 for as long as it
+// takes, and returns whether it isn't
+static bool _hw_spi_wait(hw_spi_ctx_t *ctx, uint32_t timeout_ms) {
+  uint64_t start = sys_timestamp_ms();
+  while (ctx->busy) {
+    if (timeout_ms != 0 && sys_timestamp_ms() - start >= timeout_ms) {
+      return false;
+    }
+    tight_loop_contents();
+  }
+  return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - OPS
 
 static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
@@ -77,8 +273,17 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
 
   uint8_t *bytes = data;
   size_t transferred = 0;
+  _hw_spi_claim_blocking(ctx);
 
-  mutex_enter_blocking(&ctx->lock);
+  // By DMA, which this waits for, if it's big enough and there are channels
+  if (tx + rx >= HW_SPI_DMA_MIN_BYTES &&
+      _hw_spi_dma_begin(device, ctx, data, tx, rx, NULL, NULL)) {
+    _hw_spi_wait(ctx, 0);
+    transferred = ctx->result;
+    mutex_exit(&ctx->lock);
+    return transferred;
+  }
+
   _hw_spi_set_cs(ctx, true);
 
   if (tx > 0 && rx > 0) {
@@ -97,7 +302,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
   }
 
   _hw_spi_set_cs(ctx, false);
-  mutex_exit(&ctx->lock);
+  _hw_spi_release_blocking(ctx);
   return transferred;
 }
 
@@ -111,7 +316,7 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   size_t result = 0;
-  mutex_enter_blocking(&ctx->lock);
+  _hw_spi_claim_blocking(ctx);
   _hw_spi_set_cs(ctx, true);
 
   if (spi_write_blocking(ctx->instance, &reg, 1) == 1 &&
@@ -120,7 +325,7 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   _hw_spi_set_cs(ctx, false);
-  mutex_exit(&ctx->lock);
+  _hw_spi_release_blocking(ctx);
   return result;
 }
 
@@ -134,7 +339,7 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   size_t result = 0;
-  mutex_enter_blocking(&ctx->lock);
+  _hw_spi_claim_blocking(ctx);
   _hw_spi_set_cs(ctx, true);
 
   if (spi_write_blocking(ctx->instance, &reg, 1) == 1 &&
@@ -143,7 +348,7 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   _hw_spi_set_cs(ctx, false);
-  mutex_exit(&ctx->lock);
+  _hw_spi_release_blocking(ctx);
   return result;
 }
 

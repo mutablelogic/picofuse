@@ -25,6 +25,13 @@ typedef struct hw_deviceio_ops_t {
   size_t (*write_reg)(hw_deviceio_t *device, uint8_t reg, const void *data,
                       size_t len, uint32_t timeout_ms);
   void (*deinit)(hw_deviceio_t *device);
+
+  // Transfers in the background, which are optional together: without them,
+  // hw_deviceio_xfr_async() returns false, and callers use xfr instead
+  bool (*xfr_async)(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
+                    hw_deviceio_callback_t callback, void *userdata);
+  bool (*xfr_busy)(hw_deviceio_t *device);
+  size_t (*xfr_wait)(hw_deviceio_t *device, uint32_t timeout_ms);
 } hw_deviceio_ops_t;
 
 /**
