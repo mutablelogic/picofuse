@@ -67,17 +67,23 @@ test_main_sys(0) {
     pix_poll();
     sys_sleep_ms(5);
   }
-  test_assert(_draws == 1);
+  test_assert(_draws >= 1);
   pix_point_t origin;
   pix_size_t size;
-  test_assert(!pix_display_dirty(display, &origin, &size));
 
-  // Nothing changes, so nothing's drawn
+  // The window being shown and exposed redraws it, so it settles first, and then
+  // nothing changes, so nothing's drawn
+  for (int i = 0; i < 100; i++) {
+    pix_poll();
+    sys_sleep_ms(5);
+  }
+  int settled = _draws;
   for (int i = 0; i < 50; i++) {
     pix_poll();
     sys_sleep_ms(2);
   }
-  test_assert(_draws == 1);
+  test_assert(_draws == settled);
+  test_assert(!pix_display_dirty(display, &origin, &size));
 
   // The square, moved as fast as it's drawn, where only where it was and where
   // it is are changed. Its width is the display's, from a draw.

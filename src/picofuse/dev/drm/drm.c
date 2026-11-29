@@ -27,6 +27,10 @@
 // What a connector reports when something's plugged into it
 #define DEV_DRM_CONNECTED 1
 
+// The most connectors which a CRTC can show the same screen on, which are all
+// shown again at the end
+#define DEV_DRM_MAX_CONNECTORS 8
+
 // How long deinitializing waits for a flip which is pending, which finishes at
 // the next refresh
 #define DEV_DRM_FLIP_TIMEOUT_MS 200
@@ -47,18 +51,26 @@ typedef struct {
   uint32_t crtc_id;
   uint32_t connector_id;
   struct drm_mode_modeinfo mode;
-  struct drm_mode_crtc saved; // what was on screen, to show again at the end
+  // What was on screen, and every connector it was on, to show again at the end
+  struct drm_mode_crtc saved;
   bool have_saved;
-  _dev_drm_buf_t buf[2];
-  int front; // the buffer on screen
-  bool flip_pending;
+  uint32_t saved_connectors[DEV_DRM_MAX_CONNECTORS];
+  uint32_t count_saved_connectors;
 
-  // What's drawn into, and the area of it which the buffer which isn't on
-  // screen missed when the other was last copied to
+  _dev_drm_buf_t buf[2];
+  int front;            // the buffer on screen
+  bool flip_pending;    // flipped to the other, until the flip has finished
+  bool present_pending; // the other is ready, but couldn't be flipped to yet
+
+  // What's drawn into, the area of it which the buffer which isn't on screen
+  // lacks, and the area which the buffer on screen lacks, which is what's been
+  // drawn since it was flipped to
   uint8_t *shadow;
   size_t shadow_stride;
   pix_point_t missed_origin;
   pix_size_t missed_size;
+  pix_point_t stale_origin;
+  pix_size_t stale_size;
 } _dev_drm_t;
 
 // The display's own context only points to the state, which doesn't fit in it
@@ -295,6 +307,40 @@ done:
   return found;
 }
 
+// Saves every connector whose encoder is on the CRTC, which can be more than one
+// showing the same screen, and returns whether there's any
+static bool _dev_drm_save_connectors(_dev_drm_t *drm) {
+  struct drm_mode_card_res res = {0};
+  if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0) {
+    return false;
+  }
+  uint32_t count = res.count_connectors;
+  uint32_t *connectors = sys_calloc(count + 1, sizeof(uint32_t));
+  if (connectors == NULL) {
+    return false;
+  }
+  res = (struct drm_mode_card_res){.connector_id_ptr = (uint64_t)(uintptr_t)connectors,
+                                   .count_connectors = count};
+  drm->count_saved_connectors = 0;
+  if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) == 0) {
+    for (uint32_t i = 0; i < count && i < res.count_connectors; i++) {
+      struct drm_mode_get_connector conn = {.connector_id = connectors[i]};
+      if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 ||
+          conn.encoder_id == 0) {
+        continue;
+      }
+      struct drm_mode_get_encoder enc = {.encoder_id = conn.encoder_id};
+      if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 &&
+          enc.crtc_id == drm->crtc_id &&
+          drm->count_saved_connectors < DEV_DRM_MAX_CONNECTORS) {
+        drm->saved_connectors[drm->count_saved_connectors++] = connectors[i];
+      }
+    }
+  }
+  sys_free(connectors);
+  return drm->count_saved_connectors > 0;
+}
+
 // Shows a framebuffer on the connector at the mode, or what was saved
 static bool _dev_drm_set_crtc(_dev_drm_t *drm, uint32_t fb_id) {
   uint32_t connector_id = drm->connector_id;
@@ -322,9 +368,8 @@ static void _dev_drm_free(_dev_drm_t *drm) {
 
     // What was on screen before, such as the console
     if (drm->have_saved) {
-      uint32_t connector_id = drm->connector_id;
-      drm->saved.set_connectors_ptr = (uint64_t)(uintptr_t)&connector_id;
-      drm->saved.count_connectors = 1;
+      drm->saved.set_connectors_ptr = (uint64_t)(uintptr_t)drm->saved_connectors;
+      drm->saved.count_connectors = drm->count_saved_connectors;
       _dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_SETCRTC, &drm->saved);
     }
     for (int i = 0; i < 2; i++) {
@@ -340,9 +385,45 @@ static void _dev_drm_free(_dev_drm_t *drm) {
 ///////////////////////////////////////////////////////////////////////////////
 // OPS
 
+// The state, which is published under the display lock once it's made, or
+// NULL before it is
+static _dev_drm_t *_dev_drm_get(pix_display_t *display) {
+  _PIX_DISPLAY_LOCK();
+  _dev_drm_t *drm = ((_dev_drm_ctx_t *)_pix_display_context(display))->drm;
+  _PIX_DISPLAY_UNLOCK();
+  return drm;
+}
+
+// Flips to the buffer which isn't on screen, which has everything drawn. Once it
+// has, the buffer which was on screen lacks what's been drawn since it was
+// flipped to. If it can't, it's tried again when the display is polled.
+static void _dev_drm_present(_dev_drm_t *drm) {
+  int back = drm->front ^ 1;
+  struct drm_mode_crtc_page_flip flip = {
+      .crtc_id = drm->crtc_id,
+      .fb_id = drm->buf[back].fb_id,
+      .flags = DRM_MODE_PAGE_FLIP_EVENT,
+      .user_data = (uint64_t)(uintptr_t)drm,
+  };
+  if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip) != 0) {
+    sys_debugf("drm", "_dev_drm_present: PAGE_FLIP failed: %s", strerror(errno));
+    drm->present_pending = true;
+    return;
+  }
+  drm->present_pending = false;
+  drm->flip_pending = true;
+  drm->front = back;
+  drm->missed_origin = drm->stale_origin;
+  drm->missed_size = drm->stale_size;
+  drm->stale_size = (pix_size_t){0};
+}
+
 // Drawn into the bitmap in ordinary memory, which keeps what's drawn
 static pix_bitmap_t *_dev_drm_lock(pix_display_t *display) {
-  _dev_drm_t *drm = ((_dev_drm_ctx_t *)_pix_display_context(display))->drm;
+  _dev_drm_t *drm = _dev_drm_get(display);
+  if (drm == NULL) {
+    return NULL;
+  }
   display->bitmap.data = drm->shadow;
   display->bitmap.stride = drm->shadow_stride;
   return &display->bitmap;
@@ -351,7 +432,10 @@ static pix_bitmap_t *_dev_drm_lock(pix_display_t *display) {
 // Copies what was drawn, and what the buffer missed last time, into the buffer
 // which isn't on screen, and flips to it
 static void _dev_drm_unlock(pix_display_t *display) {
-  _dev_drm_t *drm = ((_dev_drm_ctx_t *)_pix_display_context(display))->drm;
+  _dev_drm_t *drm = _dev_drm_get(display);
+  if (drm == NULL) {
+    return;
+  }
   int back = drm->front ^ 1;
   _dev_drm_buf_t *buf = &drm->buf[back];
 
@@ -365,34 +449,27 @@ static void _dev_drm_unlock(pix_display_t *display) {
            (size_t)size.w * 4);
   }
 
-  struct drm_mode_crtc_page_flip flip = {
-      .crtc_id = drm->crtc_id,
-      .fb_id = buf->fb_id,
-      .flags = DRM_MODE_PAGE_FLIP_EVENT,
-      .user_data = (uint64_t)(uintptr_t)drm,
-  };
-  if (_dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip) != 0) {
-    // That buffer has everything now, but isn't on screen, so it's drawn again
-    sys_debugf("drm", "_dev_drm_unlock: PAGE_FLIP failed: %s", strerror(errno));
-    drm->missed_size = (pix_size_t){0};
-    pix_display_invalidate(display, display->drawn_origin, display->drawn_size);
-    return;
-  }
-  drm->flip_pending = true;
-  drm->front = back;
-
-  // The buffer which was on screen missed what was just drawn
-  drm->missed_origin = display->drawn_origin;
-  drm->missed_size = display->drawn_size;
+  // That buffer has everything, and the one on screen lacks what was drawn
+  drm->missed_size = (pix_size_t){0};
+  _dev_drm_union(&drm->stale_origin, &drm->stale_size, display->drawn_origin,
+                 display->drawn_size);
+  _dev_drm_present(drm);
 }
 
-// Ready once the last flip has finished
+// Ready once the last flip has finished, and the last frame has been flipped to,
+// which is tried again here if it couldn't be, without drawing it again
 static bool _dev_drm_poll(pix_display_t *display) {
-  _dev_drm_t *drm = ((_dev_drm_ctx_t *)_pix_display_context(display))->drm;
+  _dev_drm_t *drm = _dev_drm_get(display);
+  if (drm == NULL) {
+    return false;
+  }
   if (drm->flip_pending) {
     _dev_drm_read_events(drm, 0);
   }
-  return !drm->flip_pending;
+  if (drm->present_pending && !drm->flip_pending) {
+    _dev_drm_present(drm);
+  }
+  return !drm->flip_pending && !drm->present_pending;
 }
 
 static void _dev_drm_deinit(pix_display_t *display) {
@@ -429,10 +506,10 @@ pix_display_t *dev_drm_init(const char *device) {
     return NULL;
   }
 
-  // What's on screen now, to show again at the end
+  // What's on screen now, and every connector it's on, to show again at the end
   drm->saved.crtc_id = drm->crtc_id;
   drm->have_saved = _dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETCRTC, &drm->saved) == 0 &&
-                    drm->saved.mode_valid != 0;
+                    drm->saved.mode_valid != 0 && _dev_drm_save_connectors(drm);
 
   // The buffers, and the bitmap which is drawn into, which are all black
   pix_size_t size = {.w = drm->mode.hdisplay, .h = drm->mode.vdisplay};
@@ -459,6 +536,8 @@ pix_display_t *dev_drm_init(const char *device) {
     _dev_drm_free(drm);
     return NULL;
   }
+  _PIX_DISPLAY_LOCK();
   ((_dev_drm_ctx_t *)_pix_display_context(display))->drm = drm;
+  _PIX_DISPLAY_UNLOCK();
   return display;
 }

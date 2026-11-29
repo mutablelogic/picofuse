@@ -5,8 +5,8 @@
 
 // dev_drm_init() on the first DRM device's connected display, such as a
 // Raspberry Pi's DSI touch display: color bars, and a square moved over them
-// for a few seconds, redrawing only where it was and where it is. Redraws are
-// bound to the display's refresh, and there are none while nothing changes.
+// for a few seconds, redrawing only where it was and where it is, at most once
+// a refresh, which depends on the display, and none while nothing changes.
 // Skips where there's no DRM device or connected display, as on a Mac or in a
 // container.
 
@@ -109,10 +109,6 @@ test_main_sys(0) {
   sys_printf("[dev_drm] %d redraws in %ums, %.1f a second\n", drawn, (unsigned)took,
              (double)drawn * 1000.0 / (double)took);
 
-  // Bound to the refresh, which is about 60Hz, and not much slower
-  test_assert(drawn * 1000 / (int)took <= 75);
-  test_assert(drawn * 1000 / (int)took >= 20);
-
   // At most once an interval, when it's set
   pix_display_set_interval(display, 100);
   frames = _draws;
@@ -122,9 +118,15 @@ test_main_sys(0) {
     pix_poll();
     sys_sleep_ms(1);
   }
-  sys_printf("[dev_drm] %d redraws in a second at 100ms\n", _draws - frames);
-  test_assert(_draws - frames <= 11 && _draws - frames >= 8);
+  int interval_draws = _draws - frames;
+  sys_printf("[dev_drm] %d redraws in a second at 100ms\n", interval_draws);
 
-  // The console comes back
+  // The console comes back, before anything is asserted, so it does even if
+  // something fails
   pix_display_deinit(display);
+
+  // It kept up with something like a refresh, whatever the display's is, and the
+  // interval held it to about 10 a second
+  test_assert(drawn * 1000 / (int)took >= 20);
+  test_assert(interval_draws <= 11 && interval_draws >= 8);
 }
