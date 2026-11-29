@@ -15,19 +15,25 @@
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// Retain a free event slot from the pool, pre-tagged with its payload type
-// so a claimed-but-not-yet-filled slot can never be mistaken for a free one.
-hid_event_t *_hid_event_retain(hid_t *instance, hid_event_type_t type) {
-  if (instance == NULL || type == hid_event_type_none) {
+// Retain a free event slot from the pool for a device, pre-tagged with its
+// payload type so a claimed-but-not-yet-filled slot can never be mistaken for
+// a free one, and with the device and its registration's generation, taken
+// together under the lock, so an event filled for one registration can't be
+// taken for the next's if the device's replaced before it's pushed.
+hid_event_t *_hid_event_retain(hid_device_t *device, hid_event_type_t type) {
+  if (device == NULL || type == hid_event_type_none) {
     return NULL;
   }
 
   _HID_LOCK();
-  for (size_t i = 0; i < HID_EVENT_CAPACITY; i++) {
+  hid_t *instance = device->instance;
+  for (size_t i = 0; instance != NULL && i < HID_EVENT_CAPACITY; i++) {
     hid_event_t *event = &instance->events[i];
     if (event->type == hid_event_type_none) {
       *event = (hid_event_t){0};
       event->type = type;
+      event->device = device;
+      event->generation = device->generation;
       _HID_UNLOCK();
       return event;
     }
@@ -78,9 +84,6 @@ bool _hid_event_push(hid_event_t *event) {
     _hid_event_release(event);
     return false;
   }
-  _HID_LOCK();
-  event->generation = event->device->generation;
-  _HID_UNLOCK();
 
   if (!sys_event_queue_try_push(event->device->instance->queue,
                                 (sys_event_t)event)) {
@@ -97,7 +100,7 @@ bool hid_event_queue_keycode(hid_device_t *device, hid_state_t state,
   }
 
   hid_event_t *event =
-      _hid_event_retain(device->instance, hid_event_type_keycode);
+      _hid_event_retain(device, hid_event_type_keycode);
   if (event == NULL) {
     return false;
   }
@@ -164,7 +167,7 @@ bool hid_event_queue_metric_float(hid_device_t *device, const char *name,
   }
 
   hid_event_t *event =
-      _hid_event_retain(device->instance, hid_event_type_metric);
+      _hid_event_retain(device, hid_event_type_metric);
   if (event == NULL) {
     return false;
   }
@@ -185,7 +188,7 @@ bool hid_event_queue_touch(hid_device_t *device, hid_state_t state,
     return false;
   }
 
-  hid_event_t *event = _hid_event_retain(device->instance, hid_event_type_touch);
+  hid_event_t *event = _hid_event_retain(device, hid_event_type_touch);
   if (event == NULL) {
     return false;
   }
@@ -204,7 +207,7 @@ bool hid_event_queue_signal(hid_device_t *device, sys_env_signal_t signal) {
   }
 
   hid_event_t *event =
-      _hid_event_retain(device->instance, hid_event_type_signal);
+      _hid_event_retain(device, hid_event_type_signal);
   if (event == NULL) {
     return false;
   }
@@ -220,7 +223,7 @@ bool hid_event_queue_wifi(hid_device_t *device, hw_wifi_event_t event_type,
     return false;
   }
 
-  hid_event_t *event = _hid_event_retain(device->instance, hid_event_type_wifi);
+  hid_event_t *event = _hid_event_retain(device, hid_event_type_wifi);
   if (event == NULL) {
     return false;
   }
@@ -243,7 +246,7 @@ bool hid_event_queue_usb(hid_device_t *device, hw_usb_event_t event_type,
     return false;
   }
 
-  hid_event_t *event = _hid_event_retain(device->instance, hid_event_type_usb);
+  hid_event_t *event = _hid_event_retain(device, hid_event_type_usb);
   if (event == NULL) {
     return false;
   }
@@ -267,7 +270,7 @@ bool hid_event_queue_iostream(hid_device_t *device,
   }
 
   hid_event_t *event =
-      _hid_event_retain(device->instance, hid_event_type_iostream);
+      _hid_event_retain(device, hid_event_type_iostream);
   if (event == NULL) {
     return false;
   }
@@ -285,7 +288,7 @@ bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date) {
     return false;
   }
 
-  hid_event_t *event = _hid_event_retain(device->instance, hid_event_type_time);
+  hid_event_t *event = _hid_event_retain(device, hid_event_type_time);
   if (event == NULL) {
     return false;
   }
@@ -327,14 +330,24 @@ void hid_event_free(hid_event_t *event) {
   // finally releases the hid_device_t pool slot back, deferred until the
   // consumer is done with the event (event->device must stay valid until
   // then).
-  if (event != NULL && event->type == hid_event_type_timer &&
-      event->device != NULL && event->device->timer_remove_after_event) {
-    hid_t *instance = event->device->instance;
-    hid_device_t *device = event->device;
-    device->timer_remove_after_event = false;
-    if (instance != NULL) {
-      hid_deregister(instance, device);
+  //
+  // Only an event of the registration which is still there: a stale one's
+  // slot may be another one-shot timer's now, whose own event releases it.
+  hid_t *instance = NULL;
+  hid_device_t *device = NULL;
+  if (event != NULL && event->type == hid_event_type_timer && event->device != NULL) {
+    _HID_LOCK();
+    if (event->device->type != hid_type_none &&
+        event->device->generation == event->generation &&
+        event->device->timer_remove_after_event) {
+      device = event->device;
+      instance = device->instance;
+      device->timer_remove_after_event = false;
     }
+    _HID_UNLOCK();
+  }
+  if (instance != NULL) {
+    hid_deregister(instance, device);
   }
 
   _hid_event_release(event);

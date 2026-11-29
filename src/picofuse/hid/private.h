@@ -81,10 +81,11 @@ void _hid_unlock(void);
 // Returns NULL when not (yet) initialized.
 hid_t *_hid_singleton(void);
 
-// Defined in event.c. Retain a free event slot from instance->events[],
-// pre-tagged with its payload type - the caller fills in the rest of the
+// Defined in event.c. Retain a free event slot from the device's instance's events,
+// pre-tagged with its payload type, the device, and its registration's generation
+// (see hid_event_current()) - the caller fills in the rest of the
 // payload and pushes it with _hid_event_push().
-hid_event_t *_hid_event_retain(hid_t *instance, hid_event_type_t type);
+hid_event_t *_hid_event_retain(hid_device_t *device, hid_event_type_t type);
 
 // Defined in event.c. Push a retained-and-filled event onto its owning
 // instance's queue, releasing it back to the pool on failure (mirrors the

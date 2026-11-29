@@ -91,7 +91,7 @@ static void _hid_timer_callback(sys_timer_t *timer) {
   }
 
   hid_event_t *event =
-      _hid_event_retain(device->instance, hid_event_type_timer);
+      _hid_event_retain(device, hid_event_type_timer);
   if (event != NULL) {
     event->device = device;
     event->data.timer.userdata = userdata;

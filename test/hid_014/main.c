@@ -3,7 +3,9 @@
 #include <test/test.h>
 
 // hid_event_current(): an event queued for a device which is deregistered, and
-// whose slot's reused for another, isn't current, and the other's events are
+// whose slot's reused for another, isn't current, and the other's events are. And
+// a repeating timer's event which outlives it doesn't release the one-shot timer
+// which has its slot when it's freed: only the one-shot's own event does.
 
 static const hid_device_callbacks_t _none = {0};
 
@@ -37,6 +39,30 @@ test_main_hw(0) {
   test_assert(hid_deregister(hid, second));
   test_assert(!hid_event_current(now));
   hid_event_free(now);
+
+  // A repeating timer's event, kept while the timer's deregistered and a one-shot
+  // timer takes its slot and fires
+  hid_device_t *repeating = hid_register_timer(hid, 1, 20, true, NULL);
+  test_assert(repeating != NULL);
+  hid_event_t *stale = (hid_event_t *)sys_event_queue_timed_pop(queue, 1000);
+  test_assert(stale != NULL && stale->type == hid_event_type_timer);
+  test_assert(hid_deregister(hid, repeating));
+  hid_event_t *extra;
+  while ((extra = (hid_event_t *)sys_event_queue_try_pop(queue)) != NULL) {
+    hid_event_free(extra); // any more it queued
+  }
+  hid_device_t *once = hid_register_timer(hid, 2, 20, false, NULL);
+  test_assert(once == repeating); // the same slot
+  hid_event_t *fired = (hid_event_t *)sys_event_queue_timed_pop(queue, 1000);
+  test_assert(fired != NULL && fired->type == hid_event_type_timer);
+  test_assert(!hid_event_current(stale) && hid_event_current(fired));
+
+  // Freeing the stale event leaves the one-shot registered, and freeing its own
+  // releases it
+  hid_event_free(stale);
+  test_assert(hid_device_info(once, NULL, NULL, NULL, NULL));
+  hid_event_free(fired);
+  test_assert(!hid_device_info(once, NULL, NULL, NULL, NULL));
 
   hid_deinit(hid);
   sys_event_queue_deinit(queue);
