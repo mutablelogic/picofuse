@@ -1,6 +1,14 @@
+# evdev input devices, on Linux
+if(NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_evdev_src linux/evdev.c)
+else()
+    set(_evdev_src stub/evdev.c)
+endif()
+
 picofuse_library(
     NAME picofuse-hid
     SOURCES
+        ${_evdev_src}
         adc.c
         event.c
         gpio.c
