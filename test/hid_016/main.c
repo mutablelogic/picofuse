@@ -104,8 +104,16 @@ test_main_sys(0) {
   test_assert(event != NULL && !hid_event_current(event));
   hid_event_free(event);
   test_assert(g_frees == 6);
+
+  // Data of an event still out is freed as HID's deinitialized
+  device = hid_register(instance, "backend", 8, hid_type_other, hid_class_unknown, 0, NULL,
+                        callbacks);
+  test_assert(device != NULL);
+  test_assert(hid_event_queue_custom(device, KIND_DATA, NULL, 0, &payload, on_free));
+  test_assert(g_frees == 6);
+  hid_deinit(instance);
+  test_assert(g_frees == 7);
   sys_printf("[hid_016] custom events and context\n");
 
-  hid_deinit(instance);
   sys_event_queue_deinit(queue);
 }
