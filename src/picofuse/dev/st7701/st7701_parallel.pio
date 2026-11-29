@@ -1,0 +1,22 @@
+; The ST7701's 16 data pins, RGB565. After Pimoroni's Presto driver
+; (github.com/pimoroni/presto, Copyright (c) 2024 Pimoroni Ltd, MIT
+; licence, reproduced in full in NOTICE.md).
+;
+; A pixel each 4 cycles, after IRQ 4 from the timing state machine at the start
+; of each row: at the timing state machine's clock that's a pixel each two dot
+; clocks, which doubles them across. Each FIFO word is one pixel, written by a
+; 16-bit DMA transfer, which puts it in both halves, so bit reversing the word
+; puts the pixel's bits on the pins in the panel's order. Side set is data
+; enable, which the panel, in HV mode, ignores.
+.program st7701_parallel
+.side_set 1
+
+.wrap_target
+  mov x, y         side 1  ; y is set to width-1 when it starts
+  wait 1 irq 4     side 1  ; wait for the irq from the timing SM
+loop:
+  out isr, 32      side 1
+  mov pins, ::isr  side 1 [1]
+  jmp x-- loop     side 1
+  mov pins, null   side 1
+.wrap

@@ -1,0 +1,24 @@
+; The ST7701's sync pins and dot clock. From Pimoroni's Presto driver
+; (github.com/pimoroni/presto, Copyright (c) 2024 Pimoroni Ltd, MIT
+; licence, reproduced in full in NOTICE.md),
+; without its `.origin 0`, as it has no absolute jumps.
+;
+; Each word sets the two sync pins and then waits for a number of dot clocks:
+; 31: VSYNC
+; 30: HSYNC
+; 29-16: Delay, in dot clocks, less 3
+; 15-0:  Instruction to run after the delay:
+;        nop   : 0xb042
+;        irq n : 0xd00n, to signal the CPU or the parallel state machine
+; Side set is the dot clock, which runs continuously.
+.program st7701_timing
+.side_set 1
+
+.wrap_target
+  out pins, 2         side 0    ; Set VS & HS
+  out x, 14           side 1    ; Loop count
+sync_loop:
+  nop                 side 0
+  jmp x--, sync_loop  side 1
+  out exec, 16        side 0
+.wrap
