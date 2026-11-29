@@ -178,7 +178,8 @@ extern sys_iostream_t *sys_string_open(char *buf, size_t cap);
  * @param str Pointer to the escape sequence, starting at the backslash
  * (e.g. as matched by sys_scanner_escapes - see sys/scanner.h).
  * @param len The escape's exact length in bytes (2 for \\" \\\\ \\/ \\b
- * \\f \\n \\r \\t, 6 for \\uXXXX), or 0 for str's length up to its own
+ * \\f \\n \\r \\t, 6 for \\uXXXX, 12 for a UTF-16 surrogate pair such as
+ * \\uD83D\\uDE00, which is one rune above U+FFFF), or 0 for str's length up to its own
  * NUL terminator. Either way, str must contain exactly one escape and
  * nothing else - anything past it (before len bytes, or before the
  * terminator when len is 0) is a parse error, not silently ignored. With
@@ -189,7 +190,8 @@ extern sys_iostream_t *sys_string_open(char *buf, size_t cap);
  * @return true if str starts with a recognized escape of exactly len
  * bytes (when len is nonzero), false otherwise - including a \\uXXXX
  * that decodes to a lone UTF-16 surrogate (D800-DFFF), which isn't a
- * valid standalone rune.
+ * valid standalone rune, or a high surrogate followed by anything but a
+ * low one.
  */
 extern bool sys_string_parse_escape(const char *str, size_t len, rune_t *rune);
 

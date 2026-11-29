@@ -112,6 +112,20 @@ test_main_sys(0) {
     test_assert(n == 3);
     test_assert(memcmp(buf, "\xE4\xB8\xAD", 3) == 0);
   }
+  {
+    // \uD83D\uDE00 - a UTF-16 pair, U+1F600, 4 UTF-8 bytes.
+    char buf[16] = {0};
+    ptrdiff_t n = sys_string_parse_quoted("\"a\\uD83D\\uDE00b\"", 0, buf, sizeof(buf));
+    test_assert(n == 6);
+    test_assert(memcmp(buf, "a\xF0\x9F\x98\x80" "b", 6) == 0);
+  }
+  {
+    // A pair with an explicit length, and in place.
+    char buf[] = "\"\\udbff\\udfff\"";
+    ptrdiff_t n = sys_string_parse_quoted(buf, sizeof(buf) - 1, buf, sizeof(buf));
+    test_assert(n == 4);
+    test_assert(memcmp(buf, "\xF4\x8F\xBF\xBF", 4) == 0);
+  }
 
   ///////////////////////////////////////////////////////////////////////
   // Ordinary multi-byte UTF-8 content passes through unchanged.
@@ -161,6 +175,17 @@ test_main_sys(0) {
     char buf[16] = {0};
     // Malformed \u.
     test_assert(sys_string_parse_quoted("\"\\uZZZZ\"", 0, buf, sizeof(buf)) == -1);
+  }
+  {
+    char buf[16] = {0};
+    // Lone surrogates, a high one followed by something else, and one cut short.
+    test_assert(sys_string_parse_quoted("\"\\uD83D\"", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uDE00\"", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uD83Dx\"", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uD83D\\u0041\"", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uD83D\\n\"", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uD8", 0, buf, sizeof(buf)) == -1);
+    test_assert(sys_string_parse_quoted("\"\\uD83D\\uDE", 0, buf, sizeof(buf)) == -1);
   }
   {
     char buf[16] = {0};
