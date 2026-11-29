@@ -75,6 +75,12 @@ if(DEFINED PICO_BOARD)
     )
 
 
+    # PSRAM on an RP2350, which the SDK sets up as it starts, where the board
+    # has it - see sys_mem_psram()
+    if(PICO_PLATFORM MATCHES "^rp2350")
+        list(APPEND _picosdk_targets hardware_psram)
+    endif()
+
     if(PICO_CYW43_SUPPORTED)
         if(PICOFUSE_WIFI)
             list(APPEND _picosdk_targets pico_cyw43_arch_lwip_threadsafe_background)

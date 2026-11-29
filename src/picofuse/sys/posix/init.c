@@ -14,6 +14,8 @@ extern void _sys_timer_module_exit(void);
 extern bool _sys_mem_module_init(size_t capacity, void *(*malloc_fn)(size_t),
                                  void (*free_fn)(void *));
 extern void _sys_mem_module_exit(void);
+extern void _sys_mem_psram_init(void);
+extern void _sys_mem_psram_exit(void);
 
 // Defined in event/runloop.c.
 extern bool _sys_runloop_module_init(void);
@@ -37,6 +39,9 @@ void sys_init(int argc, char *argv[], size_t arena_size, sys_stdio_t stdio) {
   sys_timestamp_ms();
   // Configure the default arena backing sys_malloc() and friends, if asked
   _sys_mem_module_init(arena_size, malloc, free);
+
+  // The arena over PSRAM, or a stand-in on a host - see sys_mem_psram()
+  _sys_mem_psram_init();
   // Create the mutex guarding the run loop singleton
   _sys_runloop_module_init();
 }
@@ -52,6 +57,10 @@ void sys_exit(void) {
   _sys_mem_module_exit();
   // Stop and release any still-active timers
   _sys_timer_module_exit();
+
+  // Tear down the PSRAM arena, and its region, once no timer callback can use
+  // it
+  _sys_mem_psram_exit();
   // Release the standard input and output streams
   _sys_stdio_module_exit();
   // Deinitialize the printf mutex for thread-safe operations

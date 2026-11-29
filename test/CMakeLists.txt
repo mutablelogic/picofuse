@@ -420,6 +420,12 @@ picofuse_test(sys_124
 	sys_124/main.c
 )
 
+# sys_mem_psram(): the arena over PSRAM, or a stand-in on a host - see
+# sys_125/main.c
+picofuse_test(sys_125
+	sys_125/main.c
+)
+
 # sys_string_open
 picofuse_test(sys_078
 	sys_078/main.c
