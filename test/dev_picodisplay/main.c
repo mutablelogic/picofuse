@@ -8,10 +8,10 @@
 // dev_picodisplay_init() on a Pimoroni Pico Display Pack: the RGB LED red,
 // green and blue in turn, the backlight dimmed and back, then the screen and
 // LED a color for each button pressed - A red, B green, X blue and Y white -
-// until all four are pressed, or for 20 seconds. With nothing attached it
+// until all four are pressed, or for 4 seconds. With nothing attached it
 // still runs. Pico-only.
 
-#define RUN_MS 20000
+#define RUN_MS 4000
 #define STEP_MS 500
 
 static pix_color_t _color = PIX_COLOR_BLACK;

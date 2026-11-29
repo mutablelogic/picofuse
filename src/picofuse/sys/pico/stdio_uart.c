@@ -10,6 +10,14 @@
 #define SYS_STDIO_UART_BUFFER_SIZE 256
 #endif
 
+// Whether the board has a default UART, which a Pimoroni Presto, for one, hasn't
+#if defined(PICO_DEFAULT_UART) && defined(PICO_DEFAULT_UART_TX_PIN) &&                 \
+    defined(PICO_DEFAULT_UART_RX_PIN)
+#define _SYS_STDIO_UART_AVAILABLE 1
+#else
+#define _SYS_STDIO_UART_AVAILABLE 0
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
@@ -145,7 +153,14 @@ static sys_iostream_t *_sys_stdio_uart_open(uart_inst_t *uart) {
 ///////////////////////////////////////////////////////////////////////////////
 // MODULE LIFECYCLE
 
-void _sys_stdio_uart_init(void) {
+// The board's default UART, or false if it has none, such as a Pimoroni Presto,
+// which has no UART pins broken out
+bool _sys_stdio_uart_init(void) {
+#if !_SYS_STDIO_UART_AVAILABLE
+  (void)_sys_stdio_uart_irq; // which a board with a UART uses
+  (void)_sys_stdio_uart_open;
+  return false;
+#else
   _sys_stdio_uart = uart_get_instance(PICO_DEFAULT_UART);
   sys_assert(_sys_stdio_uart != NULL);
   gpio_pull_up(PICO_DEFAULT_UART_TX_PIN);
@@ -167,6 +182,8 @@ void _sys_stdio_uart_init(void) {
   _sys_stdio_uart_buffer_write = 0;
   _sys_stdio_uart_buffer_count = 0;
   _sys_stdio_uart_write_blocked = false;
+  return true;
+#endif
 }
 
 void _sys_stdio_uart_exit(void) {

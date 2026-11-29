@@ -3,7 +3,7 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// Needed for the PIMORONI_PRESTO_TOUCH_* board macros checked below -
+// Needed for the PRESTO_TOUCH_* board macros checked below -
 // picofuse/hw.h is platform-agnostic and pulls in none of the Pico SDK's
 // own headers, so without this every #if defined() here silently sees an
 // undefined macro regardless of what the board actually provides (see
@@ -13,9 +13,9 @@
 // Presto's own touch panel over I2C - detection only (no human touch
 // required to pass), plus a short window that prints anything a real touch
 // produces if one happens to land during the run.
-#if defined(PIMORONI_PRESTO_TOUCH_I2C) &&                                     \
-    defined(PIMORONI_PRESTO_TOUCH_SDA_PIN) &&                                \
-    defined(PIMORONI_PRESTO_TOUCH_SCL_PIN)
+#if defined(PRESTO_TOUCH_I2C) &&                                     \
+    defined(PRESTO_TOUCH_SDA_PIN) &&                                \
+    defined(PRESTO_TOUCH_SCL_PIN)
 
 static void _on_touch(dev_ft6236_t *ft6236, const hid_touch_t *touch,
                       void *userdata) {
@@ -27,57 +27,56 @@ static void _on_touch(dev_ft6236_t *ft6236, const hid_touch_t *touch,
 
 test_main_hw(0) {
   hw_gpio_t *sda =
-      hw_gpio_init(0, PIMORONI_PRESTO_TOUCH_SDA_PIN, hw_gpio_i2c);
+      hw_gpio_init(0, PRESTO_TOUCH_SDA_PIN, hw_gpio_i2c);
   hw_gpio_t *scl =
-      hw_gpio_init(0, PIMORONI_PRESTO_TOUCH_SCL_PIN, hw_gpio_i2c);
+      hw_gpio_init(0, PRESTO_TOUCH_SCL_PIN, hw_gpio_i2c);
   test_assert(sda != NULL);
   test_assert(scl != NULL);
 
-  // Board header (include/boards/presto.h) declares
-  // PIMORONI_PRESTO_TOUCH_I2C_ADDR as 0x48, but dev_ft6236.h documents
+  // A board header could declare
+  // PRESTO_TOUCH_I2C_ADDR as 0x48, but dev_ft6236.h documents
   // 0x38 as the only address a real FT6236 ever responds at (no
   // address-select pin) - probe both on the real bus rather than assume
   // either is right for whatever chip is actually wired up here.
-  hw_deviceio_t *probe = hw_i2c_init(PIMORONI_PRESTO_TOUCH_I2C,
+  hw_deviceio_t *probe = hw_i2c_init(PRESTO_TOUCH_I2C,
                                      DEV_FT6236_I2C_ADDR_DEFAULT, sda, scl);
   test_assert(probe != NULL);
 
   bool ack_default = hw_i2c_detect(probe, DEV_FT6236_I2C_ADDR_DEFAULT);
-#if defined(PIMORONI_PRESTO_TOUCH_I2C_ADDR)
-  bool ack_board = hw_i2c_detect(probe, PIMORONI_PRESTO_TOUCH_I2C_ADDR);
+#if defined(PRESTO_TOUCH_I2C_ADDR)
+  bool ack_board = hw_i2c_detect(probe, PRESTO_TOUCH_I2C_ADDR);
 #else
   bool ack_board = false;
 #endif
   sys_printf("[dev_ft6236] I2C%u ack: 0x%02X(FT6236 default)=%d",
-             PIMORONI_PRESTO_TOUCH_I2C, DEV_FT6236_I2C_ADDR_DEFAULT,
+             PRESTO_TOUCH_I2C, DEV_FT6236_I2C_ADDR_DEFAULT,
              ack_default);
-#if defined(PIMORONI_PRESTO_TOUCH_I2C_ADDR)
-  sys_printf(" 0x%02X(board)=%d", PIMORONI_PRESTO_TOUCH_I2C_ADDR, ack_board);
+#if defined(PRESTO_TOUCH_I2C_ADDR)
+  sys_printf(" 0x%02X(board)=%d", PRESTO_TOUCH_I2C_ADDR, ack_board);
 #endif
   sys_printf("\n");
 
   hw_deviceio_deinit(probe);
 
   uint8_t addr = ack_board
-#if defined(PIMORONI_PRESTO_TOUCH_I2C_ADDR)
-                     ? PIMORONI_PRESTO_TOUCH_I2C_ADDR
+#if defined(PRESTO_TOUCH_I2C_ADDR)
+                     ? PRESTO_TOUCH_I2C_ADDR
 #else
                      ? DEV_FT6236_I2C_ADDR_DEFAULT
 #endif
                      : DEV_FT6236_I2C_ADDR_DEFAULT;
 
   hw_deviceio_t *device =
-      hw_i2c_init(PIMORONI_PRESTO_TOUCH_I2C, addr, sda, scl);
+      hw_i2c_init(PRESTO_TOUCH_I2C, addr, sda, scl);
   test_assert(device != NULL);
 
   hw_gpio_t *int_pin = NULL;
-#if defined(PIMORONI_PRESTO_TOUCH_INT_PIN)
-  int_pin = hw_gpio_init(0, PIMORONI_PRESTO_TOUCH_INT_PIN, hw_gpio_pullup);
+#if defined(PRESTO_TOUCH_INT_PIN)
+  int_pin = hw_gpio_init(0, PRESTO_TOUCH_INT_PIN, hw_gpio_pullup);
 #endif
 
-  // No PIMORONI_PRESTO_TOUCH_*RESET*_PIN macro exists on this board's own
-  // header - the reset_pin config field exists for wiring that does
-  // expose one, not exercised here.
+  // The pico-sdk's Presto header gives PRESTO_TOUCH_RESET_PIN too, which
+  // the reset_pin config field could use, but it's not exercised here.
   dev_ft6236_config_t config;
   dev_ft6236_default_config(&config);
   config.int_pin = int_pin;
@@ -109,7 +108,7 @@ test_main_hw(0) {
 #else
 
 test_main_hw(0) {
-  sys_printf("[dev_ft6236] board has no PIMORONI_PRESTO_TOUCH_* pins - "
+  sys_printf("[dev_ft6236] board has no PRESTO_TOUCH_* pins - "
              "nothing to exercise\n");
 }
 

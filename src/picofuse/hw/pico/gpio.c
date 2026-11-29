@@ -7,14 +7,14 @@
 #include <picofuse/sys.h>
 #include <string.h>
 
-// A picofuse-owned board header (see include/boards/) always wins if it
-// already defined PICO_USER_SW_PIN itself. Otherwise, recognize known
-// upstream pico-sdk board button-pin macros too - PICO_BOARD_HEADER_DIRS
-// always falls back to pico-sdk's own src/boards/include/boards/ (see
-// generic_board.cmake), so PICO_BOARD can legitimately resolve to one of
-// these directly, without picofuse shipping a header for it at all.
+// A board header which defines PICO_USER_SW_PIN itself wins. Otherwise,
+// recognize the pico-sdk's own boards' user button macros, as each board's
+// header (src/boards/include/boards/) names its own, and picofuse ships no
+// board headers of its own.
 //
-// Two are deliberately excluded:
+// The *_RESET_SW_PIN macros of Pimoroni's Badger 2350, Blinky 2350 and Tufty
+// 2350 are left out: they're the reset button, wired for long-press detection,
+// not a button an app can use. Two others are deliberately excluded too:
 // - PI500_RP2040_POWER_BUTTON_PIN is wired to power control, and that
 //   board's own header warns against even reading it ("DO NOT SCAN OR YOU
 //   WON'T BE ABLE TO TURN THE PI500 ON!").
@@ -25,6 +25,8 @@
 #ifndef PICO_USER_SW_PIN
 #if defined(BADGER2040_USER_SW_PIN)
 #define PICO_USER_SW_PIN BADGER2040_USER_SW_PIN
+#elif defined(EXPLORER_USER_SW_PIN)
+#define PICO_USER_SW_PIN EXPLORER_USER_SW_PIN
 #elif defined(INTERSTATE75_USER_SW_PIN)
 #define PICO_USER_SW_PIN INTERSTATE75_USER_SW_PIN
 #elif defined(KEYBOW2040_USER_SW_PIN)
@@ -33,6 +35,10 @@
 #define PICO_USER_SW_PIN MOTOR2040_USER_SW_PIN
 #elif defined(PICOLIPO_USER_SW_PIN)
 #define PICO_USER_SW_PIN PICOLIPO_USER_SW_PIN
+#elif defined(PIMORONI_PICO_LIPO2_USER_SW_PIN)
+#define PICO_USER_SW_PIN PIMORONI_PICO_LIPO2_USER_SW_PIN
+#elif defined(PIMORONI_PICO_LIPO2XL_W_USER_SW_PIN)
+#define PICO_USER_SW_PIN PIMORONI_PICO_LIPO2XL_W_USER_SW_PIN
 #elif defined(PIMORONI_PICO_PLUS2_USER_SW_PIN)
 #define PICO_USER_SW_PIN PIMORONI_PICO_PLUS2_USER_SW_PIN
 #elif defined(PIMORONI_PICO_PLUS2_W_USER_SW_PIN)
@@ -41,6 +47,8 @@
 #define PICO_USER_SW_PIN PLASMA2040_USER_SW_PIN
 #elif defined(PLASMA2350_USER_SW_PIN)
 #define PICO_USER_SW_PIN PLASMA2350_USER_SW_PIN
+#elif defined(PRESTO_USER_SW_PIN)
+#define PICO_USER_SW_PIN PRESTO_USER_SW_PIN
 #elif defined(SERVO2040_USER_SW_PIN)
 #define PICO_USER_SW_PIN SERVO2040_USER_SW_PIN
 #elif defined(SPARKFUN_IOTREDBOARD_RP2350_USER_SW_PIN)
@@ -49,6 +57,10 @@
 #define PICO_USER_SW_PIN TINY2040_USER_SW_PIN
 #elif defined(TINY2350_USER_SW_PIN)
 #define PICO_USER_SW_PIN TINY2350_USER_SW_PIN
+#elif defined(TINYFX_USER_SW_PIN)
+#define PICO_USER_SW_PIN TINYFX_USER_SW_PIN
+#elif defined(TUFTY2040_USER_SW_PIN)
+#define PICO_USER_SW_PIN TUFTY2040_USER_SW_PIN
 #elif defined(WEACT_STUDIO_RP2350B_USER_SW_PIN)
 #define PICO_USER_SW_PIN WEACT_STUDIO_RP2350B_USER_SW_PIN
 #elif defined(WEACT_STUDIO_USER_SW_PIN)

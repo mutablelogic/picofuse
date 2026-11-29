@@ -5,7 +5,8 @@
 
 // hid_register_user_button(): a real register/handle/userdata/deregister
 // round trip against the board's known user-button pin macro
-// (PICO_USER_SW_PIN / PIMORONI_PICO_LIPO2_USER_SW_PIN - see userbutton.c).
+// (PICO_USER_SW_PIN, or a board's own, such as PRESTO_USER_SW_PIN - see
+// hw/pico/gpio.c).
 // Host-only builds never define one of these (they only ever come from a
 // pico-sdk board header), so this is Pico-only - there's nothing
 // meaningful to assert on a host build.
