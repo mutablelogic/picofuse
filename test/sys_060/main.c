@@ -131,6 +131,69 @@ test_main_sys(0) {
   }
 
   ///////////////////////////////////////////////////////////////////////
+  // A high surrogate followed by a low one is a UTF-16 pair: one rune
+  // above U+FFFF, in 12 bytes. Anything else after a high surrogate is
+  // still a lone one.
+
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\uDE00", 0, &r) == true); // U+1F600
+    test_assert(r == 0x1F600);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\ud800\\udc00", 12, &r) == true); // first
+    test_assert(r == 0x10000);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uDBFF\\uDFFF", 12, &r) == true); // last
+    test_assert(r == 0x10FFFF);
+  }
+  {
+    // A pair is only read with len 12 or 0, so 6 is a lone high surrogate
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\uDE00", 6, &r) == false);
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\u0041", 0, &r) == false); // not low
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\uD83D", 0, &r) == false); // two high
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uDE00\\uD83D", 0, &r) == false); // reversed
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\uDE", 0, &r) == false); // cut short
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83Dx", 0, &r) == false);
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    // 12 bytes which aren't a pair
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\u0041\\u0042", 12, &r) == false);
+    test_assert(r == RUNE_ERROR);
+  }
+  {
+    rune_t r = 0;
+    test_assert(sys_string_parse_escape("\\uD83D\\uDE00x", 0, &r) == false); // trailing
+    test_assert(r == RUNE_ERROR);
+  }
+
+  ///////////////////////////////////////////////////////////////////////
   // len == 0: str's own NUL terminator stands in for len - str must
   // still contain exactly one escape and nothing else, same as with an
   // explicit len. Trailing content is a parse error, not ignored.

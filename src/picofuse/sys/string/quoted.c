@@ -13,9 +13,9 @@ static inline void _sys_string_append(char *out, size_t cap, size_t *written, ch
   (*written)++;
 }
 
-// Encodes r (0x0000-0xFFFF, never a UTF-16 surrogate - see
+// Encodes r (0x0000-0x10FFFF, never a UTF-16 surrogate - see
 // sys_string_parse_escape()) as UTF-8 into buf, returning the byte count
-// (1-3).
+// (1-4).
 static inline size_t _sys_string_utf8_encode(rune_t r, char *buf) {
   if (r < 0x80) {
     buf[0] = (char)r;
@@ -26,10 +26,27 @@ static inline size_t _sys_string_utf8_encode(rune_t r, char *buf) {
     buf[1] = (char)(0x80 | (r & 0x3F));
     return 2;
   }
-  buf[0] = (char)(0xE0 | (r >> 12));
-  buf[1] = (char)(0x80 | ((r >> 6) & 0x3F));
-  buf[2] = (char)(0x80 | (r & 0x3F));
-  return 3;
+  if (r < 0x10000) {
+    buf[0] = (char)(0xE0 | (r >> 12));
+    buf[1] = (char)(0x80 | ((r >> 6) & 0x3F));
+    buf[2] = (char)(0x80 | (r & 0x3F));
+    return 3;
+  }
+  buf[0] = (char)(0xF0 | (r >> 18));
+  buf[1] = (char)(0x80 | ((r >> 12) & 0x3F));
+  buf[2] = (char)(0x80 | ((r >> 6) & 0x3F));
+  buf[3] = (char)(0x80 | (r & 0x3F));
+  return 4;
+}
+
+// YES if the escape at str is \u with a high surrogate, followed by \u, so
+// it's a UTF-16 pair's 12 bytes if it's valid. Each byte is only read once
+// those before it are known not to be the terminator.
+static inline bool _sys_string_pair(const char *str) {
+  return (str[2] == 'd' || str[2] == 'D') &&
+         ((str[3] >= '8' && str[3] <= '9') || (str[3] >= 'a' && str[3] <= 'b') ||
+          (str[3] >= 'A' && str[3] <= 'B')) &&
+         str[4] != '\0' && str[5] != '\0' && str[6] == '\\' && str[7] == 'u';
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -85,15 +102,15 @@ ptrdiff_t sys_string_parse_quoted(const char *str, size_t len, char *out,
         pos += 2;
         continue;
       }
-      // Passing exactly the escape's own length (2, or 6 for \uXXXX) -
-      // not 0 - means sys_string_parse_escape() only ever looks at
-      // these bytes, regardless of what follows them here.
-      size_t want = (next == 'u') ? 6 : 2;
+      // Passing exactly the escape's own length (2, 6 for \uXXXX, or 12
+      // for a UTF-16 pair) - not 0 - means sys_string_parse_escape() only
+      // ever looks at these bytes, regardless of what follows them here.
+      size_t want = next != 'u' ? 2 : _sys_string_pair(pos) ? 12 : 6;
       rune_t r;
       if (!sys_string_parse_escape(pos, want, &r)) {
         return -1;
       }
-      char buf[3];
+      char buf[4];
       size_t n = _sys_string_utf8_encode(r, buf);
       for (size_t i = 0; i < n; i++) {
         _sys_string_append(out, cap, &written, buf[i]);
