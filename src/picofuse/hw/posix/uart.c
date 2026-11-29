@@ -1,4 +1,5 @@
 #include "../../sys/iostream/iostream.h"
+#include "../../sys/posix/watch.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <picofuse/hw.h>
@@ -8,39 +9,27 @@
 #include <termios.h>
 #include <unistd.h>
 
-#ifndef HW_UART_BUFFER_SIZE
-#define HW_UART_BUFFER_SIZE 256
-#endif
-
-// How often the background RX thread re-checks whether it should keep
-// running, between otherwise-blocking poll() calls.
-#define HW_UART_POLL_TIMEOUT_MS 100
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
 // One heap-allocated context per open device - unlike Pico's fixed
 // NUM_UARTS instances, POSIX device paths are unbounded, so there's no
-// fixed-size pool to embed this in.
+// fixed-size pool to embed this in. Its descriptor's non-blocking: a read
+// takes what the OS's own input buffer has, and it's watched (see
+// sys/posix/watch.h) while there's a callback, which is told each time more
+// arrives.
 typedef struct {
   int fd;
-  // Clear to ask the background thread to exit. A plain bool (even
-  // volatile) shared between threads with no synchronization is a data
-  // race in C - volatile only affects compiler reordering/caching, not
-  // cross-thread visibility or atomicity - so this is a real sys_atomic_t
-  // instead, 0/1 standing in for false/true.
-  sys_atomic_t running;
-  sys_waitgroup_t *wg; // signaled by the thread just before it exits
-  sys_mutex_t *lock;   // guards everything below, shared with the thread
+  bool watched;        // the watcher has it, while there's a callback
+  sys_mutex_t *lock;   // guards everything below, and the stream's callback
   sys_iostream_t *stream;
   // sys_iostream_peek() reads one byte then calls seek(s, -1, false) to
   // undo it (iostream.h's own contract) - last_byte is whatever read()
   // most recently handed back, and seek(-1) moves it into pushback for
-  // the next read() to return again before touching the ring buffer.
+  // the next read() to return again before reading the device.
   int last_byte;
   int pushback;
-  char rx_buf[HW_UART_BUFFER_SIZE];
-  size_t rx_read, rx_write, rx_count;
 } _hw_uart_ctx_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -185,70 +174,22 @@ static bool _hw_uart_apply_format(struct termios *tio,
   return true;
 }
 
-static void _hw_uart_rx_thread(void *arg) {
+// On the watcher's thread, each time more arrives
+static void _hw_uart_ready(void *arg) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)arg;
-  struct pollfd pfd = {.fd = ctx->fd, .events = POLLIN, .revents = 0};
-
-  while (sys_atomic_get(&ctx->running) != 0) {
-    int res = poll(&pfd, 1, HW_UART_POLL_TIMEOUT_MS);
-    if (res < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      sys_debugf("hw", "uart_init_device: poll error on fd=%d, stopping",
-                 ctx->fd);
-      break;
-    }
-    if (res == 0) {
-      continue; // timeout - just recheck ctx->running
-    }
-
-    char buf[64];
-    ssize_t got = read(ctx->fd, buf, sizeof(buf));
-    if (got < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      sys_debugf("hw", "uart_init_device: read error on fd=%d, stopping",
-                 ctx->fd);
-      break;
-    }
-    if (got == 0) {
-      sys_debugf("hw",
-                 "uart_init_device: read EOF on fd=%d, stopping "
-                 "(disconnected?)",
-                 ctx->fd);
-      break;
-    }
-
-    sys_mutex_lock(ctx->lock);
-    for (ssize_t i = 0; i < got && ctx->rx_count < HW_UART_BUFFER_SIZE; i++) {
-      ctx->rx_buf[ctx->rx_write] = buf[i];
-      ctx->rx_write = (ctx->rx_write + 1) % HW_UART_BUFFER_SIZE;
-      ctx->rx_count++;
-    }
-    // Snapshot callback/userdata together under the same lock that
-    // _hw_uart_ops_set_callback() writes them under, so this thread never
-    // sees a mismatched pair - then call out to user code only after
-    // releasing the lock, since a callback that itself touches ctx->lock
-    // (via sys_iostream_read() on this same stream, say) would otherwise
-    // deadlock.
-    sys_iostream_callback_t callback = ctx->stream->backend.uart.callback;
-    void *userdata = ctx->stream->backend.uart.userdata;
-    sys_mutex_unlock(ctx->lock);
-
-    if (callback != NULL) {
-      callback(ctx->stream, sys_iostream_event_read, userdata);
-    }
+  sys_mutex_lock(ctx->lock);
+  sys_iostream_callback_t callback = ctx->stream->backend.uart.callback;
+  void *userdata = ctx->stream->backend.uart.userdata;
+  sys_mutex_unlock(ctx->lock);
+  if (callback != NULL) {
+    callback(ctx->stream, sys_iostream_event_read, userdata);
   }
-
-  sys_atomic_set(&ctx->running, 0);
-  sys_waitgroup_done(ctx->wg);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - OPS
 
+// A byte which was peeked at, then what the device has, without waiting
 static size_t _hw_uart_ops_read(sys_iostream_t *s, char *buf, size_t n) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)s->backend.uart.instance;
 
@@ -259,25 +200,42 @@ static size_t _hw_uart_ops_read(sys_iostream_t *s, char *buf, size_t n) {
     ctx->last_byte = ctx->pushback;
     ctx->pushback = -1;
   }
-  while (read_n < n && ctx->rx_count > 0) {
-    uint8_t byte = (uint8_t)ctx->rx_buf[ctx->rx_read];
-    ctx->rx_read = (ctx->rx_read + 1) % HW_UART_BUFFER_SIZE;
-    ctx->rx_count--;
-    buf[read_n++] = (char)byte;
-    ctx->last_byte = byte;
+  while (read_n < n) {
+    ssize_t got = read(ctx->fd, buf + read_n, n - read_n);
+    if (got < 0 && errno == EINTR) {
+      continue;
+    }
+    if (got <= 0) {
+      break; // nothing more, or it's gone
+    }
+    read_n += (size_t)got;
+    ctx->last_byte = (uint8_t)buf[read_n - 1];
   }
   sys_mutex_unlock(ctx->lock);
   return read_n;
 }
 
-// A direct, blocking write(2) - no software buffering on the TX side,
-// since a POSIX serial write essentially never has to wait for "room"
-// (the kernel's own output buffer absorbs it) - see hw_uart_init_device()'s
-// own doc.
+// All of it, waiting for room in the OS's own output buffer when it's full, as
+// the descriptor's non-blocking for reads
 static size_t _hw_uart_ops_write(sys_iostream_t *s, const char *buf, size_t n) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)s->backend.uart.instance;
-  ssize_t written = write(ctx->fd, buf, n);
-  return written > 0 ? (size_t)written : 0;
+  size_t written = 0;
+  while (written < n) {
+    ssize_t put = write(ctx->fd, buf + written, n - written);
+    if (put > 0) {
+      written += (size_t)put;
+    } else if (put < 0 && errno == EINTR) {
+      continue;
+    } else if (put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      struct pollfd pfd = {.fd = ctx->fd, .events = POLLOUT};
+      if (poll(&pfd, 1, -1) < 0 && errno != EINTR) {
+        break;
+      }
+    } else {
+      break;
+    }
+  }
+  return written;
 }
 
 // The only seek this stream supports is sys_iostream_peek()'s own "undo
@@ -298,33 +256,53 @@ static ptrdiff_t _hw_uart_ops_seek(sys_iostream_t *s, ptrdiff_t offset,
   return ok ? 0 : -1;
 }
 
-// The background RX thread runs for this stream's whole lifetime
-// regardless of callback registration (see hw_uart_init_device()'s own
-// doc) - this just decides whether it has anyone to tell.
+// Watched while there's a callback. The watch and the callback change together,
+// under the lock, so a callback which runs at once, as there's data already, sees
+// it set, and a removal and an addition at the same time can't leave them
+// apart. Removing it then waits, outside the lock, which the callback takes, for
+// a callback which is running. A byte which was peeked at isn't the device's any
+// more, so the watcher won't report it: the callback's told about it here,
+// before this returns.
 static bool _hw_uart_ops_set_callback(sys_iostream_t *s,
                                       sys_iostream_callback_t callback,
                                       void *userdata) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)s->backend.uart.instance;
+  if (callback == NULL) {
+    sys_mutex_lock(ctx->lock);
+    if (ctx->watched) {
+      _sys_watch_cancel(ctx->fd);
+      ctx->watched = false;
+    }
+    s->backend.uart.callback = NULL;
+    s->backend.uart.userdata = NULL;
+    sys_mutex_unlock(ctx->lock);
+    _sys_watch_wait(ctx->fd);
+    return true;
+  }
   sys_mutex_lock(ctx->lock);
   s->backend.uart.userdata = userdata;
   s->backend.uart.callback = callback;
-  bool readable = ctx->rx_count > 0 || ctx->pushback >= 0;
+  if (!ctx->watched) {
+    ctx->watched = _sys_watch_add(ctx->fd, _hw_uart_ready, ctx);
+  }
+  bool watched = ctx->watched;
+  if (!watched) {
+    s->backend.uart.callback = NULL;
+    s->backend.uart.userdata = NULL;
+  }
+  bool peeked = ctx->pushback >= 0;
   sys_mutex_unlock(ctx->lock);
 
-  // Bytes which arrived before the callback was set would otherwise go unreported
-  // until more arrive
-  if (callback != NULL && readable) {
+  if (watched && peeked) {
     callback(s, sys_iostream_event_read, userdata);
   }
-  return true;
+  return watched;
 }
 
+// Not watched, so its callback isn't running, before it's closed
 static void _hw_uart_ops_close(sys_iostream_t *s) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)s->backend.uart.instance;
-
-  sys_atomic_set(&ctx->running, 0);
-  sys_waitgroup_wait(ctx->wg);
-  sys_waitgroup_deinit(ctx->wg);
+  _sys_watch_remove(ctx->fd);
   sys_mutex_deinit(ctx->lock);
   close(ctx->fd);
   sys_free(ctx);
@@ -374,7 +352,7 @@ sys_iostream_t *hw_uart_init_device(const char *device, uint32_t baud_rate,
     return NULL;
   }
 
-  int fd = open(device, O_RDWR | O_NOCTTY);
+  int fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) {
     return NULL;
   }
@@ -404,10 +382,7 @@ sys_iostream_t *hw_uart_init_device(const char *device, uint32_t baud_rate,
   ctx->last_byte = -1;
   ctx->pushback = -1;
   ctx->lock = sys_mutex_init();
-  ctx->wg = sys_waitgroup_init();
-  if (ctx->lock == NULL || ctx->wg == NULL) {
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
+  if (ctx->lock == NULL) {
     close(fd);
     sys_free(ctx);
     return NULL;
@@ -416,7 +391,6 @@ sys_iostream_t *hw_uart_init_device(const char *device, uint32_t baud_rate,
   sys_iostream_t *stream = _sys_iostream_alloc(&_hw_uart_ops);
   if (stream == NULL) {
     sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
     close(fd);
     sys_free(ctx);
     return NULL;
@@ -426,29 +400,6 @@ sys_iostream_t *hw_uart_init_device(const char *device, uint32_t baud_rate,
   stream->backend.uart.instance = ctx;
   stream->backend.uart.callback = NULL;
   stream->backend.uart.userdata = NULL;
-
-  sys_atomic_init(&ctx->running, 1);
-  if (!sys_waitgroup_add(ctx->wg, 1)) {
-    stream->in_use = false; // release the pool slot directly -
-                            // ops.close() would double-free ctx
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
-    return NULL;
-  }
-  if (!sys_thread_create(_hw_uart_rx_thread, ctx)) {
-    sys_waitgroup_done(ctx->wg); // undo the add(1) above - the thread
-                                 // never started to do it itself
-    stream->in_use = false; // release the pool slot directly -
-                            // ops.close() would double-free ctx
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
-    return NULL;
-  }
-
   return stream;
 }
 

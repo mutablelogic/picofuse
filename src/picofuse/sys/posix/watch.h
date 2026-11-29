@@ -20,8 +20,18 @@ bool _sys_watch_add(int fd, _sys_watch_func_t func, void *context);
 // Stops watching a descriptor: once this returns, its function isn't running, and
 // isn't called again, unless it's that function removing it, which doesn't wait.
 // It waits for a function which is running even if it's been removed already, so
-// it can be called again, by anything which is about to free its context.
+// it can be called again, by anything which is about to free its context. It's
+// _sys_watch_cancel() and then _sys_watch_wait().
 void _sys_watch_remove(int fd);
+
+// Stops watching a descriptor, without waiting for its function, if it's running,
+// so it can be called with a lock held which that function takes, to change the
+// watch and what it's for together
+void _sys_watch_cancel(int fd);
+
+// Waits for the descriptor's function, if it's running, even once it's
+// cancelled, unless it's that function waiting
+void _sys_watch_wait(int fd);
 
 // The operating system's half, in linux/watch.c (epoll) and darwin/watch.c
 // (kqueue): what's waited on, a way to wake the wait, and adding and removing a
