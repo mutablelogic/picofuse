@@ -53,6 +53,8 @@ digraph modules {
   FT6236      [label="FT6236",                   URL="\ref FT6236"];
   STMPE610    [label="STMPE610",                 URL="\ref STMPE610"];
   ILI9341     [label="ILI9341",                  URL="\ref ILI9341"];
+  ST7789      [label="ST7789",                   URL="\ref ST7789"];
+  DRM         [label="DRM",                      URL="\ref DRM"];
   SDL         [label="SDL",                      URL="\ref SDL"];
   Pixels      [label="Pixels",                    URL="\ref Pixel"];
   PixelDisplay [label="Display",                 URL="\ref PixelDisplay"];
@@ -111,6 +113,8 @@ digraph modules {
   Touch -> STMPE610;
   Sensor -> BME680;
   Display -> ILI9341;
+  Display -> ST7789;
+  Display -> DRM;
   Display -> SDL;
   Pixels -> PixelDisplay;
   Pixels -> PixelBitmap;

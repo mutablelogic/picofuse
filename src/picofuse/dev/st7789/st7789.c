@@ -48,10 +48,18 @@ struct dev_st7789_t {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// The panels whose place in the controller's memory is known: a Pico Display
+// Pack's, and one which fills it. Others, such as 240x240 panels, sit
+// differently from one to another (see Pimoroni's driver), so are refused
+// until they're described.
+static bool _st7789_known(uint16_t w, uint16_t h) {
+  return (w == 135 && h == 240) || (w == ST7789_MEMORY_WIDTH && h == ST7789_MEMORY_HEIGHT);
+}
+
 // The memory access control bits for a rotation, the size it has then, and
-// where the panel sits in the controller's memory, which is centred, the
-// remainder of an odd margin going after it in portrait and before it in
-// landscape, as on a Pico Display Pack
+// where the panel sits in the controller's memory, which for a known panel is
+// centred, the remainder of an odd margin going after it in portrait and
+// before it in landscape, as on a Pico Display Pack
 static bool _st7789_rotation(const dev_st7789_config_t *config, uint8_t *madctl,
                              pix_size_t *size, uint16_t *x_offset, uint16_t *y_offset) {
   uint16_t w = config->width, h = config->height;
@@ -135,9 +143,8 @@ static bool _st7789_panel(_dev_dbi_t *dbi, uint16_t w, uint16_t h) {
 
 dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
                               hw_gpio_t *rst_pin, const dev_st7789_config_t *config) {
-  if (device == NULL || cs_pin == NULL || dc_pin == NULL || config == NULL || config->width == 0 ||
-      config->height == 0 || config->width > ST7789_MEMORY_WIDTH ||
-      config->height > ST7789_MEMORY_HEIGHT) {
+  if (device == NULL || cs_pin == NULL || dc_pin == NULL || config == NULL ||
+      !_st7789_known(config->width, config->height)) {
     return NULL;
   }
   uint8_t madctl;
