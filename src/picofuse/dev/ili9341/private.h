@@ -1,5 +1,13 @@
 #pragma once
+#include "../dbi/dbi.h"
+#include <picofuse/dev/ili9341.h>
+#include <stdbool.h>
 #include <stdint.h>
+
+// An ILI9341, which is a DBI controller - see ../dbi/dbi.h
+struct dev_ili9341_t {
+  _dev_dbi_t dbi;
+};
 
 // Command bytes - see the ILI9341 datasheet section 8.2/8.3 for each
 // register's full description. Names and values match the manufacturer's

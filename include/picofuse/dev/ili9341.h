@@ -147,4 +147,22 @@ void dev_ili9341_size(const dev_ili9341_t *ili9341, pix_size_t *out_size);
 bool dev_ili9341_write(dev_ili9341_t *ili9341, pix_point_t origin,
                        const pix_bitmap_t *bitmap);
 
+/**
+ * @brief Return a pix display for an ILI9341.
+ * @ingroup ILI9341
+ * @param ili9341 ILI9341 handle, which has to outlive the display, and isn't
+ * deinitialized with it.
+ * @return A display of the panel's size at its rotation, @ref PIX_FMT_RGB565,
+ * or `NULL` if @p ili9341 is invalid, or there isn't the memory.
+ *
+ * The display is drawn into a bitmap in ordinary memory, which keeps what's
+ * drawn, and each redraw sends the area which changed (see
+ * pix_display_invalidate()) to the panel, in the background where its device
+ * can (see hw_deviceio_xfr_async()), so the next can be drawn while it's sent.
+ * It's redrawn once the last is sent. Pixels are in the CPU's byte order,
+ * which is swapped for the panel as they're sent. Nothing else should write to
+ * the ILI9341 while the display has it.
+ */
+pix_display_t *dev_ili9341_display(dev_ili9341_t *ili9341);
+
 /** @} */

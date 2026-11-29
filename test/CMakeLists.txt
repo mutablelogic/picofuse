@@ -750,6 +750,24 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_ili9341_display(): a PiTFT on a Raspberry Pi, or the SPI block's loopback
+# on a Pico - see dev_ili9341/main.c
+picofuse_test(dev_ili9341
+	dev_ili9341/main.c
+	LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+)
+if(DEFINED PICO_BOARD)
+	target_link_libraries(dev_ili9341 PRIVATE hardware_spi_headers)
+endif()
+
+# dev_st7789_display() on a Pimoroni Pico Display Pack - see dev_st7789/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_st7789
+		dev_st7789/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+	)
+endif()
+
 # dev_drm_init() on the first DRM device's connected display, such as a
 # Raspberry Pi's DSI display - skips without one, see dev_drm/main.c
 if(NOT DEFINED PICO_BOARD)
