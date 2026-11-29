@@ -44,6 +44,7 @@ picofuse_library(
         st7789/st7789.c
         uc8151/uc8151.c
         pimoroni/inkypack.c
+        pimoroni/picodisplay.c
         stmpe610/stmpe610.c
         stmpe610/hid.c
         ${_sdl_src}
