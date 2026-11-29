@@ -19,7 +19,9 @@ extern "C" {
  * @ingroup SystemSleepHalt
  * @details This function stops normal program execution using the
  * platform-specific halt mechanism. Callers should treat this as terminal
- * control flow.
+ * control flow. On a Pico, it loops with interrupts as they are, after
+ * sending what's been written to standard output over USB, so the port
+ * stays, and returning from main() halts the same way.
  */
 _Noreturn void sys_halt(void);
 
