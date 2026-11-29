@@ -792,6 +792,15 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(hw_032 PRIVATE hardware_spi_headers)
 endif()
 
+# hw_deviceio_xfr_async() on a host, for any backend, on a thread - see
+# hw_033/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(hw_033
+		hw_033/main.c
+		LIBRARIES picofuse-hw
+	)
+endif()
+
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
 # NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
 # cleanly if none is available, as on a Mac, or on Linux without root, see
