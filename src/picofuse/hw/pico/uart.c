@@ -259,9 +259,17 @@ static bool _hw_uart_ops_set_callback(sys_iostream_t *s,
   uint32_t irq_state = save_and_disable_interrupts();
   s->backend.uart.userdata = userdata;
   s->backend.uart.callback = callback;
+  bool readable = ctx->pushback >= 0 ||
+                  (ctx->unbuffered ? uart_is_readable(ctx->instance) : ctx->rx_count > 0);
   restore_interrupts(irq_state);
 
   _hw_uart_update_irqs(ctx);
+
+  // Bytes which the ring buffer took before the callback was set would otherwise go
+  // unreported until more arrive
+  if (callback != NULL && readable) {
+    callback(s, sys_iostream_event_read, userdata);
+  }
   return true;
 }
 

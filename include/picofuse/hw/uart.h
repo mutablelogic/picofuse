@@ -108,7 +108,10 @@ typedef struct {
  * Readiness notification (data available to read, space available to
  * write) is available through sys_iostream_set_callback() on the returned
  * stream, using sys_iostream_event_read/sys_iostream_event_write, the same
- * as any other stream - not a UART-specific event/callback type.
+ * as any other stream - not a UART-specific event/callback type. If bytes
+ * are already waiting to be read when a callback is set, including one
+ * which was peeked at, it's called once with sys_iostream_event_read before
+ * sys_iostream_set_callback() returns.
  *
  * On the Pico backend, the hardware's hold-up-to-32-bytes FIFOs don't
  * reliably raise their own fill-level interrupts (confirmed independently
