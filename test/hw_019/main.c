@@ -140,10 +140,11 @@ test_main_hw(0) {
   test_assert(memcmp(loopback_buf, "ping", 4) == 0);
 
   // Bytes which the ring buffer took before a callback was set are reported when it's
-  // set, rather than when more arrive
+  // set, rather than when more arrive, including one which was peeked at
   test_assert(sys_iostream_write(uart2, "pong", 4) == 4);
   test_assert(hw_uart_flush(uart2, 1000) == true);
   sys_sleep_ms(10);
+  test_assert(sys_iostream_peek(uart2) == 'p');
   hw_uart_test_events = sys_iostream_event_none;
   test_assert(sys_iostream_set_callback(uart2, on_ready, NULL) == true);
   test_assert((hw_uart_test_events & sys_iostream_event_read) != 0);

@@ -308,7 +308,7 @@ static bool _hw_uart_ops_set_callback(sys_iostream_t *s,
   sys_mutex_lock(ctx->lock);
   s->backend.uart.userdata = userdata;
   s->backend.uart.callback = callback;
-  bool readable = ctx->rx_count > 0;
+  bool readable = ctx->rx_count > 0 || ctx->pushback >= 0;
   sys_mutex_unlock(ctx->lock);
 
   // Bytes which arrived before the callback was set would otherwise go unreported

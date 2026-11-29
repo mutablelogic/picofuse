@@ -7,19 +7,21 @@
 #include <unistd.h>
 
 // A callback set on a host UART is told about bytes which arrived before it was set,
-// with a pseudo-terminal as the serial device
-static int calls = 0;
-static sys_iostream_event_t seen = sys_iostream_event_none;
+// including one which was peeked at, with a pseudo-terminal as the serial device
+static sys_atomic_t calls;
+static sys_atomic_t seen;
 
 static void on_ready(sys_iostream_t *stream, sys_iostream_event_t events,
                      void *userdata) {
   (void)stream;
   (void)userdata;
-  calls++;
-  seen |= events;
+  sys_atomic_inc(&calls);
+  sys_atomic_set(&seen, sys_atomic_get(&seen) | (uint32_t)events);
 }
 
 test_main_hw(0) {
+  sys_atomic_init(&calls, 0);
+  sys_atomic_init(&seen, sys_iostream_event_none);
   int master = posix_openpt(O_RDWR | O_NOCTTY);
   test_assert(master >= 0);
   test_assert(grantpt(master) == 0);
@@ -32,26 +34,34 @@ test_main_hw(0) {
 
   // No bytes, so setting the callback doesn't call it
   test_assert(sys_iostream_set_callback(uart, on_ready, NULL) == true);
-  test_assert(calls == 0);
+  test_assert(sys_atomic_get(&calls) == 0);
   test_assert(sys_iostream_set_callback(uart, NULL, NULL) == true);
 
-  // Bytes arrive with no callback, and the receiving thread buffers them
-  test_assert(write(master, "hi", 2) == 2);
-  sys_sleep_ms(200);
+  // A byte arrives with no callback. It's one, so the receiving thread takes it in one
+  // read, and peeking waits until it has, leaving it to be read.
+  test_assert(write(master, "h", 1) == 1);
+  int peeked = SYS_IOSTREAM_EOF;
+  for (int i = 0; i < 200 && peeked == SYS_IOSTREAM_EOF; i++) {
+    peeked = sys_iostream_peek(uart);
+    if (peeked == SYS_IOSTREAM_EOF) {
+      sys_sleep_ms(10);
+    }
+  }
+  test_assert(peeked == 'h');
 
-  // Setting the callback reports them
+  // Setting the callback reports it, before it returns
   test_assert(sys_iostream_set_callback(uart, on_ready, NULL) == true);
-  test_assert(calls == 1);
-  test_assert((seen & sys_iostream_event_read) != 0);
+  test_assert(sys_atomic_get(&calls) == 1);
+  test_assert((sys_atomic_get(&seen) & sys_iostream_event_read) != 0);
   test_assert(sys_iostream_set_callback(uart, NULL, NULL) == true);
 
   char buf[4];
-  test_assert(sys_iostream_read(uart, buf, sizeof(buf)) == 2);
-  test_assert(buf[0] == 'h' && buf[1] == 'i');
+  test_assert(sys_iostream_read(uart, buf, sizeof(buf)) == 1);
+  test_assert(buf[0] == 'h');
 
-  // Once they're read, there's nothing to report
+  // Once it's read, there's nothing to report
   test_assert(sys_iostream_set_callback(uart, on_ready, NULL) == true);
-  test_assert(calls == 1);
+  test_assert(sys_atomic_get(&calls) == 1);
 
   sys_iostream_close(uart);
   close(master);
