@@ -102,7 +102,7 @@ typedef struct {
  * @ingroup NetworkDNS
  */
 typedef enum {
-  net_dns_event_result = 1, ///< Its value is a net_dns_result_t.
+  net_dns_event_resolved = 1, ///< Its value is a net_dns_result_t.
 } net_dns_event_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -211,7 +211,7 @@ bool net_dns_resolve(net_dns_t *dns, const char *name, net_addr_family_t family,
  * @return The device, or NULL if one's registered already.
  *
  * Each poll moves its lookups on, without waiting, and queues a
- * hid_event_type_custom event of kind net_dns_event_result for each which
+ * hid_event_type_custom event of kind net_dns_event_resolved for each which
  * ends: net_dns_event_result() reads it. hid_device_handle() returns @p dns.
  */
 hid_device_t *net_dns_register_hid(hid_t *instance, net_dns_t *dns,
@@ -222,7 +222,7 @@ hid_device_t *net_dns_register_hid(hid_t *instance, net_dns_t *dns,
  * @ingroup NetworkDNS
  * @param event Any HID event.
  * @param result Set to its result, or NULL to only check.
- * @retval true It's a net_dns_event_result event of that device, while it's
+ * @retval true It's a net_dns_event_resolved event of that device, while it's
  * registered.
  * @retval false It's any other event, or NULL.
  */

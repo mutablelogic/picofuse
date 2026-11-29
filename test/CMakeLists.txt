@@ -1555,3 +1555,29 @@ picofuse_test(net_026
 	net_026/main.c
 	LIBRARIES picofuse-net picofuse-hid
 )
+
+# net_addr_parse() and DNS's wire format: queries, and replies built by the
+# test - see net_027/main.c
+picofuse_test(net_027
+	net_027/main.c
+	LIBRARIES picofuse-net
+)
+
+# The DNS resolver without a network: addresses, localhost, a server which
+# never answers, HID events, cancelling and limits - see net_028/main.c
+picofuse_test(net_028
+	net_028/main.c
+	LIBRARIES picofuse-net picofuse-hid
+)
+
+# A real DNS lookup through the system's servers, joining Wi-Fi first on a
+# Pico - see net_029/main.c
+picofuse_test(net_029
+	net_029/main.c
+	LIBRARIES picofuse-hw picofuse-net
+	TESTRUNNER_TIMEOUT 60
+)
+target_compile_definitions(net_029 PRIVATE
+	WIFI_SSID="$ENV{WIFI_SSID}"
+	WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
+)

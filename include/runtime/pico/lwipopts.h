@@ -62,7 +62,29 @@
 #define LWIP_IPV6_AUTOCONFIG 1 // SLAAC - assign a global address via RA
 #define LWIP_TCP 1
 #define LWIP_UDP 1
-#define LWIP_DNS 1
+#define LWIP_DNS 0 // net has its own resolver, net/dns.h
+
+// DHCP's DNS servers, for net's resolver: lwIP keeps them only with LWIP_DNS,
+// so they're requested, and passed to net as they're parsed. A weak reference,
+// so an application without net's resolver links, and DHCP passes them nowhere.
+#define DHCP_ADD_EXTRA_REQUEST_OPTIONS , DHCP_OPTION_DNS_SERVER
+#if !defined(__ASSEMBLER__)
+#include <stdint.h>
+struct pbuf;
+extern void _net_dhcp_parse_option(uint8_t option, uint8_t len, struct pbuf *p,
+                                   uint16_t offset) __attribute__((weak));
+#endif
+#define LWIP_HOOK_DHCP_PARSE_OPTION(netif, dhcp, state, msg, msg_type, option,  \
+                                    len, pbuf, offset)                          \
+  do {                                                                          \
+    LWIP_UNUSED_ARG(msg);                                                       \
+    if (_net_dhcp_parse_option != NULL) {                                       \
+      _net_dhcp_parse_option(option, len, pbuf, offset);                        \
+    }                                                                           \
+  } while (0)
+
+// A UDP socket for each lookup waiting, and NTP's, besides an application's own
+#define MEMP_NUM_UDP_PCB 8
 #define LWIP_TCP_KEEPALIVE 1
 #define LWIP_NETIF_TX_SINGLE_PBUF 1
 #define DHCP_DOES_ARP_CHECK 0

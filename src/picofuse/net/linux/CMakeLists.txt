@@ -4,6 +4,10 @@ picofuse_library(
         ../addr/addr.c
         ../ntp/ntp.c
         ../ntp/hid.c
+        ../dns/wire.c
+        ../dns/dns.c
+        ../dns/hid.c
+        ../posix/servers.c
         ../mqtt/mqtt.c
         ../mqtt/connect.c
         ../mqtt/publish.c
