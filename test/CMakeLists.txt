@@ -796,6 +796,7 @@ if(DEFINED PICO_BOARD)
 	picofuse_test(dev_picodisplay
 		dev_picodisplay/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 20
 	)
 endif()
 
@@ -889,6 +890,7 @@ endif()
 picofuse_test(hw_011
 	hw_011/main.c
 	LIBRARIES picofuse-hw
+	TESTRUNNER_TIMEOUT 30 # a Pico W's LED is its Wi-Fi chip's, which takes a while to start
 )
 
 # hw_led_init_gpio() against a single GPIO pin - no LED needs to be
