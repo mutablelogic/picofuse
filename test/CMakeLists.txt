@@ -751,14 +751,13 @@ if(DEFINED PICO_BOARD)
 endif()
 
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
-# NeoPixel, whichever it resolves to) - exits cleanly if none is available,
-# see hw_011/main.c.
-if(DEFINED PICO_BOARD)
-	picofuse_test(hw_011
-		hw_011/main.c
-		LIBRARIES picofuse-hw
-	)
-endif()
+# NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
+# cleanly if none is available, as on a Mac, or on Linux without root, see
+# hw_011/main.c.
+picofuse_test(hw_011
+	hw_011/main.c
+	LIBRARIES picofuse-hw
+)
 
 # hw_led_init_gpio() against a single GPIO pin - no LED needs to be
 # attached, see hw_012/main.c. Skips on Darwin (stub GPIO backend).
