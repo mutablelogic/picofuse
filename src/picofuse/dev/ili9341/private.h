@@ -1,5 +1,22 @@
 #pragma once
+#include <picofuse/dev/ili9341.h>
+#include <picofuse/hw.h>
+#include <stdbool.h>
 #include <stdint.h>
+
+// An ILI9341, shared by ili9341.c and display.c
+struct dev_ili9341_t {
+  hw_deviceio_t *device;
+  hw_gpio_t *dc_pin;
+  hw_gpio_t *rst_pin;
+  uint16_t width;
+  uint16_t height;
+};
+
+// Sets the window which the pixels written next fill, ending with the memory
+// write command, so /DC is high and the panel is ready for them
+bool _ili9341_set_window(dev_ili9341_t *ili9341, uint16_t x, uint16_t y, uint16_t w,
+                         uint16_t h);
 
 // Command bytes - see the ILI9341 datasheet section 8.2/8.3 for each
 // register's full description. Names and values match the manufacturer's

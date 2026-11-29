@@ -5,13 +5,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-struct dev_ili9341_t {
-  hw_deviceio_t *device;
-  hw_gpio_t *dc_pin;
-  hw_gpio_t *rst_pin;
-  uint16_t width;
-  uint16_t height;
-};
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -98,7 +91,7 @@ static bool _ili9341_resolve_rotation(uint16_t rotation, uint8_t *out_madctl,
 
 // Sets the GRAM address window and issues Memory Write (2Ch), leaving /DC
 // high and ready for the pixel data that follows.
-static bool _ili9341_set_window(dev_ili9341_t *ili9341, uint16_t x, uint16_t y,
+bool _ili9341_set_window(dev_ili9341_t *ili9341, uint16_t x, uint16_t y,
                                 uint16_t w, uint16_t h) {
   uint16_t x_end = x + w - 1;
   uint16_t y_end = y + h - 1;

@@ -39,6 +39,7 @@ picofuse_library(
         ft6236/ft6236.c
         ft6236/hid.c
         ili9341/ili9341.c
+        ili9341/display.c
         stmpe610/stmpe610.c
         stmpe610/hid.c
         ${_sdl_src}
