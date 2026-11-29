@@ -180,13 +180,16 @@ hid_device_t *hid_register_gpio_input(hid_t *instance, uint8_t bank,
  * @param bank GPIO bank index.
  * @param pin GPIO pin index.
  * @param keycode HID keycode reported for this input.
+ * @param invert `false` to report `hid_state_on` on a rising edge and
+ * `hid_state_off` on a falling one, or `true` for the reverse, as for a
+ * button which connects the pin to ground, so is pressed low.
  * @param userdata Opaque user data retrievable via hid_device_userdata() -
  * see hid_register_gpio_input()'s own doc.
  * @return Registered HID device descriptor, or NULL on failure.
  */
 hid_device_t *hid_register_gpio_pullup(hid_t *instance, uint8_t bank,
                                        uint8_t pin, uint16_t keycode,
-                                       void *userdata);
+                                       bool invert, void *userdata);
 
 /**
  * @brief Register a GPIO pin as HID input with pull-down.
@@ -195,13 +198,16 @@ hid_device_t *hid_register_gpio_pullup(hid_t *instance, uint8_t bank,
  * @param bank GPIO bank index.
  * @param pin GPIO pin index.
  * @param keycode HID keycode reported for this input.
+ * @param invert `false` to report `hid_state_on` on a rising edge, as for a
+ * button which connects the pin to 3.3V, and `hid_state_off` on a falling
+ * one, or `true` for the reverse.
  * @param userdata Opaque user data retrievable via hid_device_userdata() -
  * see hid_register_gpio_input()'s own doc.
  * @return Registered HID device descriptor, or NULL on failure.
  */
 hid_device_t *hid_register_gpio_pulldown(hid_t *instance, uint8_t bank,
                                          uint8_t pin, uint16_t keycode,
-                                         void *userdata);
+                                         bool invert, void *userdata);
 
 /**
  * @brief Register an ADC channel as a polling HID metric source.

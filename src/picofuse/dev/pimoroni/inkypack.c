@@ -1,4 +1,3 @@
-#include "../../hid/private.h"
 #include <picofuse/dev/pimoroni/inkypack.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
@@ -111,11 +110,9 @@ bool dev_inkypack_register_hid(dev_inkypack_t *inky, hid_t *instance, void *user
   };
   hid_device_t *devices[3] = {NULL};
   for (size_t i = 0; i < 3; i++) {
-    // Pressed low, so a falling edge is a press, as the board's user button
-    hw_gpio_t *gpio = hw_gpio_init(0, buttons[i].pin, hw_gpio_pullup);
-    if (gpio != NULL) {
-      devices[i] = _hid_register_gpio(instance, gpio, buttons[i].keycode, true, userdata);
-    }
+    // Pressed low, so a falling edge is a press
+    devices[i] = hid_register_gpio_pullup(instance, 0, buttons[i].pin, buttons[i].keycode, true,
+                                          userdata);
     if (devices[i] == NULL) {
       while (i-- > 0) {
         hid_deregister(instance, devices[i]);
