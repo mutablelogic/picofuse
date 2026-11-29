@@ -6,18 +6,33 @@
  *
  * Pimoroni's Presto, an RP2350B board with a 480x480 ST7701 panel on a
  * parallel RGB bus, which is fed continuously by PIO and DMA. Its display is
- * 240x240, each pixel doubled across and down, in RGB565 in SRAM: what's drawn
- * shows straight away, without a copy, so a redraw can tear.
+ * RGB565, at one of two sizes:
+ *
+ * - 240x240, each pixel doubled across and down, in 115 KB of SRAM: what's
+ *   drawn shows straight away, without a copy, so a redraw can tear.
+ * - 480x480, in two framebuffers in PSRAM (see sys_mem_psram()), which take
+ *   turns to be shown, swapping at the end of a frame, so a redraw doesn't
+ *   tear. Each row's streamed from PSRAM into SRAM before it's sent, which
+ *   keeps the panel to under 60% of what PSRAM can read, but leaves less for
+ *   drawing, which is slower than in SRAM.
+ *
+ * The panel shows as many frames a second as it safely can, which follow from
+ * the size and the system clock, which dev_presto_init() can set: at 480,
+ * about 35 at 150 MHz, and 47 at 200 MHz, which is faster than the RP2350's
+ * 150 MHz rating; at 240, about 57 and 63. How often the display's redrawn is
+ * up to pix - see pix_display_set_interval().
  *
  * The panel takes one PIO block whose interrupts are free, two of its state
- * machines and two DMA channels, and runs from interrupts on the core which
- * calls dev_presto_init(). Writing to flash stops it for a moment, as code
- * runs from flash. It's only built for the `pimoroni_presto` board, and
+ * machines and two DMA channels (three at 480), and runs from interrupts on
+ * the core which calls dev_presto_init(). Writing to flash stops it for a
+ * moment. It's only built for the `pimoroni_presto` board, and
  * dev_presto_init() returns `NULL` everywhere else.
  *
  * @code
- * dev_presto_t *presto = dev_presto_init(0);
- * pix_display_t *display = dev_presto_display(presto); // 240x240
+ * dev_presto_config_t config = {.size = dev_presto_size_480,
+ *                               .clock = dev_presto_clock_200mhz};
+ * dev_presto_t *presto = dev_presto_init(&config);
+ * pix_display_t *display = dev_presto_display(presto); // 480x480
  * hw_led_set_brightness(dev_presto_backlight(presto), 0, 50.0f);
  * @endcode
  */
@@ -36,6 +51,35 @@
  */
 typedef struct dev_presto_t dev_presto_t;
 
+/**
+ * @brief The display's size - see @ref Presto.
+ * @ingroup Presto
+ */
+typedef enum {
+  dev_presto_size_240 = 0, ///< 240x240, doubled to the panel, in SRAM
+  dev_presto_size_480,     ///< 480x480, in two framebuffers in PSRAM
+} dev_presto_size_t;
+
+/**
+ * @brief The system clock which dev_presto_init() sets.
+ * @ingroup Presto
+ */
+typedef enum {
+  dev_presto_clock_keep = 0, ///< As it is
+  dev_presto_clock_150mhz,   ///< 150 MHz, the RP2350's rating
+  dev_presto_clock_200mhz,   ///< 200 MHz, faster than its rating
+} dev_presto_clock_t;
+
+/**
+ * @brief How a Presto's display starts. Zero for each is its default.
+ * @ingroup Presto
+ */
+typedef struct {
+  dev_presto_size_t size;   ///< 240x240, the default, or 480x480
+  uint16_t rotation;        ///< 0, or 180 to turn it upside down, which the panel does itself
+  dev_presto_clock_t clock; ///< The system clock to set, or as it is
+} dev_presto_config_t;
+
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -45,13 +89,17 @@ typedef struct dev_presto_t dev_presto_t;
 /**
  * @brief Start the Presto's display, black, with its backlight on.
  * @ingroup Presto
- * @param rotation 0, or 180 to turn it upside down, which the panel does
- * itself.
- * @return A handle, or `NULL` if @p rotation isn't 0 or 180, it's already
- * started, its pins, a PIO block or DMA channels aren't free, or it isn't a
- * Presto.
+ * @param config How it starts, or `NULL` for the defaults: 240x240, upright,
+ * at the system clock as it is.
+ * @return A handle, or `NULL` if the size, rotation or clock isn't one of
+ * those allowed, the system clock can't be set, it's already started, its pins, a
+ * PIO block or DMA channels aren't free, there isn't the memory for its
+ * framebuffers, or it isn't a Presto.
+ *
+ * Setting the system clock changes the clock of peripherals such as UARTs,
+ * SPI and PWM, so call it before they're set up. USB and timers don't change.
  */
-dev_presto_t *dev_presto_init(uint16_t rotation);
+dev_presto_t *dev_presto_init(const dev_presto_config_t *config);
 
 /**
  * @brief Turn the display and backlight off, and release them.
@@ -72,7 +120,7 @@ void dev_presto_deinit(dev_presto_t *presto);
  * @{ */
 
 /**
- * @brief Return the display, 240x240 in RGB565.
+ * @brief Return the display, 240x240 or 480x480 in RGB565.
  * @ingroup Presto
  * @param presto The Presto.
  * @return The display, which is released with the Presto, or `NULL` if

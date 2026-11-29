@@ -3,20 +3,25 @@
 ; licence, reproduced in full in NOTICE.md).
 ;
 ; A pixel each 4 cycles, after IRQ 4 from the timing state machine at the start
-; of each row: at the timing state machine's clock that's a pixel each two dot
-; clocks, which doubles them across. Each FIFO word is one pixel, written by a
-; 16-bit DMA transfer, which puts it in both halves, so bit reversing the word
-; puts the pixel's bits on the pins in the panel's order. Side set is data
-; enable, which the panel, in HV mode, ignores.
+; of each row: at the timing state machine's clock, a pixel each two dot
+; clocks, which doubles them across, and at twice it, a pixel a dot clock.
+; Each FIFO word is two pixels, the first in its low half, so the FIFO holds
+; 16. Shifting a pixel into the top of the ISR and bit reversing it puts the
+; pixel's bits on the pins in the panel's order. Side set is data enable,
+; which the panel, in HV mode, ignores.
 .program st7701_parallel
 .side_set 1
 
 .wrap_target
-  mov x, y         side 1  ; y is set to width-1 when it starts
-  wait 1 irq 4     side 1  ; wait for the irq from the timing SM
+  mov x, y         side 1     ; y is set to width/2-1 when it starts
+  wait 1 irq 4     side 1     ; wait for the irq from the timing SM
 loop:
-  out isr, 32      side 1
-  mov pins, ::isr  side 1 [1]
+  pull block       side 1
+  in osr, 16       side 1     ; the first pixel, into the top of the ISR
+  mov pins, ::isr  side 1
+  out null, 16     side 1
+  in osr, 16       side 1 [1] ; the second
+  mov pins, ::isr  side 1
   jmp x-- loop     side 1
   mov pins, null   side 1
 .wrap

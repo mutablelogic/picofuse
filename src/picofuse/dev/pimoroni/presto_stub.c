@@ -3,8 +3,8 @@
 
 // The Presto everywhere but the pimoroni_presto board, where there's no Presto
 
-dev_presto_t *dev_presto_init(uint16_t rotation) {
-  (void)rotation;
+dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
+  (void)config;
   return NULL;
 }
 

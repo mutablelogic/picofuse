@@ -3,17 +3,22 @@
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
+#include <hardware/clocks.h>
 
 // dev_presto_init() on a Pimoroni Presto: corners on grey - red top left,
 // blue top right, green bottom left and white bottom right - then eight bars,
 // white, red, green, blue, cyan, magenta, yellow and black from the left, then
-// the corners upside down, and the backlight dimmed and back. Pico-only, on
-// the pimoroni_presto board.
+// the corners upside down, and the backlight dimmed and back; then at 480x480,
+// at 150 MHz, the corners, the bars, and a white square moving across them,
+// and at 200 MHz, the bars and the square, with PSRAM checked as each is
+// shown. Pico-only, on the pimoroni_presto board.
 
 #define STEP_MS 1500
 #define CORNER 40
 
 static int _pattern = 0;
+static pix_point_t _square = {0, 200};
+#define SQUARE 60
 
 static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
   (void)display;
@@ -36,6 +41,9 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
       pix_bitmap_fill_rect(bitmap, (pix_point_t){(int16_t)(i * w), 0},
                            (pix_size_t){(uint16_t)w, size.h}, bars[i]);
     }
+    if (_pattern == 2) {
+      pix_bitmap_fill_rect(bitmap, _square, (pix_size_t){SQUARE, SQUARE}, PIX_COLOR_WHITE);
+    }
   }
 }
 
@@ -47,39 +55,86 @@ static void _wait(uint32_t ms) {
   }
 }
 
-static dev_presto_t *_start(uint16_t rotation) {
-  dev_presto_t *presto = dev_presto_init(rotation);
+static dev_presto_t *_start(dev_presto_size_t size, uint16_t rotation, dev_presto_clock_t clock) {
+  dev_presto_config_t config = {.size = size, .rotation = rotation, .clock = clock};
+  dev_presto_t *presto = dev_presto_init(&config);
   test_assert(presto != NULL);
   pix_display_t *display = dev_presto_display(presto);
   test_assert(display != NULL);
-  pix_size_t size = pix_display_size(display);
-  test_assert(size.w == 240 && size.h == 240);
+  pix_size_t px = pix_display_size(display);
+  uint16_t want = size == dev_presto_size_480 ? 480 : 240;
+  test_assert(px.w == want && px.h == want);
+  sys_printf("[dev_presto] %ux%u at %u MHz\n", px.w, px.h,
+             (unsigned)(clock_get_hz(clk_sys) / 1000000u));
   pix_display_set_callback(display, _draw, NULL);
   return presto;
 }
 
+static void _show(dev_presto_t *presto, int pattern, const char *name) {
+  _pattern = pattern;
+  pix_display_invalidate_all(dev_presto_display(presto));
+  sys_printf("[dev_presto] %s\n", name);
+  _wait(STEP_MS);
+}
+
+// A PSRAM buffer written and read back, while the display reads PSRAM too
+static void _check_psram(void) {
+  size_t n = 64u * 1024u;
+  volatile uint16_t *buf = sys_mem_arena_alloc(sys_mem_psram(), n * sizeof(uint16_t));
+  test_assert(buf != NULL);
+  for (size_t i = 0; i < n; i++) {
+    buf[i] = (uint16_t)(i * 7u);
+  }
+  size_t bad = 0;
+  for (size_t i = 0; i < n; i++) {
+    bad += buf[i] != (uint16_t)(i * 7u);
+  }
+  test_assert(bad == 0);
+  sys_mem_arena_free(sys_mem_psram(), (void *)buf);
+}
+
+// The square, moved across the bars
+static void _move(dev_presto_t *presto, const char *name) {
+  pix_display_t *display = dev_presto_display(presto);
+  _pattern = 2;
+  sys_printf("[dev_presto] %s\n", name);
+  uint64_t start = sys_timestamp_ms();
+  while (sys_timestamp_ms() - start < STEP_MS) {
+    pix_point_t old = _square;
+    _square.x = (int16_t)((sys_timestamp_ms() - start) * 400 / STEP_MS);
+    pix_display_invalidate(display, old, (pix_size_t){SQUARE, SQUARE});
+    pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
+    pix_poll();
+    sys_sleep_ms(5);
+  }
+}
+
 test_main_hw(0) {
-  test_assert(dev_presto_init(90) == NULL);
+  dev_presto_config_t bad[] = {{.rotation = 90}, {.size = 7}, {.clock = 9}};
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    test_assert(dev_presto_init(&bad[i]) == NULL);
+  }
   test_assert(dev_presto_display(NULL) == NULL);
   test_assert(dev_presto_backlight(NULL) == NULL);
   dev_presto_deinit(NULL);
 
-  // Corners, and then bars
-  dev_presto_t *presto = _start(0);
-  test_assert(dev_presto_init(0) == NULL); // it's started
-  sys_printf("[dev_presto] corners\n");
-  _wait(STEP_MS);
-  _pattern = 1;
-  pix_display_invalidate_all(dev_presto_display(presto));
-  sys_printf("[dev_presto] bars\n");
-  _wait(STEP_MS);
+  // 240x240, with the defaults: corners, and then bars
+  dev_presto_t *presto = dev_presto_init(NULL);
+  test_assert(presto != NULL);
+  test_assert(dev_presto_init(NULL) == NULL); // it's started
+  uint32_t hz = clock_get_hz(clk_sys);
+  dev_presto_config_t faster = {.clock = dev_presto_clock_200mhz};
+  test_assert(dev_presto_init(&faster) == NULL); // nor at another clock,
+  test_assert(clock_get_hz(clk_sys) == hz);      // which is left as it is
+  dev_presto_deinit(presto);
+  presto = _start(dev_presto_size_240, 0, dev_presto_clock_keep);
+  _show(presto, 0, "corners");
+  _show(presto, 1, "bars");
   dev_presto_deinit(presto);
 
   // Upside down, and the backlight dimmed and back
-  _pattern = 0;
-  presto = _start(180);
-  sys_printf("[dev_presto] corners, upside down\n");
-  _wait(STEP_MS);
+  presto = _start(dev_presto_size_240, 180, dev_presto_clock_keep);
+  _show(presto, 0, "corners, upside down");
   hw_led_t *backlight = dev_presto_backlight(presto);
   test_assert(backlight != NULL);
   for (int percent = 100; percent >= 10; percent -= 10) {
@@ -87,6 +142,20 @@ test_main_hw(0) {
     _wait(100);
   }
   test_assert(hw_led_set_brightness(backlight, 0, 100.0f));
-  _wait(500);
+  dev_presto_deinit(presto);
+
+  // 480x480, at 150 MHz and then 200 MHz: corners, bars, and a square moving
+  // across them, with PSRAM checked as it's shown
+  presto = _start(dev_presto_size_480, 0, dev_presto_clock_150mhz);
+  _show(presto, 0, "corners, 480");
+  _show(presto, 1, "bars, 480");
+  _check_psram();
+  _move(presto, "moving square, 480");
+  dev_presto_deinit(presto);
+  _square.x = 0;
+  presto = _start(dev_presto_size_480, 0, dev_presto_clock_200mhz);
+  _show(presto, 1, "bars, 480 at 200 MHz");
+  _check_psram();
+  _move(presto, "moving square, 480 at 200 MHz");
   dev_presto_deinit(presto);
 }
