@@ -138,6 +138,15 @@ bool pix_display_dirty(pix_display_t *display, pix_point_t *origin,
                        pix_size_t *size);
 
 /**
+ * @brief Return a display's size, in pixels, which is its bitmap's in a draw
+ * callback, and doesn't change.
+ * @ingroup PixelDisplay
+ * @param display The display.
+ * @return Its size, or zero if @p display is invalid.
+ */
+pix_size_t pix_display_size(const pix_display_t *display);
+
+/**
  * @brief Deinitialize a display and release it back to the pool.
  * @ingroup PixelDisplay
  * @param display The display to deinitialize. Safe to call on NULL.

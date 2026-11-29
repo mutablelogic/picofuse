@@ -76,6 +76,8 @@ test_main_sys(0) {
   pix_display_t *display =
       _pix_display_alloc(&_ops, (pix_size_t){.w = WIDTH, .h = HEIGHT}, PIX_FMT_RGBA32);
   test_assert(display != NULL);
+  test_assert(pix_display_size(display).w == WIDTH && pix_display_size(display).h == HEIGHT);
+  test_assert(pix_display_size(NULL).w == 0 && pix_display_size(NULL).h == 0);
 
   // A new display has changed all over, but isn't drawn without a callback,
   // and stays changed
