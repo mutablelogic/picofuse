@@ -39,7 +39,6 @@ typedef struct hw_spi_ctx_t {
   uint8_t *data;
   size_t tx;
   size_t rx;
-  volatile size_t result; // what the last DMA transfer transferred
   hw_deviceio_callback_t callback;
   void *userdata;
 } hw_spi_ctx_t;
@@ -194,7 +193,6 @@ static void _hw_spi_dma_irq_handler(void) {
     hw_deviceio_callback_t callback = ctx->callback;
     void *userdata = ctx->userdata;
     size_t transferred = ctx->tx + ctx->rx;
-    ctx->result = transferred;
     _hw_spi_release(ctx);
 
     // The device can be used again from here
@@ -235,7 +233,6 @@ static bool _hw_spi_dma_begin(hw_deviceio_t *device, hw_spi_ctx_t *ctx, void *da
   ctx->tx = tx;
   ctx->rx = rx;
   ctx->reading = tx == 0;
-  ctx->result = 0;
   ctx->callback = callback;
   ctx->userdata = userdata;
   _hw_spi_dma_owner[rx_chan] = device;
@@ -247,17 +244,24 @@ static bool _hw_spi_dma_begin(hw_deviceio_t *device, hw_spi_ctx_t *ctx, void *da
   return true;
 }
 
-// Waits until the bus isn't busy, for up to timeout_ms, or 0 for as long as it
-// takes, and returns whether it isn't
-static bool _hw_spi_wait(hw_spi_ctx_t *ctx, uint32_t timeout_ms) {
-  uint64_t start = sys_timestamp_ms();
+// Waits until the bus isn't busy
+static void _hw_spi_wait(hw_spi_ctx_t *ctx) {
   while (ctx->busy) {
-    if (timeout_ms != 0 && sys_timestamp_ms() - start >= timeout_ms) {
-      return false;
-    }
     tight_loop_contents();
   }
-  return true;
+}
+
+// What a blocking transfer by DMA waits for
+typedef struct {
+  volatile bool finished;
+  size_t transferred;
+} _hw_spi_done_t;
+
+static void _hw_spi_done(hw_deviceio_t *device, size_t transferred, void *userdata) {
+  (void)device;
+  _hw_spi_done_t *done = userdata;
+  done->transferred = transferred;
+  done->finished = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -275,13 +279,17 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
   size_t transferred = 0;
   _hw_spi_claim_blocking(ctx);
 
-  // By DMA, which this waits for, if it's big enough and there are channels
+  // By DMA, which this waits for, if it's big enough and there are channels.
+  // Its result comes through the callback, as the bus is released before this
+  // sees it, when another transfer can start.
+  _hw_spi_done_t done = {.finished = false, .transferred = 0};
   if (tx + rx >= HW_SPI_DMA_MIN_BYTES &&
-      _hw_spi_dma_begin(device, ctx, data, tx, rx, NULL, NULL)) {
-    _hw_spi_wait(ctx, 0);
-    transferred = ctx->result;
+      _hw_spi_dma_begin(device, ctx, data, tx, rx, _hw_spi_done, &done)) {
+    while (!done.finished) {
+      tight_loop_contents();
+    }
     mutex_exit(&ctx->lock);
-    return transferred;
+    return done.transferred;
   }
 
   _hw_spi_set_cs(ctx, true);
@@ -389,6 +397,9 @@ static bool _hw_spi_instance_in_use(const spi_inst_t *instance) {
 static void _hw_spi_ops_deinit(hw_deviceio_t *device) {
   hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
 
+  // A transfer which is running finishes first
+  _hw_spi_wait(ctx);
+
   _sys_sync_pool_lock();
 
   for (size_t i = 0; i < NUM_SPIS; i++) {
@@ -427,11 +438,28 @@ static void _hw_spi_ops_deinit(hw_deviceio_t *device) {
   }
 }
 
+// By DMA, if two channels can be claimed, and the bus isn't in use. Safe from a
+// callback, so a transfer can start the next.
+static bool _hw_spi_ops_xfr_async(hw_deviceio_t *device, void *data, size_t tx,
+                                  size_t rx, hw_deviceio_callback_t callback,
+                                  void *userdata) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (!_hw_spi_claim(ctx)) {
+    return false;
+  }
+  if (!_hw_spi_dma_begin(device, ctx, data, tx, rx, callback, userdata)) {
+    _hw_spi_release(ctx);
+    return false;
+  }
+  return true;
+}
+
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,
     .write_reg = _hw_spi_ops_write_reg,
     .deinit = _hw_spi_ops_deinit,
+    .xfr_async = _hw_spi_ops_xfr_async,
 };
 
 ///////////////////////////////////////////////////////////////////////////////

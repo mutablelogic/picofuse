@@ -72,6 +72,12 @@ size warrant it. This is a Pico-only change.
 
 ## A new asynchronous transfer method
 
+> **As implemented:** only `hw_deviceio_xfr_async()`, with a callback which is
+> required, and one optional `xfr_async` op. There's no `_busy()` or `_wait()`:
+> the caller knows a transfer is running until its callback, and a blocking
+> transfer, or `hw_deviceio_deinit()`, waits for it. See `hw/deviceio.h` and
+> `hw/pico/spi.c`, and `test/hw_032`.
+
 `hw_deviceio_xfr()`, DMA-backed or not, still blocks the caller until the
 transfer finishes. The new method starts a transfer and returns
 immediately, with the caller finding out about completion either by

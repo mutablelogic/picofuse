@@ -14,6 +14,7 @@
  * works unchanged regardless of which bus actually carries it.
  */
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -140,40 +141,23 @@ typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred
  * @ingroup DeviceIO
  * @param device Device handle.
  * @param data Buffer used for transmitted and received bytes, which has to stay
- * valid, and isn't changed while it's sent, until the transfer has finished.
+ * valid, and isn't changed while it's sent, until @p callback is called.
  * @param tx Number of bytes to transmit from `data`.
  * @param rx Number of bytes to receive into `data + tx`.
- * @param callback Called once it's finished, or `NULL`, when
- * hw_deviceio_xfr_busy() or hw_deviceio_xfr_wait() says when it has.
+ * @param callback Called once it's finished, which is how the caller knows it
+ * has.
  * @param userdata Passed to @p callback.
- * @retval true The transfer has started.
+ * @retval true The transfer has started, and @p callback will be called.
  * @retval false It hasn't: the device can't transfer in the background, a
- * transfer is already running on it, or there's nothing to transfer. Use
- * hw_deviceio_xfr() instead.
+ * transfer is already running on it, there's nothing to transfer, or no
+ * callback. Use hw_deviceio_xfr() instead.
  *
- * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA, and
- * the bus is the device's until the transfer has finished, when the other
- * methods, which wait for it, can use it.
+ * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. The
+ * bus is the device's until it's finished: the device's other methods wait for
+ * it, as does hw_deviceio_deinit().
  */
 bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                            hw_deviceio_callback_t callback, void *userdata);
-
-/**
- * @brief Return whether a transfer started by hw_deviceio_xfr_async() is
- * still running.
- * @ingroup DeviceIO
- */
-bool hw_deviceio_xfr_busy(hw_deviceio_t *device);
-
-/**
- * @brief Wait for a transfer started by hw_deviceio_xfr_async() to finish.
- * @ingroup DeviceIO
- * @param device Device handle.
- * @param timeout_ms The longest to wait, or `0` to wait until it finishes.
- * @return The number of bytes the last transfer transferred, or `0` if it
- * failed, there was none, or it's still running after @p timeout_ms.
- */
-size_t hw_deviceio_xfr_wait(hw_deviceio_t *device, uint32_t timeout_ms);
 
 /**
  * @brief Read bytes from a register on a device.
