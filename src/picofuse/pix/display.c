@@ -225,6 +225,11 @@ bool pix_display_dirty(pix_display_t *display, pix_point_t *origin,
   return z.w > 0 && z.h > 0;
 }
 
+// Set when it's allocated, and not changed, so it's read without the lock
+pix_size_t pix_display_size(const pix_display_t *display) {
+  return _pix_display_valid(display) ? display->bitmap.size : (pix_size_t){0};
+}
+
 void pix_display_deinit(pix_display_t *display) {
   if (!_pix_display_valid(display)) {
     return;
