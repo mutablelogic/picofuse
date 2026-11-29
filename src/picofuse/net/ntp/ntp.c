@@ -1,4 +1,5 @@
 #include "private.h"
+#include "../dns/private.h"
 #include <string.h>
 
 // Seconds between the NTP epoch (1900-01-01) and the Unix epoch (1970-01-01)
@@ -23,6 +24,10 @@ static bool _net_ntp_valid(const net_ntp_t *ntp) {
 }
 
 static void _net_ntp_close(net_ntp_t *ntp) {
+  if (ntp->lookup != 0) {
+    net_dns_cancel(ntp->dns, ntp->lookup);
+    ntp->lookup = 0;
+  }
   if (ntp->conn != NULL) {
     sys_iostream_close(ntp->conn);
     ntp->conn = NULL;
@@ -62,22 +67,45 @@ net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
   return &_net_ntp_singleton;
 }
 
+net_ntp_t *net_ntp_init_host(const char *host, uint16_t port,
+                             uint32_t timeout_ms) {
+  // Its length without a final dot, as the resolver measures it
+  size_t len = host != NULL ? strlen(host) : 0;
+  size_t name = len - (len > 0 && host[len - 1] == '.');
+  if (name == 0 || name > NET_DNS_MAX_NAME) {
+    return NULL;
+  }
+  net_ntp_t *ntp = net_ntp_init(NULL, port, timeout_ms);
+  if (ntp == NULL) {
+    return NULL;
+  }
+  ntp->dns = net_dns_init(0);
+  if (ntp->dns == NULL) {
+    net_ntp_deinit(ntp);
+    return NULL;
+  }
+  memcpy(ntp->host, host, len + 1);
+  return ntp;
+}
+
 void net_ntp_deinit(net_ntp_t *ntp) {
   if (!_net_ntp_valid(ntp)) {
     return;
   }
   _net_ntp_close(ntp);
+  if (ntp->dns != NULL) {
+    net_dns_deinit(ntp->dns);
+    ntp->dns = NULL;
+  }
+  ntp->host[0] = '\0';
   ntp->active = false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-bool net_ntp_request(net_ntp_t *ntp) {
-  if (!_net_ntp_valid(ntp) || ntp->conn != NULL) {
-    return false;
-  }
-
+// The request, to addr, once it's known
+static bool _net_ntp_send(net_ntp_t *ntp) {
   // UDP: opening doesn't wait for anything
   ntp->conn = net_open(net_proto_udp, &ntp->addr, ntp->port, ntp->timeout_ms);
   if (ntp->conn == NULL) {
@@ -102,8 +130,43 @@ bool net_ntp_request(net_ntp_t *ntp) {
   return true;
 }
 
+// With a name, it's looked up first, without waiting, and the request's sent
+// once it's found: usually from the resolver's cache, at once
+bool net_ntp_request(net_ntp_t *ntp) {
+  if (!_net_ntp_valid(ntp) || ntp->conn != NULL || ntp->lookup != 0) {
+    return false;
+  }
+  if (ntp->host[0] == '\0') {
+    return _net_ntp_send(ntp);
+  }
+  ntp->lookup = _net_dns_lookup_quiet(ntp->dns, ntp->host, net_addr_family_v4);
+  return ntp->lookup != 0;
+}
+
+// Its name's lookup: pending until it's found, and then the request's sent
+static net_ntp_status_t _net_ntp_resolve(net_ntp_t *ntp) {
+  net_dns_result_t result;
+  net_dns_status_t status = net_dns_response(ntp->dns, ntp->lookup, &result);
+  if (status == net_dns_status_pending) {
+    return net_ntp_status_pending;
+  }
+  ntp->lookup = 0;
+  if (status != net_dns_status_done || result.count == 0) {
+    sys_debugf("net", "ntp: couldn't look up %s (%d)", ntp->host, (int)status);
+    return net_ntp_status_failed;
+  }
+  ntp->addr = result.addrs[0];
+  return _net_ntp_send(ntp) ? net_ntp_status_pending : net_ntp_status_failed;
+}
+
 net_ntp_status_t net_ntp_response(net_ntp_t *ntp, sys_date_t *date) {
-  if (!_net_ntp_valid(ntp) || ntp->conn == NULL) {
+  if (!_net_ntp_valid(ntp)) {
+    return net_ntp_status_idle;
+  }
+  if (ntp->lookup != 0) {
+    return _net_ntp_resolve(ntp);
+  }
+  if (ntp->conn == NULL) {
     return net_ntp_status_idle;
   }
 

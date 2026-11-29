@@ -24,8 +24,8 @@
  * }
  * @endcode
  *
- * It isn't thread-safe: use it from the thread which polls its HID device, or
- * calls net_dns_response().
+ * It's thread-safe: lookups can be started on any thread, while another polls
+ * its HID device.
  */
 #pragma once
 #include <picofuse/hid/device.h>
@@ -60,8 +60,14 @@ extern "C" {
 /** @brief The most addresses in a result. @ingroup NetworkDNS */
 #define NET_DNS_MAX_ADDRS 2
 
-/** @brief The longest name, without its final dot. @ingroup NetworkDNS */
+/**
+ * @brief The longest name, without its final dot: 253, DNS's own, unless it's set
+ * lower, as each lookup waiting keeps its name.
+ * @ingroup NetworkDNS
+ */
+#ifndef NET_DNS_MAX_NAME
 #define NET_DNS_MAX_NAME 253
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -109,16 +115,19 @@ typedef enum {
 // LIFECYCLE
 
 /**
- * @brief Start the resolver.
+ * @brief Start the resolver, or share it: there's one, which each caller of
+ * this gets, and which stops with the last one's net_dns_deinit().
  * @ingroup NetworkDNS
  * @param timeout_ms How long a lookup waits for an answer, across all its
- * tries, or 0 for 3 seconds.
- * @return The resolver, or NULL if it's started already.
+ * tries, or 0 for 3 seconds: the first caller's, if it's shared.
+ * @return The resolver, shared by the net module too, as NTP looks up its
+ * server's name with it.
  */
 net_dns_t *net_dns_init(uint32_t timeout_ms);
 
 /**
- * @brief Stop the resolver: its lookups end, and its cache is emptied.
+ * @brief Stop sharing the resolver, which stops once each net_dns_init() has
+ * one: its lookups end, and its cache is emptied.
  * @ingroup NetworkDNS
  * @param dns From net_dns_init(), or NULL (a no-op).
  */

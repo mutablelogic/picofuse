@@ -12,6 +12,7 @@
 #define DNS_CLASS_IN 1u
 #define DNS_MAX_JUMPS 16
 #define DNS_MAX_CNAMES 8
+#define DNS_MAX_ENCODED 255 // a name, in labels and their lengths
 
 static uint16_t _get16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
 
@@ -25,22 +26,6 @@ static void _put16(uint8_t *p, uint16_t v) {
 }
 
 static char _lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
-
-// Names compare without case, and without a final dot
-static bool _same_name(const char *a, const char *b) {
-  size_t la = strlen(a), lb = strlen(b);
-  la -= (la > 0 && a[la - 1] == '.');
-  lb -= (lb > 0 && b[lb - 1] == '.');
-  if (la != lb) {
-    return false;
-  }
-  for (size_t i = 0; i < la; i++) {
-    if (_lower(a[i]) != _lower(b[i])) {
-      return false;
-    }
-  }
-  return true;
-}
 
 ///////////////////////////////////////////////////////////////////////////////
 // QUERY
@@ -87,58 +72,134 @@ size_t _net_dns_query(uint8_t *buf, size_t size, uint16_t xid, const char *name,
 
 ///////////////////////////////////////////////////////////////////////////////
 // REPLY
+//
+// Names are compared where they are in the message, label by label, rather than
+// copied out, so a reply needs no buffers for them
 
-// A name at offset, through any compression pointers, as dotted text in out;
-// next is where what follows it starts. False if it doesn't parse or fit.
-static bool _read_name(const uint8_t *msg, size_t len, size_t offset, char *out,
-                       size_t cap, size_t *next) {
-  size_t n = 0;
-  int jumps = 0;
-  bool jumped = false;
+// The next label of a name at *offset, through compression pointers: its length,
+// and where its bytes start; 0 at the name's end, or -1 if it won't parse. *end
+// is set where what follows the name starts, once it's known.
+static int _next_label(const uint8_t *msg, size_t len, size_t *offset, size_t *end,
+                       bool *jumped, int *jumps, size_t *total, size_t *label) {
   for (;;) {
-    if (offset >= len) {
-      return false;
+    if (*offset >= len) {
+      return -1;
     }
-    uint8_t b = msg[offset];
+    uint8_t b = msg[*offset];
     if ((b & 0xC0) == 0xC0) {
-      if (offset + 1 >= len || ++jumps > DNS_MAX_JUMPS) {
-        return false;
+      if (*offset + 1 >= len || ++*jumps > DNS_MAX_JUMPS) {
+        return -1;
       }
-      if (!jumped && next != NULL) {
-        *next = offset + 2;
+      if (!*jumped) {
+        *end = *offset + 2;
+        *jumped = true;
       }
-      jumped = true;
-      offset = ((size_t)(b & 0x3F) << 8) | msg[offset + 1];
+      *offset = ((size_t)(b & 0x3F) << 8) | msg[*offset + 1];
       continue;
     }
     if ((b & 0xC0) != 0) {
-      return false; // reserved label types
+      return -1; // reserved label types
+    }
+    *total += 1 + (size_t)b;
+    if (*total > DNS_MAX_ENCODED || *offset + 1 + b > len) {
+      return -1;
     }
     if (b == 0) {
-      if (!jumped && next != NULL) {
-        *next = offset + 1;
+      if (!*jumped) {
+        *end = *offset + 1;
       }
-      if (cap == 0) {
-        return false;
-      }
-      out[n] = '\0';
-      return true;
-    }
-    if (offset + 1 + b > len || n + b + 2 > cap) {
-      return false;
+      return 0;
     }
     // A host name's labels have no dots or NULs, which would make another name
     // of it as text
-    if (memchr(&msg[offset + 1], '.', b) != NULL ||
-        memchr(&msg[offset + 1], '\0', b) != NULL) {
-      return false;
+    if (memchr(&msg[*offset + 1], '.', b) != NULL ||
+        memchr(&msg[*offset + 1], '\0', b) != NULL) {
+      return -1;
     }
-    if (n > 0) {
-      out[n++] = '.';
+    *label = *offset + 1;
+    *offset += 1 + (size_t)b;
+    return b;
+  }
+}
+
+// A name's parts, as it's walked
+typedef struct {
+  size_t offset, end, total;
+  bool jumped;
+  int jumps;
+} _walk_t;
+
+static _walk_t _walk(size_t offset) { return (_walk_t){.offset = offset}; }
+
+static int _walk_next(const uint8_t *msg, size_t len, _walk_t *w, size_t *label) {
+  return _next_label(msg, len, &w->offset, &w->end, &w->jumped, &w->jumps, &w->total,
+                     label);
+}
+
+// Skips a name: where what follows it starts, or 0 if it won't parse
+static size_t _skip_name(const uint8_t *msg, size_t len, size_t offset) {
+  _walk_t w = _walk(offset);
+  size_t label;
+  int n;
+  while ((n = _walk_next(msg, len, &w, &label)) > 0) {
+  }
+  return n == 0 ? w.end : 0;
+}
+
+// Whether the name at offset is the first nlen characters of name, without case:
+// 1, 0, or -1 if it won't parse
+static int _name_is(const uint8_t *msg, size_t len, size_t offset, const char *name,
+                    size_t nlen) {
+  _walk_t w = _walk(offset);
+  size_t label;
+  size_t at = 0; // in name
+  bool same = true;
+  int n;
+  while ((n = _walk_next(msg, len, &w, &label)) > 0) {
+    if (same && at + (size_t)n > nlen) {
+      same = false;
     }
-    memcpy(&out[n], &msg[offset + 1], b);
-    n += b;
-    offset += 1 + (size_t)b;
+    for (int i = 0; same && i < n; i++) {
+      if (_lower(name[at + i]) != _lower((char)msg[label + i])) {
+        same = false;
+      }
+    }
+    if (same) {
+      at += (size_t)n;
+      if (at < nlen && name[at] == '.') {
+        at++;
+      } else if (at < nlen) {
+        same = false;
+      }
+    }
+  }
+  if (n < 0) {
+    return -1;
+  }
+  return same && at == nlen;
+}
+
+// Whether two names in the message are the same, without case: 1, 0, or -1
+static int _names_same(const uint8_t *msg, size_t len, size_t a, size_t b) {
+  _walk_t wa = _walk(a), wb = _walk(b);
+  size_t la = 0, lb = 0;
+  for (;;) {
+    int na = _walk_next(msg, len, &wa, &la);
+    int nb = _walk_next(msg, len, &wb, &lb);
+    if (na < 0 || nb < 0) {
+      return -1;
+    }
+    if (na != nb) {
+      return 0;
+    }
+    if (na == 0) {
+      return 1;
+    }
+    for (int i = 0; i < na; i++) {
+      if (_lower((char)msg[la + i]) != _lower((char)msg[lb + i])) {
+        return 0;
+      }
+    }
   }
 }
 
@@ -156,12 +217,18 @@ _net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
     return _net_dns_reply_ignore;
   }
 
-  // Its question must be ours
-  char owner[NET_DNS_MAX_NAME + 2];
+  // Its question must be ours: the name's compared without a final dot
+  size_t nlen = strlen(name);
+  nlen -= (nlen > 0 && name[nlen - 1] == '.');
+  if (nlen == 0 || nlen > NET_DNS_MAX_NAME) {
+    return _net_dns_reply_ignore;
+  }
   size_t at = DNS_HEADER_SIZE;
-  if (_get16(&msg[4]) != 1 ||
-      !_read_name(msg, len, at, owner, sizeof(owner), &at) || at + 4 > len ||
-      !_same_name(owner, name) || _get16(&msg[at]) != qtype ||
+  if (_get16(&msg[4]) != 1 || _name_is(msg, len, at, name, nlen) != 1) {
+    return _net_dns_reply_ignore;
+  }
+  at = _skip_name(msg, len, at);
+  if (at == 0 || at + 4 > len || _get16(&msg[at]) != qtype ||
       _get16(&msg[at + 2]) != DNS_CLASS_IN) {
     return _net_dns_reply_ignore;
   }
@@ -180,17 +247,18 @@ _net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
     return _net_dns_reply_failed;
   }
 
-  // The answers, where each record starts, followed through CNAMEs from name
+  // The answers, followed through CNAMEs from our name: the target's our name
+  // until a CNAME's followed, and then where its name is in the message
   uint16_t answers = _get16(&msg[6]);
   size_t first = at;
-  char target[NET_DNS_MAX_NAME + 2];
-  strncpy(target, name, sizeof(target) - 1);
-  target[sizeof(target) - 1] = '\0';
+  size_t target = 0; // 0 for our name
   for (int hop = 0; hop <= DNS_MAX_CNAMES; hop++) {
     bool followed = false;
     at = first;
     for (uint16_t i = 0; i < answers; i++) {
-      if (!_read_name(msg, len, at, owner, sizeof(owner), &at) || at + 10 > len) {
+      size_t owner = at;
+      at = _skip_name(msg, len, owner);
+      if (at == 0 || at + 10 > len) {
         return _net_dns_reply_failed;
       }
       uint16_t type = _get16(&msg[at]);
@@ -202,18 +270,20 @@ _net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
         return _net_dns_reply_failed;
       }
       at = rdata + rdlen;
-      if (class != DNS_CLASS_IN || !_same_name(owner, target)) {
+      int same = target == 0 ? _name_is(msg, len, owner, name, nlen)
+                             : _names_same(msg, len, owner, target);
+      if (same < 0) {
+        return _net_dns_reply_failed;
+      }
+      if (class != DNS_CLASS_IN || same == 0) {
         continue;
       }
       if (type == DNS_TYPE_CNAME && !followed) {
         // Its target is all of its data, though it may point elsewhere
-        char alias[NET_DNS_MAX_NAME + 2];
-        size_t end = 0;
-        if (!_read_name(msg, len, rdata, alias, sizeof(alias), &end) ||
-            end != rdata + rdlen) {
+        if (_skip_name(msg, len, rdata) != rdata + rdlen) {
           return _net_dns_reply_failed;
         }
-        memcpy(target, alias, sizeof(target));
+        target = rdata;
         *ttl = rttl < *ttl ? rttl : *ttl;
         followed = true;
       } else if (type == qtype) {

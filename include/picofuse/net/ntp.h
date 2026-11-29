@@ -118,6 +118,26 @@ net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
                         uint32_t timeout_ms);
 
 /**
+ * @brief Identify an NTP server by its name, which is looked up, with the
+ * shared DNS resolver, as each request's sent.
+ * @ingroup NetworkNTP
+ * @param host The server's name, such as "pool.ntp.org", or an address
+ * written as one.
+ * @param port Server port, or 0 to default to NET_NTP_PORT (123).
+ * @param timeout_ms How long a request waits for its reply, once its
+ * server's found, or 0 for 3 seconds.
+ * @return Handle, or NULL if another is already active, or the name won't
+ * do.
+ *
+ * Its IPv4 address is looked up for every request, and is usually in the
+ * resolver's cache, so a pool's servers change as their TTL allows. A
+ * request is pending while its name's looked up, and fails if it isn't
+ * found. See net_dns_init() on sharing the resolver.
+ */
+net_ntp_t *net_ntp_init_host(const char *host, uint16_t port,
+                             uint32_t timeout_ms);
+
+/**
  * @brief Release a handle from net_ntp_init(), and close a request's
  * connection.
  * @ingroup NetworkNTP
@@ -138,7 +158,8 @@ void net_ntp_deinit(net_ntp_t *ntp);
  * reply.
  * @ingroup NetworkNTP
  * @param ntp Handle from net_ntp_init().
- * @retval true It's sent: net_ntp_response() reports its reply.
+ * @retval true It's sent, or its server's name is being looked up:
+ * net_ntp_response() reports its reply.
  * @retval false @p ntp was NULL, a request's already waiting, or a
  * connection couldn't be opened or the request sent.
  */

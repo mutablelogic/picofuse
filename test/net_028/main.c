@@ -3,7 +3,8 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// The resolver, without a network: an address, or localhost, needs no query; a
+// The resolver, without a network: it's shared, until each init has a deinit; an
+// address, or localhost, needs no query; a
 // server set in place of the system's, which never answers (192.0.2.1,
 // TEST-NET-1), times a lookup out without any call waiting; results come as HID
 // events once there's a device; and a lookup's cancelled, and there are only so
@@ -31,10 +32,13 @@ static net_dns_status_t wait_for(net_dns_t *dns, uint32_t id, net_dns_result_t *
 test_main_sys(0) {
   net_dns_t *dns = net_dns_init(0);
   test_assert(dns != NULL);
-  test_assert(net_dns_init(0) == NULL); // a singleton
+  test_assert(net_dns_init(0) == dns); // shared
   uint32_t before = net_dns_lookup(dns, "10.0.0.1", net_addr_family_v4);
   test_assert(before != 0);
-  net_dns_deinit(dns);
+  net_dns_deinit(dns); // still shared
+  test_assert(net_dns_response(dns, before, NULL) == net_dns_status_done);
+  net_dns_deinit(dns); // stopped
+  test_assert(net_dns_lookup(dns, "10.0.0.1", net_addr_family_v4) == 0);
   dns = net_dns_init(NET_028_TIMEOUT_MS);
   test_assert(dns != NULL);
   uint32_t after = net_dns_lookup(dns, "10.0.0.1", net_addr_family_v4);

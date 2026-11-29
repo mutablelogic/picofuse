@@ -52,6 +52,7 @@ typedef struct {
   net_dns_status_t status;
   char name[NET_DNS_MAX_NAME + 1];
   net_addr_family_t family;
+  bool quiet; // the net module's own, which its HID device doesn't report
   net_addr_t servers[NET_DNS_MAX_SERVERS];
   size_t nservers;
   unsigned tries;
@@ -62,8 +63,10 @@ typedef struct {
   net_dns_result_t result;
 } _net_dns_lookup_t;
 
+// A name's kept as a 64-bit hash of it, without case, not the name itself
 typedef struct {
-  char name[NET_DNS_MAX_NAME + 1]; // empty when it's free
+  uint64_t hash;
+  bool used;
   net_addr_family_t family;
   uint8_t count;
   net_addr_t addrs[NET_DNS_MAX_ADDRS];
@@ -72,6 +75,7 @@ typedef struct {
 
 struct net_dns_t {
   bool active;
+  unsigned refs; // net_dns_init()s, less net_dns_deinit()s
   uint32_t timeout_ms;
   uint32_t ids;
   net_addr_t servers[NET_DNS_MAX_SERVERS];
@@ -81,8 +85,18 @@ struct net_dns_t {
   hid_device_t *device;
 };
 
-// Moves every lookup on, without waiting
+// The resolver's lock, which each public function takes, and which
+// _net_dns_poll() needs held
+void _net_dns_lock(void);
+void _net_dns_unlock(void);
+
+// Moves every lookup on, without waiting, under the lock
 void _net_dns_poll(net_dns_t *dns);
+
+// A lookup for the net module itself, whose result's only from
+// net_dns_response(), never the HID device's events
+uint32_t _net_dns_lookup_quiet(net_dns_t *dns, const char *name,
+                               net_addr_family_t family);
 
 // The HID device registered for it, or NULL
 hid_device_t *_net_dns_device(void);
