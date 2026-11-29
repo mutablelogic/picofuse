@@ -4,12 +4,17 @@
 #include <string.h>
 
 // A DBI controller, such as an ILI9341 or ST7789, as a pix display: drawn into
-// an RGB565 bitmap in ordinary memory,
-// which keeps what's drawn, and the area which changed sent to the panel in the
-// background. Its rows are copied a few at a time into one of two wire buffers,
-// big-endian as the panel wants them, and while one is sent the other is
-// filled, from the callback of the one before. It's ready again once the last
-// is sent.
+// an RGB565 bitmap in ordinary memory, which keeps what's drawn, and the area
+// which changed sent to the panel in the background. Its rows are copied a few
+// at a time into one of two wire buffers, big-endian as the panel wants them,
+// and while one is sent the other waits, filled. Each transfer's callback
+// fills the buffer it sent again before it starts the other's, as on a host
+// the next callback can run on another thread as soon as it's started. It's
+// ready again once the last is sent.
+//
+// The callbacks run one after another, each started by the one before, and
+// `sending` hands the state between them and the caller: it's set, with a
+// release, only after everything else, and read with an acquire first.
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -18,9 +23,6 @@
 #ifndef DEV_DBI_WIRE_BYTES
 #define DEV_DBI_WIRE_BYTES 4096u
 #endif
-
-// How long deinitializing waits for the area being sent
-#define DEV_DBI_SEND_TIMEOUT_MS 1000
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -38,8 +40,8 @@ typedef struct {
   uint16_t row;
   int sending_buf; // the wire buffer being sent
 
-  volatile bool sending;
-  volatile bool failed; // a transfer failed, so the area's sent again
+  sys_atomic_t sending; // 1 from the first transfer until the last's callback
+  bool failed;          // a transfer failed, so the area's sent again
 } _dev_dbi_display_t;
 
 typedef struct {
@@ -80,33 +82,36 @@ static size_t _dev_dbi_d_fill(_dev_dbi_display_t *d, int buf) {
   return n;
 }
 
-// Once a wire buffer is sent, the other, which is filled, is sent, and this one
-// filled with the next rows, until they're all sent. From the DMA's interrupt
-// on a Pico, or a thread on a host.
+// The area's finished, or failed: the chip select's released, and then it's
+// not sending, after which the callback doesn't touch it
+static void _dev_dbi_d_finish(_dev_dbi_display_t *d, bool failed) {
+  _dev_dbi_end(d->dbi);
+  d->failed = failed;
+  sys_atomic_set(&d->sending, 0);
+}
+
+// Once a wire buffer is sent, it's filled with the next rows, and then the
+// other, which is filled already, is sent, until they're all sent. From the
+// DMA's interrupt on a Pico, or a thread on a host. Once the next is started,
+// it doesn't touch the display again.
 static void _dev_dbi_d_sent(hw_deviceio_t *device, size_t transferred, void *userdata) {
   _dev_dbi_display_t *d = userdata;
   int done = d->sending_buf;
   if (transferred != d->filled[done]) {
-    _dev_dbi_end(d->dbi);
-    d->failed = true;
-    d->sending = false;
+    _dev_dbi_d_finish(d, true);
     return;
   }
-  d->filled[done] = 0;
   int next = done ^ 1;
   if (d->filled[next] == 0) {
-    _dev_dbi_end(d->dbi);
-    d->sending = false;
-    return;
-  }
-  d->sending_buf = next;
-  if (!hw_deviceio_xfr_async(device, d->wire[next], d->filled[next], 0, _dev_dbi_d_sent, d)) {
-    _dev_dbi_end(d->dbi);
-    d->failed = true;
-    d->sending = false;
+    d->filled[done] = 0;
+    _dev_dbi_d_finish(d, false);
     return;
   }
   _dev_dbi_d_fill(d, done);
+  d->sending_buf = next;
+  if (!hw_deviceio_xfr_async(device, d->wire[next], d->filled[next], 0, _dev_dbi_d_sent, d)) {
+    _dev_dbi_d_finish(d, true);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -144,13 +149,13 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   _dev_dbi_d_fill(d, 0);
   _dev_dbi_d_fill(d, 1);
   d->sending_buf = 0;
-  d->sending = true;
+  sys_atomic_set(&d->sending, 1);
   if (hw_deviceio_xfr_async(device, d->wire[0], d->filled[0], 0, _dev_dbi_d_sent, d)) {
     return;
   }
 
   // Blocking, a buffer at a time, where the device can't send in the background
-  d->sending = false;
+  sys_atomic_set(&d->sending, 0);
   for (int buf = 0; d->filled[buf] > 0; buf ^= 1) {
     if (hw_deviceio_xfr(device, d->wire[buf], d->filled[buf], 0, 0) != d->filled[buf]) {
       d->failed = true;
@@ -162,10 +167,11 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   _dev_dbi_end(d->dbi);
 }
 
-// Ready once the area's sent, when one which failed is drawn again
+// Ready once the area's sent, when one which failed is drawn again. Its
+// failure's read after `sending`, which publishes it.
 static bool _dev_dbi_d_poll(pix_display_t *display) {
   _dev_dbi_display_t *d = _dev_dbi_d_get(display);
-  if (d == NULL || d->sending) {
+  if (d == NULL || sys_atomic_get(&d->sending) != 0) {
     return false;
   }
   if (d->failed) {
@@ -175,12 +181,14 @@ static bool _dev_dbi_d_poll(pix_display_t *display) {
   return true;
 }
 
+// Waits for the area being sent first, however long it takes, as a transfer
+// on SPI always finishes, and its callback doesn't touch the display once it's
+// not sending
 static void _dev_dbi_d_free(_dev_dbi_display_t *d) {
   if (d == NULL) {
     return;
   }
-  uint64_t start = sys_timestamp_ms();
-  while (d->sending && sys_timestamp_ms() - start < DEV_DBI_SEND_TIMEOUT_MS) {
+  while (sys_atomic_get(&d->sending) != 0) {
     sys_sleep_ms(1);
   }
   sys_free(d->wire[0]);

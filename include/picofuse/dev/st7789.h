@@ -6,10 +6,11 @@
  *
  * Driver for ST7789-based TFT panels over a 4-wire serial interface: `/CS`,
  * which the driver drives, `SCL`, `SDA` and `/DC` (data/command), with an
- * optional `/RESET`. It's the same command set as the ILI9341, and panels
- * smaller than the controller's 240x320 memory, such as Pimoroni's Pico
- * Display Pack (135x240), sit at an offset within it, which comes from the
- * panel's size and rotation. Pixels are RGB565.
+ * optional `/RESET`. It's the same command set as the ILI9341. A panel
+ * smaller than the controller's 240x320 memory sits at an offset within it,
+ * which differs from one panel to another, so the panels it knows are 240x320,
+ * which fills it, and Pimoroni's Pico Display Pack (135x240). Others, such as
+ * 240x240 panels, are refused. Pixels are RGB565.
  *
  * The backlight isn't the controller's, so it's the caller's: on a Pico
  * Display Pack it's GP20, which hw_led_init_pwm() can dim.
@@ -50,10 +51,10 @@ typedef struct dev_st7789_t dev_st7789_t;
  * @ingroup ST7789
  */
 typedef struct {
-  uint16_t width;    ///< The panel's width in portrait, such as 135 for a Pico
-                     ///< Display Pack, or 240, at most 240
-  uint16_t height;   ///< The panel's height in portrait, such as 240, or 320,
-                     ///< at most 320
+  uint16_t width;    ///< The panel's width in portrait: 135 for a Pico
+                     ///< Display Pack, or 240
+  uint16_t height;   ///< The panel's height in portrait: 240 for a Pico
+                     ///< Display Pack, or 320
   uint16_t rotation; ///< Degrees clockwise from portrait - 0, 90, 180 or 270.
                      ///< 90 and 270 swap the width and height.
 } dev_st7789_config_t;
@@ -77,8 +78,8 @@ typedef struct {
  * @param rst_pin GPIO handle for `/RESET`, or `NULL` to reset it with its
  * software reset command, as on a Pico Display Pack.
  * @param config Its size and rotation. Required.
- * @return ST7789 handle, or `NULL` on failure, including a size larger than
- * the controller's, or a rotation other than 0, 90, 180 or 270.
+ * @return ST7789 handle, or `NULL` on failure, including a size other than
+ * 135x240 or 240x320, or a rotation other than 0, 90, 180 or 270.
  */
 dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
                               hw_gpio_t *rst_pin, const dev_st7789_config_t *config);
