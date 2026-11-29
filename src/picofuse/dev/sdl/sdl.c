@@ -11,8 +11,6 @@ typedef struct {
   SDL_Window *window;
   SDL_Renderer *renderer;
   SDL_Texture *texture;
-  // Minimum time between flushes, in ms - `0` for no rate limit
-  uint16_t interval_ms;
 } _dev_sdl_ctx_t;
 
 _Static_assert(sizeof(_dev_sdl_ctx_t) <= PIX_DISPLAY_CONTEXT_SIZE,
@@ -258,20 +256,15 @@ static pix_bitmap_t *_dev_sdl_lock(pix_display_t *display) {
   return &display->bitmap;
 }
 
-// Restores the window as the active render target, clears display's dirty
-// state (see pix_display_ops_t::unlock's own doc), and presents the
+// Restores the window as the active render target, and presents the
 // texture just drawn into to the window.
 static void _dev_sdl_unlock(pix_display_t *display) {
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
   SDL_SetRenderTarget(ctx->renderer, NULL);
   display->bitmap.ops = NULL;
 
-  // _dev_sdl_lock() always makes the whole texture available for drawing,
-  // so every flush clears the dirty rect entirely rather than shrinking it
-  // - there's no partial-region tracking yet to narrow it instead.
-  display->dirty_origin = (pix_point_t){0};
-  display->dirty_size = (pix_size_t){0};
-
+  // The texture keeps what's drawn into it, so presenting it all shows the
+  // area which was drawn, with everything else as it was
   if (SDL_RenderCopy(ctx->renderer, ctx->texture, NULL, NULL) != 0) {
     sys_debugf("sdl", "_dev_sdl_unlock: SDL_RenderCopy failed: %s",
                SDL_GetError());
@@ -292,12 +285,8 @@ static bool _dev_sdl_poll(pix_display_t *display) {
                (unsigned)event.type);
   }
 
-  _dev_sdl_ctx_t *ctx = _pix_display_context(display);
-  uint64_t now = sys_timestamp_ms();
-  // ts == 0 means never drawn yet
-  if (display->ts != 0 && now - display->ts < ctx->interval_ms) {
-    return false;
-  }
+  // Always ready: pix_poll() decides whether it's changed, and how often
+  (void)display;
   return true;
 }
 
@@ -319,8 +308,7 @@ static void _dev_sdl_deinit(pix_display_t *display) {
 
 // See dev/sdl.h for the public doc.
 pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
-                            pix_format_t format, dev_sdl_flags_t flags,
-                            uint16_t interval_ms) {
+                            pix_format_t format, dev_sdl_flags_t flags) {
   if (sys_atomic_inc(&_dev_sdl_retain) == 1) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
       sys_debugf("sdl", "dev_sdl_init: SDL_Init failed: %s", SDL_GetError());
@@ -339,7 +327,6 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
   }
 
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
-  ctx->interval_ms = interval_ms;
 
   uint32_t window_flags = 0;
   if (flags & dev_sdl_fullscreen) {

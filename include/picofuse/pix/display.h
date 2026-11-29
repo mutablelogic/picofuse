@@ -78,6 +78,60 @@ void pix_display_set_callback(pix_display_t *display,
                               pix_display_draw_t callback, void *userdata);
 
 /**
+ * @brief Set the shortest time between this display's redraws.
+ * @ingroup PixelDisplay
+ * @param display The display. A no-op if invalid.
+ * @param interval_ms The fewest milliseconds from one redraw to the next, or
+ * `0` to redraw as soon as it's changed and its backend is ready, which is
+ * the default. A display is only redrawn when it's changed - see
+ * pix_display_invalidate().
+ */
+void pix_display_set_interval(pix_display_t *display, uint32_t interval_ms);
+
+/**
+ * @brief Mark an area of a display as changed, so it's redrawn.
+ * @ingroup PixelDisplay
+ * @param display The display. A no-op if invalid.
+ * @param origin The area's top-left corner.
+ * @param size The area's size. The area is clipped to the display, and one
+ * which is empty, or wholly outside it, changes nothing.
+ *
+ * The areas marked since the last redraw are combined into one rectangle
+ * which covers them all, which pix_display_dirty() returns, and the display
+ * is redrawn by pix_poll() once its interval has passed and its backend is
+ * ready. Safe to call from any thread, including from a draw callback, when
+ * the area is redrawn next time.
+ */
+void pix_display_invalidate(pix_display_t *display, pix_point_t origin,
+                            pix_size_t size);
+
+/**
+ * @brief Mark the whole of a display as changed, so it's redrawn.
+ * @ingroup PixelDisplay
+ * @param display The display. A no-op if invalid.
+ *
+ * A new display starts like this, so it's drawn as soon as it has a draw
+ * callback.
+ */
+void pix_display_invalidate_all(pix_display_t *display);
+
+/**
+ * @brief Return the area of a display which has changed.
+ * @ingroup PixelDisplay
+ * @param display The display.
+ * @param origin Set to the area's top-left corner, or may be `NULL`.
+ * @param size Set to the area's size, or may be `NULL`.
+ * @return `true` if an area has changed, or `false` if none has, or the
+ * display is invalid, when @p origin and @p size are zero.
+ *
+ * In a draw callback, it's the area being drawn, which the callback only
+ * has to redraw, though it can redraw more. Otherwise, it's the area
+ * waiting to be.
+ */
+bool pix_display_dirty(pix_display_t *display, pix_point_t *origin,
+                       pix_size_t *size);
+
+/**
  * @brief Deinitialize a display and release it back to the pool.
  * @ingroup PixelDisplay
  * @param display The display to deinitialize. Safe to call on NULL.
@@ -97,11 +151,13 @@ void pix_display_deinit(pix_display_t *display);
  * @ingroup Pixel
  * @return `true` if a display is found and polled.
  *
- * Call this from the application's own main loop. It picks the next
- * display which needs updated, polls it, and - if its backend reports it's
- * due a redraw and a draw callback is registered (see
- * `pix_display_set_callback()`) - locks it, runs the callback, and unlocks
- * it again.
+ * Call this from the application's own main loop. It polls every display's
+ * backend, and redraws the next display which has changed (see
+ * pix_display_invalidate()), whose interval has passed (see
+ * pix_display_set_interval()), whose backend is ready, and which has a draw
+ * callback (see `pix_display_set_callback()`): it locks it, runs the
+ * callback, and unlocks it again. A display which hasn't changed isn't
+ * redrawn.
  */
 bool pix_poll(void);
 

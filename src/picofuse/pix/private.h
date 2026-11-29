@@ -66,28 +66,28 @@ typedef struct pix_display_ops_t {
    * @param display The display to unlock.
    *
    * Only ever called by _pix_display_draw(), right after the draw callback
-   * returns - see `lock` above. Responsible for clearing (or shrinking)
-   * `display->dirty_origin`/`display->dirty_size` to reflect whatever it
-   * actually flushed to the real screen - a backend that only manages a
-   * partial flush should narrow the rect rather than clear it outright, so
-   * the remainder stays known-dirty for next time.
+   * returns - see `lock` above. `display->drawn_origin`/`drawn_size` are the
+   * area which was drawn, which is what the backend has to send to the real
+   * screen at least. pix owns the dirty area: a backend never changes it.
    */
   void (*unlock)(pix_display_t *display);
 
   /**
-   * @brief Poll the display for events, and report whether it's due a
-   * redraw.
+   * @brief Poll the display for events, and report whether it's ready to be
+   * redrawn.
    * @param display The display to poll.
-   * @return `true` if this display is due a redraw.
+   * @return `true` if the backend could take a redraw now, such as once a
+   * page flip has finished, whether or not anything has changed.
    *
    * Called by poll.c's own pix_poll() for every allocated display, on
    * every call - not just whichever one ends up drawn that round. This is
    * what should pump a backend's own event queue (SDL's, say), since every
    * open display needs that regardless of whose turn it is to redraw; see
-   * e.g. dev/sdl/sdl.c's _dev_sdl_poll(). Returning `true` doesn't
-   * guarantee `_pix_display_draw()` runs this round - pix_poll() only
-   * draws the fairest (longest-waiting) of however many displays report
-   * due in the same pass, so the rest just wait their turn.
+   * e.g. dev/sdl/sdl.c's _dev_sdl_poll(). pix_poll() decides whether a
+   * ready display is due: it has to have changed, and its interval has to
+   * have passed. Of however many are due, it only draws the fairest
+   * (longest-waiting), so the rest just wait their turn. NULL is always
+   * ready.
    */
   bool (*poll)(pix_display_t *display);
 
@@ -111,9 +111,23 @@ typedef struct pix_display_ops_t {
 struct pix_display_t {
   const pix_display_ops_t *ops;
 
-  // Dirty rectangle
+  // The area changed since the last redraw, combined from every
+  // pix_display_invalidate(), or empty - guarded by _PIX_DISPLAY_LOCK
   pix_point_t dirty_origin;
   pix_size_t dirty_size;
+
+  // The area being drawn, taken from the dirty area when a redraw starts, for
+  // the draw callback (through pix_display_dirty()) and ops->unlock(). Only
+  // read and written while the display is claimed for a poll.
+  pix_point_t drawn_origin;
+  pix_size_t drawn_size;
+  bool drawing;
+
+  // The fewest ms between redraws, or 0 - see pix_display_set_interval()
+  uint32_t interval_ms;
+
+  // Whether it's been drawn, as `ts` can be 0 for a draw in the first ms
+  bool drawn;
 
   // Timestamp of the last time this display was actually drawn - stamped
   // by pix_poll() only for whichever display it picks to draw each round,
@@ -121,10 +135,8 @@ struct pix_display_t {
   // (longer-waiting) one in the same pass. That's what keeps multiple due
   // displays taking fair turns instead of one starving the others: an
   // unselected-but-due display keeps its old (smaller) `ts`, so it's first
-  // in line next round. Read (but never written) by a backend's own
-  // ops->poll(), alongside whatever rate limit it keeps in its own
-  // context, to decide whether it's due at all - see e.g. dev/sdl/sdl.c's
-  // _dev_sdl_poll().
+  // in line next round. pix_poll() compares it with `interval_ms` too, to
+  // decide whether it's due at all.
   uint64_t ts;
 
   // App-supplied draw callback and its opaque userdata - guarded by
@@ -218,6 +230,13 @@ void _pix_display_free(pix_display_t *display);
  * @param display The display to draw. Must be valid and due.
  */
 void _pix_display_draw(pix_display_t *display);
+
+/**
+ * @brief Whether a display is due a redraw, once its backend is ready: it has
+ * a draw callback, its dirty area isn't empty, and its interval has passed
+ * since it was last drawn, at @p now in ms. The caller must hold it claimed.
+ */
+bool _pix_display_due(pix_display_t *display, uint64_t now);
 
 /**
  * @brief Direct-memory pixel get/set, one pair per pix_format_t - see

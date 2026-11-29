@@ -35,8 +35,10 @@ static bool _pix_poll_claim(pix_display_t *display) {
  *
  * Every allocated display gets ops->poll() called on it this round, not
  * just whichever one ends up drawn - see pix_display_ops_t::poll's own
- * doc on why (event pumping). Of however many report due in the same
- * pass, only the fairest (smallest `ts`, i.e. the one that's gone longest
+ * doc on why (event pumping). A display is due when its backend reports
+ * it's ready, and it's changed, and its interval has passed - see
+ * _pix_display_due(). Of however many are due in the same pass, only the
+ * fairest (smallest `ts`, i.e. the one that's gone longest
  * since it was last actually drawn) gets _pix_display_draw()'d - see
  * pix_display_t::ts's own doc on why that's what keeps multiple due
  * displays with different intervals taking fair turns, rather than a
@@ -54,7 +56,8 @@ bool pix_poll(void) {
     }
 
     uint64_t ts_before = display->ts;
-    bool due = display->ops->poll != NULL && display->ops->poll(display);
+    bool ready = display->ops->poll == NULL || display->ops->poll(display);
+    bool due = ready && _pix_display_due(display, sys_timestamp_ms());
     if (!due || (candidate != NULL && ts_before >= candidate_ts)) {
       sys_atomic_set(&display->polling, 0);
       continue;
@@ -76,6 +79,7 @@ bool pix_poll(void) {
 
   // Only the winner's `ts` advances - see pix_display_t::ts's own doc.
   candidate->ts = sys_timestamp_ms();
+  candidate->drawn = true;
   _pix_display_draw(candidate);
   sys_atomic_set(&candidate->polling, 0);
   return true;

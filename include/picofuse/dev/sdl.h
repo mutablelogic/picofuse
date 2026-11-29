@@ -44,15 +44,13 @@ typedef enum {
  * @param size The display size, in pixels.
  * @param format The pixel format the display's bitmap should use.
  * @param flags Window creation flags - see @ref dev_sdl_flags_t.
- * @param interval_ms Minimum time between flushes, in ms - `0` for no rate
- * limit ("as often as possible").
  * @return A display handle bound to a real SDL window, or `NULL` on
  * failure (SDL2 unavailable on this build, an unsupported @p format, or
  * the underlying `SDL_CreateWindow()`/`SDL_CreateRenderer()`/
- * `SDL_CreateTexture()` call failing).
+ * `SDL_CreateTexture()` call failing). It's redrawn when it's changed, as
+ * often as pix_display_set_interval() allows.
  */
 pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
-                            pix_format_t format, dev_sdl_flags_t flags,
-                            uint16_t interval_ms);
+                            pix_format_t format, dev_sdl_flags_t flags);
 
 /** @} */
