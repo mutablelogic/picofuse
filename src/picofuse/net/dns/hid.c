@@ -28,7 +28,8 @@ static bool _net_dns_hid_read(hid_device_t *device, void *userdata) {
   bool queued = false;
   for (size_t i = 0; i < NET_DNS_MAX_LOOKUPS; i++) {
     _net_dns_lookup_t *lookup = &dns->lookups[i];
-    if (lookup->id == 0 || lookup->status == net_dns_status_pending) {
+    if (lookup->id == 0 || lookup->quiet ||
+        lookup->status == net_dns_status_pending) {
       continue;
     }
     if (!hid_event_queue_custom(device, net_dns_event_resolved, &lookup->result,

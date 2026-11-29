@@ -199,7 +199,8 @@ void _net_dns_poll(net_dns_t *dns) {
 net_dns_t *net_dns_init(uint32_t timeout_ms) {
   net_dns_t *dns = &_net_dns_singleton;
   if (dns->active) {
-    return NULL;
+    dns->refs++;
+    return dns;
   }
   // A HID device still registered for the last stays this one's, and ids carry
   // on, so an event still queued from before isn't taken for a new lookup's
@@ -210,11 +211,12 @@ net_dns_t *net_dns_init(uint32_t timeout_ms) {
   dns->ids = ids;
   dns->timeout_ms = timeout_ms != 0 ? timeout_ms : NET_DNS_DEFAULT_TIMEOUT_MS;
   dns->active = true;
+  dns->refs = 1;
   return dns;
 }
 
 void net_dns_deinit(net_dns_t *dns) {
-  if (!_net_dns_valid(dns)) {
+  if (!_net_dns_valid(dns) || --dns->refs > 0) {
     return;
   }
   for (size_t i = 0; i < NET_DNS_MAX_LOOKUPS; i++) {
@@ -259,8 +261,8 @@ size_t net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
   return n;
 }
 
-uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
-                        net_addr_family_t family) {
+static uint32_t _net_dns_start(net_dns_t *dns, const char *name,
+                               net_addr_family_t family, bool quiet) {
   if (!_net_dns_valid(dns) || name == NULL ||
       (family != net_addr_family_v4 && family != net_addr_family_v6)) {
     return 0;
@@ -285,6 +287,7 @@ uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
   memcpy(lookup->name, name, len);
   lookup->name[len] = '\0';
   lookup->family = family;
+  lookup->quiet = quiet;
   dns->ids = dns->ids == UINT32_MAX ? 1 : dns->ids + 1;
   lookup->id = dns->ids;
   lookup->result.id = lookup->id;
@@ -327,6 +330,16 @@ uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
   }
   _net_dns_send(dns, lookup);
   return lookup->id;
+}
+
+uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
+                        net_addr_family_t family) {
+  return _net_dns_start(dns, name, family, false);
+}
+
+uint32_t _net_dns_lookup_quiet(net_dns_t *dns, const char *name,
+                               net_addr_family_t family) {
+  return _net_dns_start(dns, name, family, true);
 }
 
 net_dns_status_t net_dns_response(net_dns_t *dns, uint32_t id,

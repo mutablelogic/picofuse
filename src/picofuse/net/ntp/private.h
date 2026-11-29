@@ -12,6 +12,10 @@
 // ever needs one NTP source at a time. A socket's open only while a request's
 // waiting for its reply.
 struct net_ntp_t {
+  // A server's name, looked up as each request's sent, or empty for addr
+  char host[NET_DNS_MAX_NAME + 1];
+  net_dns_t *dns;    // shared, while there's a name
+  uint32_t lookup;   // the name's lookup, while a request waits for it
   net_addr_t addr;
   uint16_t port;
   uint32_t timeout_ms;

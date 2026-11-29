@@ -1581,3 +1581,11 @@ target_compile_definitions(net_029 PRIVATE
 	WIFI_SSID="$ENV{WIFI_SSID}"
 	WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
 )
+
+# NTP by its server's name, through the shared DNS resolver - see
+# net_030/main.c
+picofuse_test(net_030
+	net_030/main.c
+	LIBRARIES picofuse-net picofuse-hid
+	TESTRUNNER_TIMEOUT 30
+)
