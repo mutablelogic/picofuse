@@ -1,8 +1,5 @@
-if(PICOFUSE_WIFI)
-    set(_wifi_src wifi.m)
-else()
-    set(_wifi_src ../stub/wifi.c)
-endif()
+# No Wi-Fi on a Mac, where macOS manages it: the stub, which has no radio
+set(_wifi_src ../stub/wifi.c)
 
 # libusb-1.0 has no CMake config package - discovered via pkg-config, same
 # as picofuse-sys's own hw/darwin/CMakeLists.txt did.
@@ -44,20 +41,12 @@ picofuse_library(
         ../stub/spi.c
         ../stub/watchdog.c
         ../posix/uart.c
-        ../posix/address.c
         ${_wifi_src}
         ${_usb_src}
 )
 
 target_include_directories(picofuse-hw PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(picofuse-hw PRIVATE picofuse-sys)
-
-if(PICOFUSE_WIFI)
-    target_link_libraries(picofuse-hw PRIVATE
-        "-framework CoreWLAN" "-framework Foundation")
-    set_source_files_properties(wifi.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_compile_definitions(picofuse-hw PRIVATE PICOFUSE_WIFI=1)
-endif()
 
 if(PICOFUSE_USB AND LIBUSB_FOUND)
     find_package(Threads QUIET)

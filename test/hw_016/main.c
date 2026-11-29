@@ -4,11 +4,8 @@
 #include <test/test.h>
 
 // hw_wifi_init_client()/hw_wifi_set_callback()/hw_wifi_deinit() lifecycle
-// plus a real hw_wifi_scan(), gated to Pico for now - Darwin's CoreWLAN
-// backend can't
-// be exercised from a plain test binary (see hw/darwin/wifi.m's own doc:
-// scanning needs Location Services, which requires a signed .app bundle),
-// and Linux has no real hw_wifi_* backend yet.
+// plus a real hw_wifi_scan(), on a Pico only: a Mac has no Wi-Fi in picofuse,
+// as macOS manages it, and Linux has no real hw_wifi_* backend yet.
 #define HW_WIFI_TEST_SCAN_TIMEOUT_MS (15 * 1000)
 #define HW_WIFI_TEST_POLL_MS 100
 

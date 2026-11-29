@@ -11,9 +11,8 @@
 //
 // test_wifi_join()/test_wifi_leave() are no-ops on a host build,
 // regardless of PICOFUSE_WIFI - a host already has whatever network
-// route it needs (true even with a real Wi-Fi backend enabled there,
-// e.g. Darwin's CoreWLAN), and must never scan/join the machine's own
-// real Wi-Fi network as a side effect of running a test.
+// route it needs, and must never scan/join the machine's own real Wi-Fi
+// network as a side effect of running a test.
 
 #ifndef WIFI_SSID
 #define WIFI_SSID ""
