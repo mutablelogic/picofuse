@@ -1,6 +1,7 @@
 #include <hardware/regs/spi.h>
 #include <hardware/spi.h>
 #include <pico/time.h>
+#include <hardware/sync.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
 #include <string.h>
@@ -26,9 +27,9 @@ static void _on_done(hw_deviceio_t *device, size_t transferred, void *userdata) 
   test_assert(userdata == &_tag);
   _transferred = transferred;
   _callbacks++;
-  if (_chained > 0) {
+  // The next, unless the device is closing, when it's refused
+  if (_chained > 0 && hw_deviceio_xfr_async(device, _buf, 1024, 0, _on_done, &_tag)) {
     _chained--;
-    test_assert(hw_deviceio_xfr_async(device, _buf, 1024, 0, _on_done, &_tag));
     return;
   }
   _running = false;
@@ -128,6 +129,42 @@ test_main_hw(0) {
   _chained = 5;
   test_assert(_start(spi, 1024, 0) && _wait());
   test_assert(_callbacks == 6 && _chained == 0 && _transferred == 1024);
+
+  // A blocking transfer by DMA doesn't need the interrupt, so it works with
+  // interrupts masked
+  memset(_buf, 0xAA, sizeof(_buf));
+  uint32_t irqs = save_and_disable_interrupts();
+  size_t masked = hw_deviceio_xfr(spi, _buf, 64, 64, 0);
+  restore_interrupts(irqs);
+  test_assert(masked == 128 && _zeroes(_buf + 64, 64));
+
+  // Replaced by another on the same block while one runs, which finishes first
+  _callbacks = 0;
+  _chained = 0;
+  test_assert(_start(spi, BIG, 0));
+  hw_deviceio_t *again = hw_spi_init_default(BAUD, NULL);
+  test_assert(again != NULL);
+  test_assert(_callbacks == 1 && !_running);
+  spi = again;
+  hw->cr1 &= ~SPI_SSPCR1_SSE_BITS;
+  hw->cr1 |= SPI_SSPCR1_LBM_BITS;
+  hw->cr1 |= SPI_SSPCR1_SSE_BITS;
+  test_assert(hw_deviceio_xfr(spi, _buf, 0, 64, 0) == 64 && _zeroes(_buf, 64));
+
+  // Deinitialized while transfers chain from the callback: the one running
+  // finishes, and its callback, and no more start
+  _callbacks = 0;
+  _chained = 100;
+  test_assert(_start(spi, 1024, 0));
+  hw_deviceio_t *closing = spi;
+  hw_deviceio_deinit(closing);
+  int after = _callbacks;
+  test_assert(after >= 1 && _chained > 0);
+  sys_sleep_ms(10);
+  test_assert(_callbacks == after);
+  spi = hw_spi_init_default(BAUD, NULL);
+  test_assert(spi != NULL);
+  _chained = 0;
 
   // Deinitialized while one runs, which waits for it, and the bus can be had again
   _callbacks = 0;
