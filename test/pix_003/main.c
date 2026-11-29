@@ -33,7 +33,11 @@ test_main_sys(0) {
   pix_bitmap_set_pixel(&bitmap, (pix_point_t){.x = 3, .y = 2}, PIX_COLOR_RGB(0x70, 0x70, 0x70));
   pix_bitmap_set_pixel(&bitmap, (pix_point_t){.x = 4, .y = 2}, PIX_COLOR_GREEN);
   pix_bitmap_set_pixel(&bitmap, (pix_point_t){.x = 5, .y = 2}, PIX_COLOR_RED);
-  test_assert(data[2][0] == 0x28); // x 2 and 4
+  pix_bitmap_set_pixel(&bitmap, (pix_point_t){.x = 6, .y = 2},
+                       PIX_COLOR_RGB(127, 128, 125)); // exactly half, 1275 of 2550
+  pix_bitmap_set_pixel(&bitmap, (pix_point_t){.x = 7, .y = 2},
+                       PIX_COLOR_RGB(127, 128, 124)); // just under
+  test_assert(data[2][0] == 0x2A); // x 2, 4 and 6
 
   // A fill across bytes, from the middle of one to the middle of another,
   // which leaves the bits either side, and the padding
