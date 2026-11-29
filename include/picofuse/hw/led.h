@@ -168,7 +168,8 @@ hw_led_t *hw_led_init_pwm(hw_pwm_t *pwm);
  * kernel driver and exposed by name rather than reachable as a raw GPIO -
  * on Linux/Raspberry Pi, the on-board activity LED is owned by the LED
  * class subsystem (`/sys/class/leds/`), not a GPIO userspace can toggle
- * directly. Unsupported elsewhere.
+ * directly. Its brightness and trigger files have to be writable, which
+ * needs root, or the README's "LEDs on Linux". Unsupported elsewhere.
  */
 hw_led_t *hw_led_init_device(const char *name);
 
@@ -179,7 +180,8 @@ hw_led_t *hw_led_init_device(const char *name);
  * The backend detects the default LED type and initializes the corresponding
  * LED path automatically. On Linux, it's the LED-class device "ACT", as a
  * Raspberry Pi names its activity LED, or else "led0", and controlling it
- * needs root. A Mac has none.
+ * needs root, or write access to its files, which the README's "LEDs on
+ * Linux" gives to the gpio group. A Mac has none.
  *
  * @return LED handle, or `NULL` when no default on-board LED is available or
  * initialization fails.

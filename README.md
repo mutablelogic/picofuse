@@ -86,6 +86,21 @@ cmake --build build-pico
 The aim is that prototyping can be performed on a host computer, while deployment to the target hardware (such as Raspberry Pi or Pico)
 is seamless and requires minimal changes to the code. The executable (or `.elf` file) will be located in the corresponding build directory, for flashing to the embedded device or executable on the host system.
 
+### LEDs on Linux
+
+Linux's LEDs, in `/sys/class/leds` (such as a Raspberry Pi's `ACT`), are only
+writable by root. To control them as a user in the `gpio` group, as
+Raspberry Pi OS already allows for GPIO and PWM, add a udev rule in
+`/etc/udev/rules.d/99-leds.rules`:
+
+```
+SUBSYSTEM=="leds", ACTION=="add", RUN+="/bin/sh -c 'chgrp gpio /sys%p/brightness /sys%p/trigger && chmod g+w /sys%p/brightness /sys%p/trigger'"
+```
+
+It takes effect at the next boot, or straight away with
+`sudo udevadm trigger --subsystem-match=leds --action=add`. Anyone in `gpio`
+can then change any LED, including the power LED.
+
 ## Development
 
 The following sections assume you are wishing to adapt or otherwise develop the picofuse library.
