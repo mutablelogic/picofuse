@@ -261,8 +261,7 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_erase_cb)(
   // fails too. Checking core affinity first means a core-1 call backs out
   // immediately without ever contending for the lock at all.
   //
-  // @todo Currently just fails - see TODO.md's "Transparent core-1 ->
-  // core-0 flash write/erase marshaling" for the planned fix.
+  // @todo Currently just fails - see issue #113 for the planned fix.
   if (get_core_num() != 0u) {
     return false;
   }

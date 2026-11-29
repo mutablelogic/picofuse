@@ -1098,7 +1098,7 @@ if(DEFINED PICO_BOARD)
 	# Same erase/program/read exercise as hw_027, but issued from inside an
 	# event handler instead of on_poll() - event_fn (unlike poll_fn) may run
 	# on either worker, so this actually lands on core 1 sometimes and
-	# documents today's known limitation there - see TODO.md.
+	# documents today's known limitation there - see issue #113.
 	picofuse_test(hw_028
 		hw_028/main.c
 		LIBRARIES picofuse-hw

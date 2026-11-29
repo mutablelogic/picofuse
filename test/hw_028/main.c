@@ -58,8 +58,8 @@ static void on_timer(sys_timer_t *timer) {
 // on_poll(), which sys_runloop_run() only ever calls on worker 0 - see
 // sys/runloop.h's own doc on sys_runloop_poll_func_t), event_fn may run
 // on *either* worker, since both pop from the same shared queue. That's
-// exactly the situation the upcoming fs module will be in (see TODO.md's
-// "Transparent core-1 -> core-0 flash write/erase marshaling"): erase/
+// exactly the situation the upcoming fs module will be in (see issue
+// #113): erase/
 // write currently fail outright when they land on core 1 - see
 // _sys_pico_flash_pause_request()'s own `get_core_num() != 0` gate in
 // sys/pico/flash_pause.c - while read has no such restriction.
@@ -91,7 +91,7 @@ static void on_event(sys_event_t event) {
   // own attempts are no-ops today - see this function's own doc), so this
   // read-after-write is reliable without any extra locking.
   //
-  // core 1: today's known limitation (see TODO.md) - erase/write fail
+  // core 1: today's known limitation (see issue #113) - erase/write fail
   // outright; read is unaffected.
   bool expected = core == 0u ? (erase_ok && write_ok && read_ok && data_ok)
                              : (!erase_ok && !write_ok && read_ok);
