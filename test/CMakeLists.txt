@@ -792,6 +792,15 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(hw_032 PRIVATE hardware_spi_headers)
 endif()
 
+# hw_deviceio_xfr_async() on a host, for any backend, on a thread - see
+# hw_033/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(hw_033
+		hw_033/main.c
+		LIBRARIES picofuse-hw
+	)
+endif()
+
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired
 # to I2C0 (GP12-GP14, GP13-GP15) - see hw_034/main.c
 if(DEFINED PICO_BOARD)

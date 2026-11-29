@@ -130,7 +130,8 @@ size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
  *
  * On a Pico, it's called from the DMA's interrupt, so it has to return
  * straight away, without blocking, printing or allocating: set a flag, or
- * start the next transfer. The device can be used again from it.
+ * start the next transfer. On a host, it's called from a thread. The device can
+ * be used again from it.
  */
 typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred,
                                        void *userdata);
@@ -152,9 +153,11 @@ typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred
  * transfer is already running on it, there's nothing to transfer, or no
  * callback. Use hw_deviceio_xfr() instead.
  *
- * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. The
- * bus is the device's until it's finished: the device's other methods wait for
- * it, as does hw_deviceio_deinit().
+ * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. On
+ * Linux and a Mac, any device does, on a thread of its own which makes the
+ * blocking transfer, when the callback is called from that thread. The bus is
+ * the device's until it's finished: the device's other methods wait for it, as
+ * does hw_deviceio_deinit().
  */
 bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                            hw_deviceio_callback_t callback, void *userdata);
