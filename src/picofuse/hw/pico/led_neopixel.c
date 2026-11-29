@@ -85,16 +85,36 @@ static bool _hw_led_neopixel_flush(const _hw_led_neopixel_ctx_t *ctx) {
   return true;
 }
 
+// The pixels an index is, from first up to but not including last: every one for
+// HW_LED_INDEX_ALL, or false if it's out of range
+static bool _hw_led_neopixel_range(const _hw_led_neopixel_ctx_t *ctx, uint8_t index,
+                                   uint8_t *first, uint8_t *last) {
+  if (index == HW_LED_INDEX_ALL) {
+    *first = 0;
+    *last = ctx->led_count;
+    return true;
+  }
+  if (index >= ctx->led_count) {
+    return false;
+  }
+  *first = index;
+  *last = index + 1;
+  return true;
+}
+
 // A plain on/off toggle always uses white, regardless of whatever color
 // was there before - hw_led_set_color() is how a caller sets a specific
 // color instead.
 static bool _hw_led_neopixel_set(hw_led_t *led, uint8_t index, bool enabled) {
   _hw_led_neopixel_ctx_t *ctx = _hw_led_context(led);
-  if (index >= ctx->led_count) {
+  uint8_t first, last;
+  if (!_hw_led_neopixel_range(ctx, index, &first, &last)) {
     return false;
   }
 
-  ctx->pixels[index] = enabled ? PIX_COLOR_WHITE : 0;
+  for (uint8_t i = first; i < last; i++) {
+    ctx->pixels[i] = enabled ? PIX_COLOR_WHITE : 0;
+  }
   return _hw_led_neopixel_flush(ctx);
 }
 
@@ -105,11 +125,14 @@ static bool _hw_led_neopixel_set(hw_led_t *led, uint8_t index, bool enabled) {
 static bool _hw_led_neopixel_set_color(hw_led_t *led, uint8_t index,
                                        pix_color_t color) {
   _hw_led_neopixel_ctx_t *ctx = _hw_led_context(led);
-  if (index >= ctx->led_count) {
+  uint8_t first, last;
+  if (!_hw_led_neopixel_range(ctx, index, &first, &last)) {
     return false;
   }
 
-  ctx->pixels[index] = color;
+  for (uint8_t i = first; i < last; i++) {
+    ctx->pixels[i] = color;
+  }
   return _hw_led_neopixel_flush(ctx);
 }
 
@@ -133,7 +156,8 @@ static pix_color_t _hw_led_neopixel_get_color(hw_led_t *led, uint8_t index) {
 static bool _hw_led_neopixel_set_brightness(hw_led_t *led, uint8_t index,
                                             float percent) {
   _hw_led_neopixel_ctx_t *ctx = _hw_led_context(led);
-  if (index >= ctx->led_count) {
+  uint8_t first, last;
+  if (!_hw_led_neopixel_range(ctx, index, &first, &last)) {
     return false;
   }
 
@@ -144,7 +168,9 @@ static bool _hw_led_neopixel_set_brightness(hw_led_t *led, uint8_t index,
   }
   uint8_t alpha = (uint8_t)(percent / 100.0f * 255.0f);
 
-  ctx->pixels[index] = (ctx->pixels[index] & 0xFFFFFF00u) | alpha;
+  for (uint8_t i = first; i < last; i++) {
+    ctx->pixels[i] = (ctx->pixels[i] & 0xFFFFFF00u) | alpha;
+  }
   return _hw_led_neopixel_flush(ctx);
 }
 

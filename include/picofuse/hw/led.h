@@ -60,6 +60,15 @@
 #define HW_LED_GPIO_NONE 0xFFu
 
 /**
+ * @brief Index of every LED of a NeoPixel chain at once, for hw_led_set(),
+ * hw_led_set_brightness() and hw_led_set_color(), which then send the chain
+ * once rather than for each LED. A chain has at most 255, so it's never a
+ * real index. Other LED types ignore the index.
+ * @ingroup LED
+ */
+#define HW_LED_INDEX_ALL 0xFFu
+
+/**
  * @brief Capacity of the LED handle pool.
  * @ingroup LED
  *
@@ -218,7 +227,8 @@ uint8_t hw_led_gpio_default(hw_led_type_t *out_type, uint8_t *out_count);
  * @brief Set LED state on or off.
  * @ingroup LED
  * @param led LED handle.
- * @param index NeoPixel index to update. Ignored for non-NeoPixel LED types.
+ * @param index NeoPixel index to update, or @ref HW_LED_INDEX_ALL. Ignored
+ * for non-NeoPixel LED types.
  * @param enabled `true` turns LED on, `false` turns LED off.
  * @retval true State update was applied.
  * @retval false Handle is invalid or LED type is unsupported.
@@ -229,15 +239,18 @@ bool hw_led_set(hw_led_t *led, uint8_t index, bool enabled);
  * @brief Set LED brightness.
  * @ingroup LED
  * @param led LED handle.
- * @param index NeoPixel index to update. Ignored for non-NeoPixel LED
- * types. For NeoPixel, brightness is per-index - each pixel keeps its own
- * color untouched and independently scaled.
+ * @param index NeoPixel index to update, or @ref HW_LED_INDEX_ALL. Ignored
+ * for non-NeoPixel LED types. For NeoPixel, brightness is per-index - each
+ * pixel keeps its own color untouched and independently scaled.
  * @param percent Brightness percentage in [0.0, 100.0]. Values outside
  * this range are clamped. GPIO and Wi-Fi LED types have no intermediate
  * level - any nonzero value is just "on".
  * @retval true Brightness was applied.
  * @retval false Handle is invalid, or brightness control is unsupported
  * by this LED type.
+ *
+ * Cancels any active blink, the same as hw_led_set() and
+ * hw_led_set_color().
  */
 bool hw_led_set_brightness(hw_led_t *led, uint8_t index, float percent);
 
@@ -245,7 +258,8 @@ bool hw_led_set_brightness(hw_led_t *led, uint8_t index, float percent);
  * @brief Set LED color.
  * @ingroup LED
  * @param led LED handle.
- * @param index NeoPixel index to update. Ignored for non-NeoPixel LED types.
+ * @param index NeoPixel index to update, or @ref HW_LED_INDEX_ALL. Ignored
+ * for non-NeoPixel LED types.
  * @param color Color to apply, including alpha - see pix_color_t's own doc.
  * @retval true Color (or, for a fallback - see below - brightness) was
  * applied.
