@@ -38,8 +38,8 @@
  * 180 or 270 - such as for a screen which is mounted upside down. 90 and 270
  * swap its width and height. A touchscreen on it has a rotation of its own,
  * with hid_register_evdev()'s config, which needn't be the same, as its axes
- * may run its own way: on a Raspberry Pi's DSI display turned 180, the
- * touchscreen's points are the picture's already.
+ * may run its own way: a Raspberry Pi's DSI display needs no rotation, but its
+ * touchscreen's points are turned 180 from its picture's.
  * @return A display handle for the device's first connected display, at its
  * preferred mode, whose size, turned, is the bitmap's in a draw callback.
  * `NULL` if there's none, it can't be opened or used, the rotation's another,
