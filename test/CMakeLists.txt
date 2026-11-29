@@ -800,6 +800,15 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_presto_init() on a Pimoroni Presto - see dev_presto/main.c
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+	picofuse_test(dev_presto
+		dev_presto/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 30
+	)
+endif()
+
 # dev_drm_init() on the first DRM device's connected display, such as a
 # Raspberry Pi's DSI display - skips without one, see dev_drm/main.c
 if(NOT DEFINED PICO_BOARD)

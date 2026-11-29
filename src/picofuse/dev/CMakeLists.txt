@@ -32,8 +32,18 @@ if(NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+# The Presto's ST7701 - only on its own board, as it needs the RP2350B's pins
+# and the SDK's PIO and DMA
+set(_presto_src pimoroni/presto_stub.c)
+set(_presto_sdk)
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+    set(_presto_src pimoroni/presto.c st7701/st7701.c)
+    set(_presto_sdk LIBRARIES picosdk HEADERS pico_stdlib_headers)
+endif()
+
 picofuse_library(
     NAME picofuse-dev
+    ${_presto_sdk}
     SOURCES
         bme680/bme680.c
         ft6236/ft6236.c
@@ -45,6 +55,7 @@ picofuse_library(
         uc8151/uc8151.c
         pimoroni/inkypack.c
         pimoroni/picodisplay.c
+        ${_presto_src}
         stmpe610/stmpe610.c
         stmpe610/hid.c
         ${_sdl_src}
@@ -52,6 +63,10 @@ picofuse_library(
 )
 
 target_include_directories(picofuse-dev PRIVATE ${CMAKE_SOURCE_DIR}/include)
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+    pico_generate_pio_header(picofuse-dev ${CMAKE_CURRENT_LIST_DIR}/st7701/st7701_timing.pio)
+    pico_generate_pio_header(picofuse-dev ${CMAKE_CURRENT_LIST_DIR}/st7701/st7701_parallel.pio)
+endif()
 target_link_libraries(picofuse-dev PRIVATE picofuse-hw picofuse-hid picofuse-pix)
 if(SDL2_FOUND)
     target_link_libraries(picofuse-dev PRIVATE PkgConfig::SDL2)

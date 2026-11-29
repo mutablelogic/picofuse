@@ -58,6 +58,7 @@ digraph modules {
   UC8151      [label="UC8151",                   URL="\ref UC8151"];
   InkyPack    [label="Inky Pack",                URL="\ref InkyPack"];
   PicoDisplay [label="Pico Display Pack",        URL="\ref PicoDisplay"];
+  Presto      [label="Presto",                   URL="\ref Presto"];
   SDL         [label="SDL",                      URL="\ref SDL"];
   Pixels      [label="Pixels",                    URL="\ref Pixel"];
   PixelDisplay [label="Display",                 URL="\ref PixelDisplay"];
@@ -121,6 +122,7 @@ digraph modules {
   Display -> UC8151;
   Display -> InkyPack;
   Display -> PicoDisplay;
+  Display -> Presto;
   Display -> SDL;
   Pixels -> PixelDisplay;
   Pixels -> PixelBitmap;
