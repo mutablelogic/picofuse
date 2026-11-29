@@ -11,7 +11,8 @@
  * are constructed by a source-specific function rather than directly.
  * String-backed streams come from sys_string_read() and sys_string_open()
  * (sys/string.h). Platform standard streams are exposed through sys_stdin
- * and sys_stdout (sys/stdio.h). A backend can optionally support readiness
+ * and sys_stdout (sys/stdio.h), and files and devices, on a Mac or Linux,
+ * through sys_file_open(). A backend can optionally support readiness
  * callbacks through sys_iostream_set_callback(). sys/rune.h's tokenizer and
  * sys/scanner.h's scanner are built entirely on this interface, so other
  * backends can support them without changing their APIs.
@@ -74,7 +75,8 @@ typedef struct sys_iostream_t sys_iostream_t;
  * @ingroup SystemDataStream
  *
  * Values may be combined with bitwise OR when registering interest in
- * multiple events.
+ * multiple events, and they're also how sys_file_open() opens a file: for
+ * reading, writing, or both.
  */
 typedef enum sys_iostream_event_t {
   /** @brief No event. */
@@ -99,6 +101,22 @@ typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
+
+/**
+ * @brief Open a file, or a device such as `/dev/input/event0`, as a stream.
+ * @ingroup SystemDataStream
+ * @param path Its path. It has to exist: it isn't made.
+ * @param mode @ref sys_iostream_event_read, @ref sys_iostream_event_write, or
+ * both, OR'd, for reading, writing, or both.
+ * @return The stream, or NULL if it can't be opened, there's no stream left,
+ * or it isn't a Mac or Linux.
+ *
+ * Reads and writes don't block: a read returns 0 when nothing's waiting. A
+ * stream opened for reading supports sys_iostream_set_callback(), so it can
+ * be read when it's ready, rather than polled. sys_iostream_close() closes the
+ * file.
+ */
+extern sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode);
 
 /**
  * @brief Release a stream back to the pool.
@@ -197,6 +215,12 @@ extern ptrdiff_t sys_iostream_seek(sys_iostream_t *s, ptrdiff_t offset,
  * @param userdata User-defined data pointer passed to callback.
  * @return true if the callback was registered, false if stream is NULL or its
  * backend does not support readiness notifications.
+ *
+ * On a Mac or Linux, sys_stdin and a stream from sys_file_open() opened for
+ * reading call it on a thread of their own, each time more becomes readable,
+ * so it should read all that's waiting, as it isn't called again for what's
+ * left. Once it's removed, by passing NULL, it isn't running and isn't called
+ * again, unless it's the callback removing itself.
  */
 extern bool sys_iostream_set_callback(sys_iostream_t *stream,
                                       sys_iostream_callback_t callback,

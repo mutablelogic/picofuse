@@ -40,9 +40,10 @@ static void _on_stdin(sys_iostream_t *stream, sys_iostream_event_t events,
   if (!(events & sys_iostream_event_read)) {
     return;
   }
+  // All that's waiting, as it isn't called again for what's left
   char buf[256];
-  size_t n = sys_iostream_read(stream, buf, sizeof(buf));
-  if (n > 0) {
+  size_t n;
+  while ((n = sys_iostream_read(stream, buf, sizeof(buf))) > 0) {
     sys_iostream_write(conn, buf, n);
     // Local echo: raw mode disables the terminal's own echo (see
     // sys/posix/stdio.c's own doc), so without this nothing typed here
