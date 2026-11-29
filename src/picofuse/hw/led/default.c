@@ -13,7 +13,7 @@ uint8_t hw_led_gpio_default(hw_led_type_t *out_type, uint8_t *out_count) {
 
 #if defined(__linux__)
 /** The board's activity LED, as a Raspberry Pi names it, "ACT", or else "led0", which
- * the kernel's LED class needs root to control */
+ * the kernel's LED class needs root, or a udev rule (see the README), to control */
 hw_led_t *hw_led_init_default(void) {
   hw_led_t *led = hw_led_init_device("ACT");
   return led != NULL ? led : hw_led_init_device("led0");
