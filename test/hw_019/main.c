@@ -139,6 +139,18 @@ test_main_hw(0) {
   test_assert(loopback_got == 4);
   test_assert(memcmp(loopback_buf, "ping", 4) == 0);
 
+  // Bytes which the ring buffer took before a callback was set are reported when it's
+  // set, rather than when more arrive
+  test_assert(sys_iostream_write(uart2, "pong", 4) == 4);
+  test_assert(hw_uart_flush(uart2, 1000) == true);
+  sys_sleep_ms(10);
+  hw_uart_test_events = sys_iostream_event_none;
+  test_assert(sys_iostream_set_callback(uart2, on_ready, NULL) == true);
+  test_assert((hw_uart_test_events & sys_iostream_event_read) != 0);
+  test_assert(sys_iostream_set_callback(uart2, NULL, NULL) == true);
+  test_assert(sys_iostream_read(uart2, loopback_buf, sizeof(loopback_buf)) == 4);
+  test_assert(memcmp(loopback_buf, "pong", 4) == 0);
+
   sys_iostream_close(uart2);
 
   hw_gpio_deinit(rx_pin);

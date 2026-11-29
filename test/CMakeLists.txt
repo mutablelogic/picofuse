@@ -899,6 +899,15 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
+# A host UART's callback is told about bytes which arrived before it was set, with a
+# pseudo-terminal as the device - see hw_031/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(hw_031
+		hw_031/main.c
+		LIBRARIES picofuse-hw
+	)
+endif()
+
 # hw_usb_device_class_to_string() (always available), plus hw_usb_* init/
 # enumerate/deinit lifecycle - stub (always NULL) by default, real libusb
 # backend if PICOFUSE_USB=ON and libusb-1.0 was found - see hw_023/main.c.
