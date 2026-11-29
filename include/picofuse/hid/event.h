@@ -182,6 +182,8 @@ typedef struct {
  */
 typedef struct {
   hid_device_t *device;  ///< HID child-device associated with this event.
+  uint32_t generation;   ///< The registration of @ref device it's from, as its
+                         ///< slot can be reused - see hid_event_current().
   hid_event_type_t type; ///< Event payload tag.
   union {
     hid_keycode_t keycode;
@@ -321,6 +323,21 @@ bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date);
  * timer; the device is already gone once this returns.
  */
 void hid_event_free(hid_event_t *event);
+
+/**
+ * @brief Report whether an event's device is still registered as it was when
+ * the event was queued.
+ * @ingroup HIDEvents
+ * @param event An event popped from a HID instance's queue.
+ * @return false if its device has been deregistered since, even if its slot
+ * has been reused for another registration, or @p event is NULL.
+ *
+ * An event only points to its device's slot, and slots are reused, so an event
+ * queued for one registration could otherwise be taken for the next one's,
+ * such as when a consumer deregisters a device and registers another while its
+ * events are still queued. Such an event should be freed without being handled.
+ */
+bool hid_event_current(const hid_event_t *event);
 
 /**
  * @brief Report whether an event is one of a HID instance's own, in use.

@@ -88,6 +88,8 @@ static hid_device_t *_hid_device_retain(hid_t *instance, const char *name,
       device->polling_interval_ms = polling_interval_ms;
       device->userdata = userdata;
       device->callbacks = callbacks;
+      instance->generations = instance->generations == UINT32_MAX ? 1 : instance->generations + 1;
+      device->generation = instance->generations;
       device->type = type;
       _HID_UNLOCK();
       return device;
