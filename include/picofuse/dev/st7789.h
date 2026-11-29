@@ -4,8 +4,8 @@
  * @defgroup ST7789 ST7789
  * @ingroup Display
  *
- * Driver for ST7789-based TFT panels over a 4-wire serial interface: `/CS`
- * from the SPI device, `SCL`, `SDA` and `/DC` (data/command), with an
+ * Driver for ST7789-based TFT panels over a 4-wire serial interface: `/CS`,
+ * which the driver drives, `SCL`, `SDA` and `/DC` (data/command), with an
  * optional `/RESET`. It's the same command set as the ILI9341, and panels
  * smaller than the controller's 240x320 memory, such as Pimoroni's Pico
  * Display Pack (135x240), sit at an offset within it, which comes from the
@@ -15,16 +15,17 @@
  * Display Pack it's GP20, which hw_led_init_pwm() can dim.
  *
  * @code
- * // Pimoroni Pico Display Pack, landscape: SCK GP18, MOSI GP19, CS GP17 and
- * // /DC GP16, so not the SPI default's pins, whose MISO is GP16 - GP4 is free
+ * // Pimoroni Pico Display Pack, landscape: SCK GP18, MOSI GP19, CS GP17, which
+ * // the driver drives, and /DC GP16, so not the SPI default's pins, whose MISO
+ * // is GP16 - GP4 is free
  * hw_gpio_t *sck = hw_gpio_init(0, 18, hw_gpio_spi);
  * hw_gpio_t *mosi = hw_gpio_init(0, 19, hw_gpio_spi);
  * hw_gpio_t *miso = hw_gpio_init(0, 4, hw_gpio_spi);
- * hw_gpio_t *cs = hw_gpio_init(0, 17, hw_gpio_output);
- * hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, cs, 62500000, NULL);
+ * hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, NULL, 62500000, NULL);
+ * hw_gpio_t *cs = hw_gpio_init(0, 17, hw_gpio_none);
  * hw_gpio_t *dc = hw_gpio_init(0, 16, hw_gpio_none);
  * dev_st7789_config_t config = {.width = 135, .height = 240, .rotation = 90};
- * dev_st7789_t *st7789 = dev_st7789_init(spi, dc, NULL, &config);
+ * dev_st7789_t *st7789 = dev_st7789_init(spi, cs, dc, NULL, &config);
  * pix_display_t *display = dev_st7789_display(st7789);
  * @endcode
  */
@@ -66,7 +67,12 @@ typedef struct {
 /**
  * @brief Initialize an ST7789 display over SPI.
  * @ingroup ST7789
- * @param device SPI device handle, at mode 0 or 3.
+ * @param device SPI device handle, at mode 0 or 3, opened without a chip
+ * select of its own.
+ * @param cs_pin GPIO handle for `/CS`, which the driver holds low through a
+ * command and its arguments, and through the pixels after memory write, as the
+ * ST7789 needs. Required: a device's own chip select, which pulses for each
+ * transfer, splits them.
  * @param dc_pin GPIO handle for `/DC`. Required.
  * @param rst_pin GPIO handle for `/RESET`, or `NULL` to reset it with its
  * software reset command, as on a Pico Display Pack.
@@ -74,8 +80,8 @@ typedef struct {
  * @return ST7789 handle, or `NULL` on failure, including a size larger than
  * the controller's, or a rotation other than 0, 90, 180 or 270.
  */
-dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
-                              const dev_st7789_config_t *config);
+dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
+                              hw_gpio_t *rst_pin, const dev_st7789_config_t *config);
 
 /**
  * @brief Deinitialize an ST7789 handle. Passing `NULL` is a no-op.

@@ -48,27 +48,28 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
 test_main_hw(0) {
   test_assert(dev_st7789_display(NULL) == NULL);
   dev_st7789_config_t bad = {.width = 241, .height = 320, .rotation = 0};
-  test_assert(dev_st7789_init(NULL, NULL, NULL, &bad) == NULL);
+  test_assert(dev_st7789_init(NULL, NULL, NULL, NULL, &bad) == NULL);
 
   // The pack's pins: SCK GP18, MOSI GP19, CS GP17, /DC GP16 and the backlight
   // GP20, with MISO on GP4, which the pack doesn't use
   hw_gpio_t *sck = hw_gpio_init(0, 18, hw_gpio_spi);
   hw_gpio_t *mosi = hw_gpio_init(0, 19, hw_gpio_spi);
   hw_gpio_t *miso = hw_gpio_init(0, 4, hw_gpio_spi);
-  hw_gpio_t *cs = hw_gpio_init(0, 17, hw_gpio_output);
+  hw_gpio_t *cs = hw_gpio_init(0, 17, hw_gpio_none);
   hw_gpio_t *dc = hw_gpio_init(0, 16, hw_gpio_none);
   hw_gpio_t *backlight = hw_gpio_init(0, 20, hw_gpio_output);
   test_assert(sck != NULL && mosi != NULL && miso != NULL && cs != NULL && dc != NULL &&
               backlight != NULL);
   hw_spi_config_t config = {.cs_active_low = true, .mode = hw_spi_mode_0, .bits_per_word = 8};
-  hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, cs, 62500000, &config);
+  hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, NULL, 62500000, &config);
   test_assert(spi != NULL);
   hw_gpio_set(backlight, true);
   const char *where = "a Pico Display Pack, if it's attached";
 
   dev_st7789_config_t st_config = {.width = 135, .height = 240, .rotation = 90};
-  test_assert(dev_st7789_init(spi, dc, NULL, &(dev_st7789_config_t){.width = 135, .height = 240, .rotation = 45}) == NULL);
-  dev_st7789_t *st7789 = dev_st7789_init(spi, dc, NULL, &st_config);
+  test_assert(dev_st7789_init(spi, cs, dc, NULL, &(dev_st7789_config_t){.width = 135, .height = 240, .rotation = 45}) == NULL);
+  test_assert(dev_st7789_init(spi, NULL, dc, NULL, &st_config) == NULL); // its chip select's needed
+  dev_st7789_t *st7789 = dev_st7789_init(spi, cs, dc, NULL, &st_config);
   test_assert(st7789 != NULL);
   pix_size_t panel;
   dev_st7789_size(st7789, &panel);

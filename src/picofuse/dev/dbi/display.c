@@ -87,6 +87,7 @@ static void _dev_dbi_d_sent(hw_deviceio_t *device, size_t transferred, void *use
   _dev_dbi_display_t *d = userdata;
   int done = d->sending_buf;
   if (transferred != d->filled[done]) {
+    _dev_dbi_end(d->dbi);
     d->failed = true;
     d->sending = false;
     return;
@@ -94,11 +95,13 @@ static void _dev_dbi_d_sent(hw_deviceio_t *device, size_t transferred, void *use
   d->filled[done] = 0;
   int next = done ^ 1;
   if (d->filled[next] == 0) {
+    _dev_dbi_end(d->dbi);
     d->sending = false;
     return;
   }
   d->sending_buf = next;
   if (!hw_deviceio_xfr_async(device, d->wire[next], d->filled[next], 0, _dev_dbi_d_sent, d)) {
+    _dev_dbi_end(d->dbi);
     d->failed = true;
     d->sending = false;
     return;
@@ -152,10 +155,11 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
     if (hw_deviceio_xfr(device, d->wire[buf], d->filled[buf], 0, 0) != d->filled[buf]) {
       d->failed = true;
       d->filled[0] = d->filled[1] = 0;
-      return;
+      break;
     }
     _dev_dbi_d_fill(d, buf);
   }
+  _dev_dbi_end(d->dbi);
 }
 
 // Ready once the area's sent, when one which failed is drawn again

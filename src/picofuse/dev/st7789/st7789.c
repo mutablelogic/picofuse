@@ -12,19 +12,31 @@
 // Commands - see the ST7789 datasheet, section 9
 #define ST7789_SWRESET 0x01u
 #define ST7789_SLPOUT 0x11u
-#define ST7789_NORON 0x13u
 #define ST7789_INVON 0x21u
 #define ST7789_DISPON 0x29u
+#define ST7789_TEON 0x35u
 #define ST7789_MADCTL 0x36u
 #define ST7789_COLMOD 0x3Au
+#define ST7789_RAMCTRL 0xB0u
+#define ST7789_PORCTRL 0xB2u
+#define ST7789_GCTRL 0xB7u
+#define ST7789_VCOMS 0xBBu
+#define ST7789_LCMCTRL 0xC0u
+#define ST7789_VDVVRHEN 0xC2u
+#define ST7789_VRHS 0xC3u
+#define ST7789_VDVS 0xC4u
+#define ST7789_FRCTRL2 0xC6u
+#define ST7789_PWCTRL1 0xD0u
+#define ST7789_GMCTRP1 0xE0u
+#define ST7789_GMCTRN1 0xE1u
 
 // Memory data access control (36h): row and column order, and exchange
 #define ST7789_MADCTL_MY 0x80u
 #define ST7789_MADCTL_MX 0x40u
 #define ST7789_MADCTL_MV 0x20u
 
-// 16 bits a pixel, for both the interface and the panel
-#define ST7789_COLMOD_RGB565 0x55u
+// 16 bits a pixel
+#define ST7789_COLMOD_RGB565 0x05u
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -78,9 +90,52 @@ static bool _st7789_rotation(const dev_st7789_config_t *config, uint8_t *madctl,
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
-                              const dev_st7789_config_t *config) {
-  if (device == NULL || dc_pin == NULL || config == NULL || config->width == 0 ||
+// Writes a command whose arguments are a string's bytes
+static bool _st7789_set(_dev_dbi_t *dbi, uint8_t cmd, const char *args, size_t argc) {
+  return _dev_dbi_command(dbi, cmd, (const uint8_t *)args, argc);
+}
+
+// The panel's voltages, porch and gamma, which depend on the panel: from
+// Pimoroni's ST7789 driver (pimoroni-pico, drivers/st7789, MIT licence), for
+// the 240x240, 320x240 and 240x135 panels it knows
+static bool _st7789_panel(_dev_dbi_t *dbi, uint16_t w, uint16_t h) {
+  bool ok = _st7789_set(dbi, ST7789_PORCTRL, "\x0c\x0c\x00\x33\x33", 5) &&
+            _st7789_set(dbi, ST7789_LCMCTRL, "\x2c", 1) &&
+            _st7789_set(dbi, ST7789_VDVVRHEN, "\x01", 1) &&
+            _st7789_set(dbi, ST7789_VRHS, "\x12", 1) &&
+            _st7789_set(dbi, ST7789_VDVS, "\x20", 1) &&
+            _st7789_set(dbi, ST7789_PWCTRL1, "\xa4\xa1", 2) &&
+            _st7789_set(dbi, ST7789_FRCTRL2, "\x0f", 1) &&
+            _st7789_set(dbi, ST7789_RAMCTRL, "\x00\xc0", 2);
+  if (w == 240 && h == 240) {
+    ok = ok && _st7789_set(dbi, ST7789_GCTRL, "\x14", 1) &&
+         _st7789_set(dbi, ST7789_VCOMS, "\x37", 1) &&
+         _st7789_set(dbi, ST7789_GMCTRP1,
+                     "\xD0\x04\x0D\x11\x13\x2B\x3F\x54\x4C\x18\x0D\x0B\x1F\x23", 14) &&
+         _st7789_set(dbi, ST7789_GMCTRN1,
+                     "\xD0\x04\x0C\x11\x13\x2C\x3F\x44\x51\x2F\x1F\x1F\x20\x23", 14);
+  } else if (w == 240 && h == 320) {
+    ok = ok && _st7789_set(dbi, ST7789_GCTRL, "\x35", 1) &&
+         _st7789_set(dbi, ST7789_VCOMS, "\x1f", 1) &&
+         _st7789_set(dbi, ST7789_GMCTRP1,
+                     "\xD0\x08\x11\x08\x0C\x15\x39\x33\x50\x36\x13\x14\x29\x2D", 14) &&
+         _st7789_set(dbi, ST7789_GMCTRN1,
+                     "\xD0\x08\x10\x08\x06\x06\x39\x44\x51\x0B\x16\x14\x2F\x31", 14);
+  } else if (w == 135 && h == 240) {
+    ok = ok && _st7789_set(dbi, ST7789_VRHS, "\x00", 1) &&
+         _st7789_set(dbi, ST7789_GCTRL, "\x75", 1) &&
+         _st7789_set(dbi, ST7789_VCOMS, "\x3D", 1) && _st7789_set(dbi, 0xD6, "\xa1", 1) &&
+         _st7789_set(dbi, ST7789_GMCTRP1,
+                     "\x70\x04\x08\x09\x09\x05\x2A\x33\x41\x07\x13\x13\x29\x2f", 14) &&
+         _st7789_set(dbi, ST7789_GMCTRN1,
+                     "\x70\x03\x09\x0A\x09\x06\x2B\x34\x41\x07\x12\x14\x28\x2E", 14);
+  }
+  return ok;
+}
+
+dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
+                              hw_gpio_t *rst_pin, const dev_st7789_config_t *config) {
+  if (device == NULL || cs_pin == NULL || dc_pin == NULL || config == NULL || config->width == 0 ||
       config->height == 0 || config->width > ST7789_MEMORY_WIDTH ||
       config->height > ST7789_MEMORY_HEIGHT) {
     return NULL;
@@ -98,6 +153,7 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_
   }
   _dev_dbi_t *dbi = &st7789->dbi;
   *dbi = (_dev_dbi_t){.device = device,
+                      .cs_pin = cs_pin,
                       .dc_pin = dc_pin,
                       .rst_pin = rst_pin,
                       .size = size,
@@ -105,6 +161,10 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_
                       .y_offset = y_offset};
 
   hw_gpio_set_mode(dc_pin, hw_gpio_output);
+  if (cs_pin != NULL) {
+    hw_gpio_set_mode(cs_pin, hw_gpio_output);
+    hw_gpio_set(cs_pin, true);
+  }
   if (rst_pin != NULL) {
     hw_gpio_set_mode(rst_pin, hw_gpio_output);
     hw_gpio_set(rst_pin, false);
@@ -116,17 +176,18 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_
   }
   sys_sleep_ms(150);
 
-  // Out of sleep, 16-bit pixels, the rotation, inverted, as these panels'
-  // colours are, and on
+  // Its frame signal, 16-bit pixels, the panel's settings, inverted, as these
+  // panels' colours are, out of sleep, on, and the rotation, as Pimoroni's
+  // driver starts it
   uint8_t colmod = ST7789_COLMOD_RGB565;
-  bool ok = _dev_dbi_command(dbi, ST7789_SLPOUT, NULL, 0);
-  sys_sleep_ms(120);
-  ok = ok && _dev_dbi_command(dbi, ST7789_COLMOD, &colmod, 1) &&
-       _dev_dbi_command(dbi, ST7789_MADCTL, &madctl, 1) &&
-       _dev_dbi_command(dbi, ST7789_INVON, NULL, 0) &&
-       _dev_dbi_command(dbi, ST7789_NORON, NULL, 0) &&
-       _dev_dbi_command(dbi, ST7789_DISPON, NULL, 0);
-  sys_sleep_ms(20);
+  bool ok = _dev_dbi_command(dbi, ST7789_TEON, NULL, 0) &&
+            _dev_dbi_command(dbi, ST7789_COLMOD, &colmod, 1) &&
+            _st7789_panel(dbi, config->width, config->height) &&
+            _dev_dbi_command(dbi, ST7789_INVON, NULL, 0) &&
+            _dev_dbi_command(dbi, ST7789_SLPOUT, NULL, 0) &&
+            _dev_dbi_command(dbi, ST7789_DISPON, NULL, 0);
+  sys_sleep_ms(100);
+  ok = ok && _dev_dbi_command(dbi, ST7789_MADCTL, &madctl, 1);
   if (!ok) {
     sys_free(st7789);
     return NULL;

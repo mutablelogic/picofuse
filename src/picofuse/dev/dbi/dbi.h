@@ -17,6 +17,9 @@
 
 typedef struct {
   hw_deviceio_t *device;
+  hw_gpio_t *cs_pin;  // or NULL, when the device's own chip select pulses for
+                      // each transfer: otherwise this holds it low through a
+                      // command and its arguments, and the pixels after a window
   hw_gpio_t *dc_pin;
   hw_gpio_t *rst_pin; // or NULL
   pix_size_t size;    // at its rotation
@@ -28,8 +31,13 @@ typedef struct {
 bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t argc);
 
 // Sets the window which the pixels written next fill, at the panel's offset,
-// ending with memory write, so /DC is high and the controller's ready for them
+// ending with memory write, so /DC is high and the controller's ready for them,
+// with the chip select held until _dev_dbi_end()
 bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+
+// Ends the pixels after a window, releasing the chip select. Safe from an
+// interrupt.
+void _dev_dbi_end(_dev_dbi_t *dbi);
 
 // Writes a bitmap of RGB565 pixels which are big-endian already, within the
 // panel's bounds
