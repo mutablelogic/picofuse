@@ -31,11 +31,6 @@ set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 5000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 
-if(APPLE AND PICOFUSE_WIFI)
-    # CoreWLAN (hw/darwin/wifi.m) is Objective-C only.
-    enable_language(OBJC)
-endif()
-
 # Logic if building for a Pico board
 if(DEFINED PICO_BOARD)
     pico_sdk_init()

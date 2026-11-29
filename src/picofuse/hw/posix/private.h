@@ -12,9 +12,9 @@
  * written to @p addr, false otherwise (interface not found, no address of
  * that family bound, or getifaddrs() itself failed).
  *
- * Shared by any hw_wifi_t backend (Darwin's wifi.m today; a future Linux
- * wpa_supplicant-based one) that needs to answer hw_wifi_get_address() -
- * CoreWLAN/wpa_supplicant both manage association, not IP addressing, so
+ * For a hw_wifi_t backend which needs to answer hw_wifi_get_address(), such
+ * as a future Linux wpa_supplicant-based one - wpa_supplicant manages
+ * association, not IP addressing, so
  * the actual DHCP-leased (or static/AP) address has to come from the OS's
  * own interface table instead, which getifaddrs() exposes identically on
  * both platforms. IPv6 addresses that are link-local (fe80::...) are
