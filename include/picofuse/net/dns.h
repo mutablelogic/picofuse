@@ -24,8 +24,8 @@
  * }
  * @endcode
  *
- * It isn't thread-safe: use it from the thread which polls its HID device, or
- * calls net_dns_response().
+ * It's thread-safe: lookups can be started on any thread, while another polls
+ * its HID device.
  */
 #pragma once
 #include <picofuse/hid/device.h>

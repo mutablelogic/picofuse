@@ -18,6 +18,23 @@ static struct net_dns_t _net_dns_singleton = {0};
 // One reply at a time is read, and parsed at once
 static uint8_t _net_dns_message[NET_DNS_MESSAGE_SIZE];
 
+// Guards the resolver, and the message, across threads: each public function
+// takes it, and the HID device's read. Made by the first net_dns_init(), and
+// kept.
+static sys_mutex_t *_net_dns_mutex = NULL;
+
+void _net_dns_lock(void) {
+  if (_net_dns_mutex != NULL) {
+    sys_mutex_lock(_net_dns_mutex);
+  }
+}
+
+void _net_dns_unlock(void) {
+  if (_net_dns_mutex != NULL) {
+    sys_mutex_unlock(_net_dns_mutex);
+  }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -25,7 +42,12 @@ static bool _net_dns_valid(const net_dns_t *dns) {
   return dns != NULL && dns == &_net_dns_singleton && dns->active;
 }
 
-hid_device_t *_net_dns_device(void) { return _net_dns_singleton.device; }
+hid_device_t *_net_dns_device(void) {
+  _net_dns_lock();
+  hid_device_t *device = _net_dns_singleton.device;
+  _net_dns_unlock();
+  return device;
+}
 
 static uint16_t _net_dns_qtype(net_addr_family_t family) {
   return family == net_addr_family_v6 ? DNS_TYPE_AAAA : DNS_TYPE_A;
@@ -197,9 +219,17 @@ void _net_dns_poll(net_dns_t *dns) {
 // LIFECYCLE
 
 net_dns_t *net_dns_init(uint32_t timeout_ms) {
+  if (_net_dns_mutex == NULL) {
+    _net_dns_mutex = sys_mutex_init();
+    if (_net_dns_mutex == NULL) {
+      return NULL;
+    }
+  }
+  _net_dns_lock();
   net_dns_t *dns = &_net_dns_singleton;
   if (dns->active) {
     dns->refs++;
+    _net_dns_unlock();
     return dns;
   }
   // A HID device still registered for the last stays this one's, and ids carry
@@ -212,10 +242,11 @@ net_dns_t *net_dns_init(uint32_t timeout_ms) {
   dns->timeout_ms = timeout_ms != 0 ? timeout_ms : NET_DNS_DEFAULT_TIMEOUT_MS;
   dns->active = true;
   dns->refs = 1;
+  _net_dns_unlock();
   return dns;
 }
 
-void net_dns_deinit(net_dns_t *dns) {
+static void _net_dns_deinit(net_dns_t *dns) {
   if (!_net_dns_valid(dns) || --dns->refs > 0) {
     return;
   }
@@ -230,7 +261,8 @@ void net_dns_deinit(net_dns_t *dns) {
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-bool net_dns_set_server(net_dns_t *dns, size_t index, const net_addr_t *addr) {
+static bool _net_dns_set_server(net_dns_t *dns, size_t index,
+                                const net_addr_t *addr) {
   if (!_net_dns_valid(dns) || index >= NET_DNS_MAX_SERVERS) {
     return false;
   }
@@ -241,7 +273,7 @@ bool net_dns_set_server(net_dns_t *dns, size_t index, const net_addr_t *addr) {
   return true;
 }
 
-size_t net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
+static size_t _net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
   if (!_net_dns_valid(dns)) {
     return 0;
   }
@@ -322,7 +354,7 @@ static uint32_t _net_dns_start(net_dns_t *dns, const char *name,
     return 0;
   }
   lookup->deadline_ms = sys_timestamp_ms() + dns->timeout_ms;
-  lookup->nservers = net_dns_servers(dns, lookup->servers, NET_DNS_MAX_SERVERS);
+  lookup->nservers = _net_dns_servers(dns, lookup->servers, NET_DNS_MAX_SERVERS);
   if (lookup->nservers == 0) {
     sys_debugf("net", "dns: no servers");
     _net_dns_end(lookup, net_dns_status_failed);
@@ -332,18 +364,8 @@ static uint32_t _net_dns_start(net_dns_t *dns, const char *name,
   return lookup->id;
 }
 
-uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
-                        net_addr_family_t family) {
-  return _net_dns_start(dns, name, family, false);
-}
-
-uint32_t _net_dns_lookup_quiet(net_dns_t *dns, const char *name,
-                               net_addr_family_t family) {
-  return _net_dns_start(dns, name, family, true);
-}
-
-net_dns_status_t net_dns_response(net_dns_t *dns, uint32_t id,
-                                  net_dns_result_t *result) {
+static net_dns_status_t _net_dns_response(net_dns_t *dns, uint32_t id,
+                                          net_dns_result_t *result) {
   if (!_net_dns_valid(dns)) {
     return net_dns_status_idle;
   }
@@ -362,7 +384,7 @@ net_dns_status_t net_dns_response(net_dns_t *dns, uint32_t id,
   return status;
 }
 
-void net_dns_cancel(net_dns_t *dns, uint32_t id) {
+static void _net_dns_cancel(net_dns_t *dns, uint32_t id) {
   if (!_net_dns_valid(dns)) {
     return;
   }
@@ -371,6 +393,59 @@ void net_dns_cancel(net_dns_t *dns, uint32_t id) {
     _net_dns_close(lookup);
     lookup->id = 0;
   }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// LOCKED
+
+void net_dns_deinit(net_dns_t *dns) {
+  _net_dns_lock();
+  _net_dns_deinit(dns);
+  _net_dns_unlock();
+}
+
+bool net_dns_set_server(net_dns_t *dns, size_t index, const net_addr_t *addr) {
+  _net_dns_lock();
+  bool ok = _net_dns_set_server(dns, index, addr);
+  _net_dns_unlock();
+  return ok;
+}
+
+size_t net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
+  _net_dns_lock();
+  size_t n = _net_dns_servers(dns, addrs, count);
+  _net_dns_unlock();
+  return n;
+}
+
+uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
+                        net_addr_family_t family) {
+  _net_dns_lock();
+  uint32_t id = _net_dns_start(dns, name, family, false);
+  _net_dns_unlock();
+  return id;
+}
+
+uint32_t _net_dns_lookup_quiet(net_dns_t *dns, const char *name,
+                               net_addr_family_t family) {
+  _net_dns_lock();
+  uint32_t id = _net_dns_start(dns, name, family, true);
+  _net_dns_unlock();
+  return id;
+}
+
+net_dns_status_t net_dns_response(net_dns_t *dns, uint32_t id,
+                                  net_dns_result_t *result) {
+  _net_dns_lock();
+  net_dns_status_t status = _net_dns_response(dns, id, result);
+  _net_dns_unlock();
+  return status;
+}
+
+void net_dns_cancel(net_dns_t *dns, uint32_t id) {
+  _net_dns_lock();
+  _net_dns_cancel(dns, id);
+  _net_dns_unlock();
 }
 
 bool net_dns_resolve(net_dns_t *dns, const char *name, net_addr_family_t family,

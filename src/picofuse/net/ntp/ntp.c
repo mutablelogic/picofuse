@@ -69,8 +69,10 @@ net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
 
 net_ntp_t *net_ntp_init_host(const char *host, uint16_t port,
                              uint32_t timeout_ms) {
+  // Its length without a final dot, as the resolver measures it
   size_t len = host != NULL ? strlen(host) : 0;
-  if (len == 0 || len > NET_DNS_MAX_NAME + 1) {
+  size_t name = len - (len > 0 && host[len - 1] == '.');
+  if (name == 0 || name > NET_DNS_MAX_NAME) {
     return NULL;
   }
   net_ntp_t *ntp = net_ntp_init(NULL, port, timeout_ms);

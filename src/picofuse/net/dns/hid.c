@@ -21,7 +21,12 @@ static net_dns_t *_net_dns_hid_dns(hid_device_t *device) {
 static bool _net_dns_hid_read(hid_device_t *device, void *userdata) {
   (void)userdata;
   net_dns_t *dns = _net_dns_hid_dns(device);
-  if (dns == NULL || !dns->active) {
+  if (dns == NULL) {
+    return false;
+  }
+  _net_dns_lock();
+  if (!dns->active) {
+    _net_dns_unlock();
     return false;
   }
   _net_dns_poll(dns);
@@ -39,15 +44,18 @@ static bool _net_dns_hid_read(hid_device_t *device, void *userdata) {
     lookup->id = 0;
     queued = true;
   }
+  _net_dns_unlock();
   return queued;
 }
 
 static bool _net_dns_hid_deinit(hid_device_t *device, void *userdata) {
   (void)userdata;
   net_dns_t *dns = _net_dns_hid_dns(device);
+  _net_dns_lock();
   if (dns != NULL && dns->device == device) {
     dns->device = NULL;
   }
+  _net_dns_unlock();
   return true;
 }
 
@@ -61,7 +69,10 @@ static const hid_device_callbacks_t _net_dns_hid_callbacks = {
 
 hid_device_t *net_dns_register_hid(hid_t *instance, net_dns_t *dns,
                                    void *userdata) {
-  if (dns == NULL || !dns->active || dns->device != NULL) {
+  _net_dns_lock();
+  bool available = dns != NULL && dns->active && dns->device == NULL;
+  _net_dns_unlock();
+  if (!available) {
     return NULL;
   }
   hid_device_t *device = hid_register(instance, "dns", 0, hid_type_other,
@@ -71,7 +82,9 @@ hid_device_t *net_dns_register_hid(hid_t *instance, net_dns_t *dns,
     return NULL;
   }
   memcpy(hid_device_context(device), &dns, sizeof(dns));
+  _net_dns_lock();
   dns->device = device;
+  _net_dns_unlock();
   return device;
 }
 

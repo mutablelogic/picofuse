@@ -29,6 +29,19 @@ test_main_sys(0) {
   test_assert(net_ntp_init_host(NULL, 0, 0) == NULL);
   test_assert(net_ntp_init_host("", 0, 0) == NULL);
 
+  // The longest name, with its final dot, and no longer
+  char name[NET_DNS_MAX_NAME + 3];
+  for (size_t i = 0; i < NET_DNS_MAX_NAME; i++) {
+    name[i] = (i % 2 == 0) ? 'a' : '.';
+  }
+  name[NET_DNS_MAX_NAME] = '.';
+  name[NET_DNS_MAX_NAME + 1] = '\0';
+  net_ntp_t *longest = net_ntp_init_host(name, 0, 0);
+  test_assert(longest != NULL);
+  net_ntp_deinit(longest);
+  name[NET_DNS_MAX_NAME] = 'a';
+  test_assert(net_ntp_init_host(name, 0, 0) == NULL);
+
   // Where nothing answers, it times out, and no check waits
   uint64_t slowest = 0;
   sys_date_t date;

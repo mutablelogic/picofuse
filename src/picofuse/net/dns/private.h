@@ -83,7 +83,12 @@ struct net_dns_t {
   hid_device_t *device;
 };
 
-// Moves every lookup on, without waiting
+// The resolver's lock, which each public function takes, and which
+// _net_dns_poll() needs held
+void _net_dns_lock(void);
+void _net_dns_unlock(void);
+
+// Moves every lookup on, without waiting, under the lock
 void _net_dns_poll(net_dns_t *dns);
 
 // A lookup for the net module itself, whose result's only from
