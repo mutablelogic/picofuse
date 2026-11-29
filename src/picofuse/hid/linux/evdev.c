@@ -43,6 +43,7 @@ typedef struct {
   int fd;
   uint16_t rotation;       // its points are turned, for a display which is
   uint16_t width, height;  // its size, in its own points
+  int32_t min_x, min_y;    // where its axes start, which turned points are from
   bool multitouch; // it's sent a slot's tracking ID, so its slots are used
   bool single;     // what's pending in slot 0 is a single-touch device's
   int slot;        // the slot being reported
@@ -144,9 +145,14 @@ static void _hid_evdev_abs(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
   }
 }
 
-// A point of the touchscreen's, as the picture's, which is turned
-static pix_point_t _hid_evdev_turn(const _hid_evdev_t *evdev, pix_point_t p) {
+// A point of the touchscreen's, as the picture's, which is turned, from where its
+// axes start. Unturned, it's as the device reports it.
+static pix_point_t _hid_evdev_turn(const _hid_evdev_t *evdev, pix_point_t point) {
   int32_t w = evdev->width, h = evdev->height;
+  if (evdev->rotation == 0) {
+    return point;
+  }
+  pix_point_t p = {.x = (int16_t)(point.x - evdev->min_x), .y = (int16_t)(point.y - evdev->min_y)};
   switch (evdev->rotation) {
   case 90:
     return (pix_point_t){.x = p.y, .y = (int16_t)(w - 1 - p.x)};
@@ -165,13 +171,14 @@ static void _hid_evdev_touch(_hid_evdev_t *evdev, hid_state_t state, pix_point_t
   hid_event_queue_touch(evdev->device, state, _hid_evdev_turn(evdev, point), slot, 0);
 }
 
-// A size, from an axis's range, or 0 if it doesn't report one
-static uint16_t _hid_evdev_range(int fd, unsigned int axis) {
+// A size, from an axis's range, and where it starts, or 0 if it doesn't report one
+static uint16_t _hid_evdev_range(int fd, unsigned int axis, int32_t *minimum) {
   struct input_absinfo info;
   if (ioctl(fd, EVIOCGABS(axis), &info) != 0 || info.maximum < info.minimum ||
       info.maximum - info.minimum >= UINT16_MAX) {
     return 0;
   }
+  *minimum = info.minimum;
   return (uint16_t)(info.maximum - info.minimum + 1);
 }
 
@@ -286,17 +293,22 @@ hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
     return NULL;
   }
 
-  // Its size, given, or as its axes report it, which turning it needs
+  // Its size, given, which is from 0, or as its axes report it, from where they
+  // start, which turning it needs
   evdev->rotation = rotation;
   evdev->width = config != NULL && config->width > 0 ? config->width : 0;
   evdev->height = config != NULL && config->height > 0 ? config->height : 0;
   if (evdev->width == 0) {
-    evdev->width = _hid_evdev_range(evdev->fd, ABS_MT_POSITION_X);
-    evdev->width = evdev->width > 0 ? evdev->width : _hid_evdev_range(evdev->fd, ABS_X);
+    evdev->width = _hid_evdev_range(evdev->fd, ABS_MT_POSITION_X, &evdev->min_x);
+    if (evdev->width == 0) {
+      evdev->width = _hid_evdev_range(evdev->fd, ABS_X, &evdev->min_x);
+    }
   }
   if (evdev->height == 0) {
-    evdev->height = _hid_evdev_range(evdev->fd, ABS_MT_POSITION_Y);
-    evdev->height = evdev->height > 0 ? evdev->height : _hid_evdev_range(evdev->fd, ABS_Y);
+    evdev->height = _hid_evdev_range(evdev->fd, ABS_MT_POSITION_Y, &evdev->min_y);
+    if (evdev->height == 0) {
+      evdev->height = _hid_evdev_range(evdev->fd, ABS_Y, &evdev->min_y);
+    }
   }
   if (rotation != 0 && (evdev->width == 0 || evdev->height == 0)) {
     sys_debugf("hid", "evdev: %s is turned, but has no size", path);
