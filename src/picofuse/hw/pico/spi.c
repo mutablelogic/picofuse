@@ -29,6 +29,11 @@ typedef struct hw_spi_ctx_t {
   // interrupt
   volatile bool busy;
 
+  // Set once it's being deinitialized or replaced, when no transfer can start,
+  // and while a DMA transfer's callback runs, which deinitializing waits for
+  volatile bool closing;
+  volatile bool calling;
+
   // The DMA transfer running, from _hw_spi_dma_begin() until its interrupt
   // finishes it
   int8_t tx_chan;
@@ -105,8 +110,10 @@ static inline void _hw_spi_set_cs(const hw_spi_ctx_t *ctx, bool active) {
 // interrupt, and across cores.
 static bool _hw_spi_claim(hw_spi_ctx_t *ctx) {
   _sys_sync_pool_lock();
-  bool claimed = !ctx->busy;
-  ctx->busy = true;
+  bool claimed = !ctx->busy && !ctx->closing;
+  if (claimed) {
+    ctx->busy = true;
+  }
   _sys_sync_pool_unlock();
   return claimed;
 }
@@ -118,12 +125,18 @@ static void _hw_spi_release(hw_spi_ctx_t *ctx) {
 }
 
 // Waits until the bus is claimed, for blocking transfers, which take turns
-// with each other on ctx->lock, and wait here for a DMA transfer to finish
-static void _hw_spi_claim_blocking(hw_spi_ctx_t *ctx) {
+// with each other on ctx->lock, and wait here for a DMA transfer to finish.
+// False if the device is closing, when nothing can be claimed.
+static bool _hw_spi_claim_blocking(hw_spi_ctx_t *ctx) {
   mutex_enter_blocking(&ctx->lock);
   while (!_hw_spi_claim(ctx)) {
+    if (ctx->closing) {
+      mutex_exit(&ctx->lock);
+      return false;
+    }
     tight_loop_contents();
   }
+  return true;
 }
 
 static void _hw_spi_release_blocking(hw_spi_ctx_t *ctx) {
@@ -193,12 +206,14 @@ static void _hw_spi_dma_irq_handler(void) {
     hw_deviceio_callback_t callback = ctx->callback;
     void *userdata = ctx->userdata;
     size_t transferred = ctx->tx + ctx->rx;
+    ctx->calling = true;
     _hw_spi_release(ctx);
 
-    // The device can be used again from here
+    // The device can be used again from here, unless it's closing
     if (callback != NULL) {
       callback(device, transferred, userdata);
     }
+    ctx->calling = false;
   }
 }
 
@@ -244,24 +259,49 @@ static bool _hw_spi_dma_begin(hw_deviceio_t *device, hw_spi_ctx_t *ctx, void *da
   return true;
 }
 
-// Waits until the bus isn't busy
-static void _hw_spi_wait(hw_spi_ctx_t *ctx) {
-  while (ctx->busy) {
+// Stops transfers starting on the device, and waits for one which is running,
+// and its callback, to finish, before it's deinitialized or its SPI block is
+// reset for another
+static void _hw_spi_quiesce(hw_spi_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  ctx->closing = true;
+  _sys_sync_pool_unlock();
+  while (ctx->busy || ctx->calling) {
     tight_loop_contents();
   }
 }
 
-// What a blocking transfer by DMA waits for
-typedef struct {
-  volatile bool finished;
-  size_t transferred;
-} _hw_spi_done_t;
+// A blocking transfer by DMA, whose phases this waits for itself, without the
+// interrupt, so it works when interrupts are masked. False if two channels
+// can't be claimed, when the caller still has the bus.
+static bool _hw_spi_dma_run(hw_spi_ctx_t *ctx, void *data, size_t tx, size_t rx) {
+  int tx_chan = dma_claim_unused_channel(false);
+  int rx_chan = tx_chan < 0 ? -1 : dma_claim_unused_channel(false);
+  if (rx_chan < 0) {
+    if (tx_chan >= 0) {
+      dma_channel_unclaim((uint)tx_chan);
+    }
+    return false;
+  }
+  ctx->tx_chan = (int8_t)tx_chan;
+  ctx->rx_chan = (int8_t)rx_chan;
+  ctx->data = data;
+  ctx->tx = tx;
+  ctx->rx = rx;
 
-static void _hw_spi_done(hw_deviceio_t *device, size_t transferred, void *userdata) {
-  (void)device;
-  _hw_spi_done_t *done = userdata;
-  done->transferred = transferred;
-  done->finished = true;
+  _hw_spi_set_cs(ctx, true);
+  for (int phase = 0; phase < 2; phase++) {
+    ctx->reading = phase == 1;
+    if ((ctx->reading ? rx : tx) == 0) {
+      continue;
+    }
+    _hw_spi_dma_phase(ctx);
+    dma_channel_wait_for_finish_blocking((uint)rx_chan);
+  }
+  _hw_spi_set_cs(ctx, false);
+  dma_channel_unclaim((uint)tx_chan);
+  dma_channel_unclaim((uint)rx_chan);
+  return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -277,19 +317,14 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
 
   uint8_t *bytes = data;
   size_t transferred = 0;
-  _hw_spi_claim_blocking(ctx);
+  if (!_hw_spi_claim_blocking(ctx)) {
+    return 0;
+  }
 
-  // By DMA, which this waits for, if it's big enough and there are channels.
-  // Its result comes through the callback, as the bus is released before this
-  // sees it, when another transfer can start.
-  _hw_spi_done_t done = {.finished = false, .transferred = 0};
-  if (tx + rx >= HW_SPI_DMA_MIN_BYTES &&
-      _hw_spi_dma_begin(device, ctx, data, tx, rx, _hw_spi_done, &done)) {
-    while (!done.finished) {
-      tight_loop_contents();
-    }
-    mutex_exit(&ctx->lock);
-    return done.transferred;
+  // By DMA, which this waits for, if it's big enough and there are channels
+  if (tx + rx >= HW_SPI_DMA_MIN_BYTES && _hw_spi_dma_run(ctx, data, tx, rx)) {
+    _hw_spi_release_blocking(ctx);
+    return tx + rx;
   }
 
   _hw_spi_set_cs(ctx, true);
@@ -324,7 +359,9 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   size_t result = 0;
-  _hw_spi_claim_blocking(ctx);
+  if (!_hw_spi_claim_blocking(ctx)) {
+    return 0;
+  }
   _hw_spi_set_cs(ctx, true);
 
   if (spi_write_blocking(ctx->instance, &reg, 1) == 1 &&
@@ -347,7 +384,9 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   size_t result = 0;
-  _hw_spi_claim_blocking(ctx);
+  if (!_hw_spi_claim_blocking(ctx)) {
+    return 0;
+  }
   _hw_spi_set_cs(ctx, true);
 
   if (spi_write_blocking(ctx->instance, &reg, 1) == 1 &&
@@ -397,8 +436,9 @@ static bool _hw_spi_instance_in_use(const spi_inst_t *instance) {
 static void _hw_spi_ops_deinit(hw_deviceio_t *device) {
   hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
 
-  // A transfer which is running finishes first
-  _hw_spi_wait(ctx);
+  // A transfer which is running, and its callback, finish first, and none can
+  // start
+  _hw_spi_quiesce(ctx);
 
   _sys_sync_pool_lock();
 
@@ -559,6 +599,15 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
   spi_cpha_t cpha;
   if (!_hw_spi_map_mode(settings.mode, &cpol, &cpha)) {
     return NULL;
+  }
+
+  // The block's owner, which is replaced below, stops its transfers first, as the
+  // block is reset for this one
+  _sys_sync_pool_lock();
+  hw_deviceio_t *previous = _hw_spi_owner[index];
+  _sys_sync_pool_unlock();
+  if (previous != NULL) {
+    _hw_spi_quiesce(_hw_deviceio_context(previous));
   }
 
   spi_inst_t *instance = spi_get_instance(index);
