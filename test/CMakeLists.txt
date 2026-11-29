@@ -750,6 +750,14 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# pix_poll() redraws a display only when it's changed, its interval has
+# passed and its backend is ready, with the area which changed - see
+# pix_001/main.c
+picofuse_test(pix_001
+	pix_001/main.c
+	LIBRARIES picofuse-pix
+)
+
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
 # NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
 # cleanly if none is available, as on a Mac, or on Linux without root, see
