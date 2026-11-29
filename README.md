@@ -101,6 +101,29 @@ It takes effect at the next boot, or straight away with
 `sudo udevadm trigger --subsystem-match=leds --action=add`. Anyone in `gpio`
 can then change any LED, including the power LED.
 
+### Wi-Fi on Linux
+
+Wi-Fi on Linux goes through NetworkManager, built with libsystemd
+(`sudo apt install libsystemd-dev`). NetworkManager asks polkit before it
+scans or changes connections, which outside a desktop session, as a service
+or over SSH, needs a person to allow. Without a rule, a scan reports what
+NetworkManager last found, and joining a network fails. To allow it for users
+in the `netdev` group, add `/etc/polkit-1/rules.d/50-netdev-networkmanager.rules`:
+
+```js
+polkit.addRule(function(action, subject) {
+  var allowed = ["org.freedesktop.NetworkManager.wifi.scan",
+                 "org.freedesktop.NetworkManager.network-control",
+                 "org.freedesktop.NetworkManager.settings.modify.own"];
+  if (allowed.indexOf(action.id) >= 0 && subject.isInGroup("netdev")) {
+    return polkit.Result.YES;
+  }
+});
+```
+
+It takes effect straight away. Anyone in `netdev` can then scan, and join and
+leave networks.
+
 ## Development
 
 The following sections assume you are wishing to adapt or otherwise develop the picofuse library.

@@ -945,12 +945,12 @@ picofuse_test(hw_015
 )
 
 # hw_wifi_init_client()/hw_wifi_deinit() lifecycle plus a real
-# hw_wifi_scan()
-if(DEFINED PICO_BOARD)
+# hw_wifi_scan(), on a Pico, or Linux with NetworkManager
+if(DEFINED PICO_BOARD OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	picofuse_test(hw_016
 		hw_016/main.c
 		LIBRARIES picofuse-hw picofuse-net
-		TESTRUNNER_TIMEOUT 30
+		TESTRUNNER_TIMEOUT 40
 	)
 endif()
 

@@ -5,6 +5,18 @@ if(PkgConfig_FOUND)
     pkg_search_module(LIBUSB QUIET libusb-1.0)
 endif()
 
+# Wi-Fi through NetworkManager, over D-Bus with sd-bus, from libsystemd
+set(_wifi_src ../stub/wifi.c)
+if(PICOFUSE_WIFI AND PkgConfig_FOUND)
+    pkg_check_modules(LIBSYSTEMD QUIET IMPORTED_TARGET libsystemd)
+    if(LIBSYSTEMD_FOUND)
+        message(STATUS "Found libsystemd: enabling the NetworkManager Wi-Fi backend")
+        set(_wifi_src wifi_nm.c ../posix/address.c)
+    else()
+        message(STATUS "libsystemd not found: using the Wi-Fi stub")
+    endif()
+endif()
+
 set(_usb_src ../stub/usb.c)
 if(PICOFUSE_USB AND LIBUSB_FOUND)
     message(STATUS "Found libusb-1.0: enabling Linux USB backend")
@@ -39,17 +51,16 @@ picofuse_library(
         ../stub/flash.c
         ../posix/uart.c
         watchdog.c
-        # @todo No real Linux hw_wifi_* backend yet (wpa_supplicant control
-        # socket - see hw_wifi_init_device()'s doc) to gate behind
-        # PICOFUSE_WIFI. Always the stub for now. When it's written, add
-        # ../posix/address.c (see its own private.h) to implement
-        # hw_wifi_get_address().
-        ../stub/wifi.c
+        ${_wifi_src}
         ${_usb_src}
 )
 
 target_include_directories(picofuse-hw PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(picofuse-hw PRIVATE picofuse-sys)
+if(LIBSYSTEMD_FOUND AND PICOFUSE_WIFI)
+    find_package(Threads REQUIRED)
+    target_link_libraries(picofuse-hw PUBLIC PkgConfig::LIBSYSTEMD Threads::Threads)
+endif()
 
 if(PICOFUSE_USB AND LIBUSB_FOUND)
     find_package(Threads QUIET)
