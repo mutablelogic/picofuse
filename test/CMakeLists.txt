@@ -1589,3 +1589,10 @@ picofuse_test(net_030
 	LIBRARIES picofuse-net picofuse-hid
 	TESTRUNNER_TIMEOUT 30
 )
+
+# net_ntp_init() and net_dns_init() from several threads at once: one gets the
+# NTP handle, and all share the resolver - see net_031/main.c
+picofuse_test(net_031
+	net_031/main.c
+	LIBRARIES picofuse-net
+)

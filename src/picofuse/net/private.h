@@ -2,6 +2,11 @@
 #include <picofuse/net.h>
 #include <stdbool.h>
 
+/** @brief The net module's one lock, shared by its singletons (lock.c): not
+ * recursive, and held only for short work. */
+void _net_sync_shared_lock(void);
+void _net_sync_shared_unlock(void);
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 

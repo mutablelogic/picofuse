@@ -1,4 +1,5 @@
 #include "private.h"
+#include "../private.h"
 #include <string.h>
 
 // How long a lookup waits, across its tries, when net_dns_init() is given 0
@@ -19,21 +20,9 @@ static struct net_dns_t _net_dns_singleton = {0};
 static uint8_t _net_dns_message[NET_DNS_MESSAGE_SIZE];
 
 // Guards the resolver, and the message, across threads: each public function
-// takes it, and the HID device's read. Made by the first net_dns_init(), and
-// kept.
-static sys_mutex_t *_net_dns_mutex = NULL;
-
-void _net_dns_lock(void) {
-  if (_net_dns_mutex != NULL) {
-    sys_mutex_lock(_net_dns_mutex);
-  }
-}
-
-void _net_dns_unlock(void) {
-  if (_net_dns_mutex != NULL) {
-    sys_mutex_unlock(_net_dns_mutex);
-  }
-}
+// takes it, and the HID device's read. It's the net module's lock.
+void _net_dns_lock(void) { _net_sync_shared_lock(); }
+void _net_dns_unlock(void) { _net_sync_shared_unlock(); }
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -232,12 +221,6 @@ void _net_dns_poll(net_dns_t *dns) {
 // LIFECYCLE
 
 net_dns_t *net_dns_init(uint32_t timeout_ms) {
-  if (_net_dns_mutex == NULL) {
-    _net_dns_mutex = sys_mutex_init();
-    if (_net_dns_mutex == NULL) {
-      return NULL;
-    }
-  }
   _net_dns_lock();
   net_dns_t *dns = &_net_dns_singleton;
   if (dns->active) {
