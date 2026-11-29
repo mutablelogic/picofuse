@@ -52,11 +52,29 @@ test_main_hw(0) {
   test_assert(hw_led_set_color(led, HW_LED_TEST_NEOPIXEL_COUNT,
                                PIX_COLOR_WHITE) == false);
 
+  // Every LED at once
+  test_assert(hw_led_set(led, HW_LED_INDEX_ALL, true));
+  test_assert(hw_led_set_brightness(led, HW_LED_INDEX_ALL, 50.0f));
+  test_assert(hw_led_set_color(led, HW_LED_INDEX_ALL, PIX_COLOR_RED));
+
   // Unlike _set(), which only ever touches one index, hw_led_clear() turns
   // off every LED in the chain (see the public API doc).
   test_assert(hw_led_clear(led));
 
   hw_led_deinit(led);
+
+  // Every LED of the longest chain is sent once, not once for each of them, which
+  // would be about 2s
+  hw_led_t *chain = hw_led_init_neopixel(gpio, 255);
+  test_assert(chain != NULL);
+  uint64_t start = sys_timestamp_ms();
+  test_assert(hw_led_set_color(chain, HW_LED_INDEX_ALL, PIX_COLOR_GREEN));
+  test_assert(hw_led_set_brightness(chain, HW_LED_INDEX_ALL, 25.0f));
+  test_assert(hw_led_set(chain, HW_LED_INDEX_ALL, false));
+  uint64_t took = sys_timestamp_ms() - start;
+  sys_printf("[hw_014] three updates of 255 LEDs in %ums\n", (unsigned)took);
+  test_assert(took < 100);
+  hw_led_deinit(chain);
 
   // hw_led_init_neopixel() never takes ownership of the gpio handle it's
   // given - the caller releases it, same as hw_led_init_gpio()/_pwm().

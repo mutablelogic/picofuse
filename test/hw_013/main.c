@@ -4,6 +4,15 @@
 
 #define HW_LED_TEST_PWM_PIN 0
 
+// Sleeps while polling the hardware, which applies a blink's flips
+static void sleep_and_poll(uint32_t ms) {
+  uint64_t start = sys_timestamp_ms();
+  while (sys_timestamp_ms() - start < ms) {
+    hw_poll();
+    sys_sleep_ms(10);
+  }
+}
+
 // hw_led_init_pwm() NULL-safety plus its real on/off/brightness lifecycle
 // against a single PWM channel - no LED needs to actually be attached,
 // this verifies the channel's own duty/enabled state, not anything
@@ -60,6 +69,15 @@ test_main_hw(0) {
   test_assert(hw_led_set_brightness(led, 0, 100.0f));
   test_assert(hw_led_clear(led));
   test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
+
+  // Dimming to zero stops a blink, so polling doesn't turn it back on
+  test_assert(hw_led_blink(led, 0, 20, true));
+  sleep_and_poll(100);
+  test_assert(hw_led_set_brightness(led, HW_LED_INDEX_ALL, 0.0f));
+  for (int i = 0; i < 20; i++) {
+    sleep_and_poll(10);
+    test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
+  }
 
   hw_led_deinit(led);
 

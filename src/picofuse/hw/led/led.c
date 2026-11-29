@@ -92,6 +92,9 @@ bool hw_led_set_brightness(hw_led_t *led, uint8_t index, float percent) {
   if (!_hw_led_valid(led) || led->ops->set_brightness == NULL) {
     return false;
   }
+  // An explicit set_brightness() overrides whatever a blink was doing, or the blink
+  // would turn it back on - same as hw_led_set()'s own doc.
+  _hw_led_blink_cancel(led);
   return led->ops->set_brightness(led, index, percent);
 }
 
