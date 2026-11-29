@@ -12,8 +12,9 @@
  *   drawn shows straight away, without a copy, so a redraw can tear.
  * - 480x480, in two framebuffers in PSRAM (see sys_mem_psram()), which take
  *   turns to be shown, swapping at the end of a frame, so a redraw doesn't
- *   tear. Each row's streamed from PSRAM into SRAM before it's sent, which
- *   keeps the panel to under 60% of what PSRAM can read, but leaves less for
+ *   tear. Each row's streamed from PSRAM into a ring of rows in SRAM well
+ *   before it's sent, which with the timing it takes about 40 KB of SRAM. The
+ *   panel takes under 60% of what PSRAM can read, which leaves less for
  *   drawing, which is slower than in SRAM.
  *
  * The panel shows as many frames a second as it safely can, which follow from
@@ -22,10 +23,11 @@
  * 150 MHz rating; at 240, about 57 and 63. How often the display's redrawn is
  * up to pix - see pix_display_set_interval().
  *
- * The panel takes one PIO block whose interrupts are free, two of its state
- * machines and two DMA channels (three at 480), and runs from interrupts on
- * the core which calls dev_presto_init(). Writing to flash stops it for a
- * moment. It's only built for the `pimoroni_presto` board, and
+ * The panel takes one PIO block whose first interrupt is free, two of its
+ * state machines and four DMA channels (five at 480). DMA keeps it going, with
+ * an interrupt a frame, and at 480 a row, on the core which calls
+ * dev_presto_init(), which can be held up for a while without it showing, by
+ * other interrupts, or the other core. Writing to flash stops it for a moment. It's only built for the `pimoroni_presto` board, and
  * dev_presto_init() returns `NULL` everywhere else.
  *
  * @code
