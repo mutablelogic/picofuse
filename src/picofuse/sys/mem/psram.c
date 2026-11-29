@@ -106,7 +106,8 @@ static void _sys_mem_psram_region_free(void *ptr) {
 
 // From sys_init(), after the default arena, as an arena needs a mutex
 void _sys_mem_psram_init(void) {
-  size_t size = _sys_mem_psram_size();
+  // Whole 64-byte blocks, as the arena rounds its region up to them
+  size_t size = _sys_mem_psram_size() & ~(size_t)63u;
   if (_sys_mem_psram == NULL && size > 2u * _SYS_MEM_PSRAM_OVERHEAD) {
     _sys_mem_psram =
         sys_mem_arena_init(size - _SYS_MEM_PSRAM_OVERHEAD, NULL,

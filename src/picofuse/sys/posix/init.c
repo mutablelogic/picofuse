@@ -53,13 +53,14 @@ void sys_init(int argc, char *argv[], size_t arena_size, sys_stdio_t stdio) {
 void sys_exit(void) {
   // Release the mutex guarding the run loop singleton
   _sys_runloop_module_exit();
-  // Tear down the PSRAM arena, and its region
-  _sys_mem_psram_exit();
-
   // Tear down the default arena, if one was configured
   _sys_mem_module_exit();
   // Stop and release any still-active timers
   _sys_timer_module_exit();
+
+  // Tear down the PSRAM arena, and its region, once no timer callback can use
+  // it
+  _sys_mem_psram_exit();
   // Release the standard input and output streams
   _sys_stdio_module_exit();
   // Deinitialize the printf mutex for thread-safe operations
