@@ -15,10 +15,11 @@
 #endif
 
 // How often worker 0 re-checks the queue while idle, so poll_fn (if any)
-// keeps firing at a steady cadence. Matches the granularity
-// sys_event_queue_timed_pop() already re-checks at internally, so this adds
-// no extra latency of its own.
-#define _SYS_RUNLOOP_POLL_INTERVAL_MS 50u
+// keeps firing at a steady cadence: often enough that a display redraws at
+// its own rate, as with more than one worker, the others take most events,
+// so worker 0 is mostly idle - at 50 ms, a 47 Hz display redrew 20 times a
+// second. A few hundred wake-ups a second cost little.
+#define _SYS_RUNLOOP_POLL_INTERVAL_MS 5u
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
