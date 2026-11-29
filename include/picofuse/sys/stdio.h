@@ -32,7 +32,10 @@ typedef enum sys_stdio_t {
    * built), and output is dropped while nothing has it open. sys_halt() sends
    * what's been written before it halts. */
   sys_stdio_usb,
-  /** @brief SEGGER RTT standard input/output backend. */
+  /** @brief SEGGER RTT standard input/output backend, through a debug probe.
+   * Output waits for the probe to read it when its buffer's full, but once
+   * nothing's been read for 500 ms, such as without a probe, what doesn't fit
+   * is dropped, until the probe reads again. */
   sys_stdio_rtt,
 } sys_stdio_t;
 
