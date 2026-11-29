@@ -42,11 +42,17 @@ net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
   if (_net_ntp_singleton.active) {
     return NULL;
   }
-  // A HID device still registered for the last stays this one's, until it's
-  // deregistered
+  // A HID device still registered for the last stays this one's, with its
+  // schedule, until it's deregistered
   hid_device_t *device = _net_ntp_singleton.device;
+  uint32_t interval_ms = _net_ntp_singleton.interval_ms;
+  uint64_t next_ms = _net_ntp_singleton.next_ms;
   _net_ntp_singleton = (struct net_ntp_t){0};
-  _net_ntp_singleton.device = device;
+  if (device != NULL) {
+    _net_ntp_singleton.device = device;
+    _net_ntp_singleton.interval_ms = interval_ms;
+    _net_ntp_singleton.next_ms = next_ms;
+  }
   _net_ntp_singleton.addr =
       (addr != NULL) ? *addr : net_addr_v4(NET_NTP_DEFAULT_ADDR);
   _net_ntp_singleton.port = (port != 0) ? port : NET_NTP_PORT;
