@@ -37,8 +37,8 @@ test_main_hw(0) {
   test_assert(sys_atomic_get(&calls) == 0);
   test_assert(sys_iostream_set_callback(uart, NULL, NULL) == true);
 
-  // A byte arrives with no callback. It's one, so the receiving thread takes it in one
-  // read, and peeking waits until it has, leaving it to be read.
+  // A byte arrives with no callback, which peeking finds once it's arrived, leaving it to
+  // be read. It's the stream's now, not the device's.
   test_assert(write(master, "h", 1) == 1);
   int peeked = SYS_IOSTREAM_EOF;
   for (int i = 0; i < 200 && peeked == SYS_IOSTREAM_EOF; i++) {

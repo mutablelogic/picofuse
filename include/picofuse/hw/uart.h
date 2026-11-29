@@ -148,11 +148,13 @@ sys_iostream_t *hw_uart_init(const hw_gpio_t *rx_pin, const hw_gpio_t *tx_pin,
  * addressed by device path instead, mirroring hw_i2c_init_device()/
  * hw_spi_init_device(). hw_uart_init() is Pico-only; this is the reverse.
  *
- * A background thread continuously drains the OS's own input buffer into
- * this stream's, so sys_iostream_event_read fires and bytes aren't lost
- * between sys_iostream_read() calls. sys_iostream_write() is a direct,
- * blocking write(2) - sys_iostream_event_write never fires, since a POSIX
- * serial write essentially never has to wait for "room."
+ * sys_iostream_read() doesn't wait: it returns what the OS's own input buffer
+ * has, which keeps what arrives until it's read. While there's a callback (see
+ * sys_iostream_set_callback()), the device is watched, with no thread of its
+ * own, and sys_iostream_event_read is sent each time more arrives, so a
+ * callback should read all that's waiting, as it isn't told again about
+ * what's left. sys_iostream_write() writes all of it, waiting for room in the
+ * OS's own output buffer if it's full - sys_iostream_event_write never fires.
  */
 sys_iostream_t *hw_uart_init_device(const char *device, uint32_t baud_rate,
                                     const hw_uart_config_t *config);
