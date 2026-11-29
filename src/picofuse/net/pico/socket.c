@@ -8,7 +8,7 @@
 
 // Fixed-capacity pool of connected streams
 #ifndef NET_CONN_CAPACITY
-#define NET_CONN_CAPACITY 4
+#define NET_CONN_CAPACITY 8
 #endif
 
 // How often net_open()'s TCP path re-checks ctx->connect_done while
