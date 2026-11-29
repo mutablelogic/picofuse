@@ -19,6 +19,9 @@
 #else
 #include <pthread.h>
 static pthread_mutex_t _hw_deviceio_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Signalled when a transfer in the background finishes, under the lock
+static pthread_cond_t _hw_deviceio_idle = PTHREAD_COND_INITIALIZER;
 #define _HW_DEVICEIO_LOCK() pthread_mutex_lock(&_hw_deviceio_lock)
 #define _HW_DEVICEIO_UNLOCK() pthread_mutex_unlock(&_hw_deviceio_lock)
 #endif
@@ -40,6 +43,16 @@ static pthread_mutex_t _hw_deviceio_lock = PTHREAD_MUTEX_INITIALIZER;
 struct hw_deviceio_t {
   const hw_deviceio_ops_t *ops;
   hw_deviceio_bus_t bus;
+#ifndef SYSTEM_NAME_PICO
+  // A transfer in the background on a host, for a backend without one of its
+  // own, which a thread runs with the backend's xfr - guarded by the lock
+  bool busy;
+  void *data;
+  size_t tx;
+  size_t rx;
+  hw_deviceio_callback_t callback;
+  void *userdata;
+#endif
   _Alignas(max_align_t) uint8_t context[HW_DEVICEIO_CONTEXT_SIZE];
 };
 
@@ -105,6 +118,73 @@ const hw_deviceio_ops_t *_hw_deviceio_ops(const hw_deviceio_t *device) {
   return device != NULL ? device->ops : NULL;
 }
 
+#ifndef SYSTEM_NAME_PICO
+// Waits until no transfer is running in the background on the device
+static void _hw_deviceio_wait(hw_deviceio_t *device) {
+  _HW_DEVICEIO_LOCK();
+  while (device->busy) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  _HW_DEVICEIO_UNLOCK();
+}
+
+// Runs a transfer in the background with the backend's blocking xfr, and calls
+// its callback once the device is free again, so it can start the next
+static void *_hw_deviceio_worker(void *arg) {
+  hw_deviceio_t *device = arg;
+  _HW_DEVICEIO_LOCK();
+  void *data = device->data;
+  size_t tx = device->tx, rx = device->rx;
+  hw_deviceio_callback_t callback = device->callback;
+  void *userdata = device->userdata;
+  _HW_DEVICEIO_UNLOCK();
+
+  size_t transferred = device->ops->xfr(device, data, tx, rx, 0);
+
+  _HW_DEVICEIO_LOCK();
+  device->busy = false;
+  pthread_cond_broadcast(&_hw_deviceio_idle);
+  _HW_DEVICEIO_UNLOCK();
+  callback(device, transferred, userdata);
+  return NULL;
+}
+
+// Starts one, on a thread of its own, unless one is already running
+static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx,
+                                    size_t rx, hw_deviceio_callback_t callback,
+                                    void *userdata) {
+  _HW_DEVICEIO_LOCK();
+  if (device->busy) {
+    _HW_DEVICEIO_UNLOCK();
+    return false;
+  }
+  device->busy = true;
+  device->data = data;
+  device->tx = tx;
+  device->rx = rx;
+  device->callback = callback;
+  device->userdata = userdata;
+  _HW_DEVICEIO_UNLOCK();
+
+  pthread_t thread;
+  pthread_attr_t attr;
+  bool started = pthread_attr_init(&attr) == 0 &&
+                 pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) == 0 &&
+                 pthread_create(&thread, &attr, _hw_deviceio_worker, device) == 0;
+  pthread_attr_destroy(&attr);
+  if (!started) {
+    _HW_DEVICEIO_LOCK();
+    device->busy = false;
+    pthread_cond_broadcast(&_hw_deviceio_idle);
+    _HW_DEVICEIO_UNLOCK();
+  }
+  return started;
+}
+#else
+// On a Pico, a backend's own xfr_async waits for itself
+static inline void _hw_deviceio_wait(hw_deviceio_t *device) { (void)device; }
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
@@ -116,6 +196,7 @@ void hw_deviceio_deinit(hw_deviceio_t *device) {
   if (!_hw_deviceio_valid(device)) {
     return;
   }
+  _hw_deviceio_wait(device);
   if (device->ops->deinit != NULL) {
     device->ops->deinit(device);
   }
@@ -131,11 +212,20 @@ void hw_deviceio_deinit(hw_deviceio_t *device) {
 
 bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                            hw_deviceio_callback_t callback, void *userdata) {
-  if (!_hw_deviceio_valid(device) || device->ops->xfr_async == NULL ||
-      (tx == 0 && rx == 0) || data == NULL || callback == NULL) {
+  if (!_hw_deviceio_valid(device) || (tx == 0 && rx == 0) || data == NULL ||
+      callback == NULL) {
     return false;
   }
-  return device->ops->xfr_async(device, data, tx, rx, callback, userdata);
+  if (device->ops->xfr_async != NULL) {
+    return device->ops->xfr_async(device, data, tx, rx, callback, userdata);
+  }
+#ifndef SYSTEM_NAME_PICO
+  // On a host, any backend with a blocking xfr, on a thread
+  if (device->ops->xfr != NULL) {
+    return _hw_deviceio_xfr_thread(device, data, tx, rx, callback, userdata);
+  }
+#endif
+  return false;
 }
 
 size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
@@ -143,6 +233,7 @@ size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
   if (!_hw_deviceio_valid(device) || device->ops->xfr == NULL) {
     return 0;
   }
+  _hw_deviceio_wait(device);
   return device->ops->xfr(device, data, tx, rx, timeout_ms);
 }
 
@@ -151,6 +242,7 @@ size_t hw_deviceio_read_reg(hw_deviceio_t *device, uint8_t reg, void *data,
   if (!_hw_deviceio_valid(device) || device->ops->read_reg == NULL) {
     return 0;
   }
+  _hw_deviceio_wait(device);
   return device->ops->read_reg(device, reg, data, len, timeout_ms);
 }
 
@@ -160,5 +252,6 @@ size_t hw_deviceio_write_reg(hw_deviceio_t *device, uint8_t reg,
   if (!_hw_deviceio_valid(device) || device->ops->write_reg == NULL) {
     return 0;
   }
+  _hw_deviceio_wait(device);
   return device->ops->write_reg(device, reg, data, len, timeout_ms);
 }
