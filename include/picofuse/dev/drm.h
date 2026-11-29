@@ -36,8 +36,10 @@
  * @param device The device, or `NULL` for "/dev/dri/card0".
  * @param rotation Degrees the picture's turned clockwise on the screen - 0, 90,
  * 180 or 270 - such as for a screen which is mounted upside down. 90 and 270
- * swap its width and height. A touchscreen on it is turned the same way with
- * hid_register_evdev()'s config.
+ * swap its width and height. A touchscreen on it has a rotation of its own,
+ * with hid_register_evdev()'s config, which needn't be the same, as its axes
+ * may run its own way: on a Raspberry Pi's DSI display turned 180, the
+ * touchscreen's points are the picture's already.
  * @return A display handle for the device's first connected display, at its
  * preferred mode, whose size, turned, is the bitmap's in a draw callback.
  * `NULL` if there's none, it can't be opened or used, the rotation's another,

@@ -386,9 +386,11 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
  * @ingroup HID
  */
 typedef struct {
-  uint16_t rotation; ///< Degrees its display's picture is turned clockwise - 0,
-                     ///< 90, 180 or 270 - as dev_drm_init() takes it, so
-                     ///< points are the picture's
+  uint16_t rotation; ///< Degrees its points are turned clockwise - 0, 90, 180
+                     ///< or 270 - so they're its display's picture's, as
+                     ///< dev_drm_init() turns it. It's the touchscreen's own,
+                     ///< which needn't be the display's, as its axes may run
+                     ///< another way
   uint16_t width;    ///< The touchscreen's width, in its own points, or 0 for
                      ///< what the device reports
   uint16_t height;   ///< Its height, or 0 for what the device reports
