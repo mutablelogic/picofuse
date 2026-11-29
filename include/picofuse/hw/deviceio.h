@@ -14,6 +14,7 @@
  * works unchanged regardless of which bus actually carries it.
  */
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -34,7 +35,7 @@
  * every hw_deviceio_t, for a backend's own private per-device state.
  */
 #ifndef HW_DEVICEIO_CONTEXT_SIZE
-#define HW_DEVICEIO_CONTEXT_SIZE 32
+#define HW_DEVICEIO_CONTEXT_SIZE 64
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -118,6 +119,45 @@ hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device);
  */
 size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                        uint32_t timeout_ms);
+
+/**
+ * @brief Called once a transfer started by hw_deviceio_xfr_async() has
+ * finished.
+ * @ingroup DeviceIO
+ * @param device Device handle.
+ * @param transferred The number of bytes transferred, or `0` on failure.
+ * @param userdata As passed to hw_deviceio_xfr_async().
+ *
+ * On a Pico, it's called from the DMA's interrupt, so it has to return
+ * straight away, without blocking, printing or allocating: set a flag, or
+ * start the next transfer. The device can be used again from it.
+ */
+typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred,
+                                       void *userdata);
+
+/**
+ * @brief Start a transfer which runs in the background, and return straight
+ * away.
+ * @ingroup DeviceIO
+ * @param device Device handle.
+ * @param data Buffer used for transmitted and received bytes, which has to stay
+ * valid, and isn't changed while it's sent, until @p callback is called.
+ * @param tx Number of bytes to transmit from `data`.
+ * @param rx Number of bytes to receive into `data + tx`.
+ * @param callback Called once it's finished, which is how the caller knows it
+ * has.
+ * @param userdata Passed to @p callback.
+ * @retval true The transfer has started, and @p callback will be called.
+ * @retval false It hasn't: the device can't transfer in the background, a
+ * transfer is already running on it, there's nothing to transfer, or no
+ * callback. Use hw_deviceio_xfr() instead.
+ *
+ * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. The
+ * bus is the device's until it's finished: the device's other methods wait for
+ * it, as does hw_deviceio_deinit().
+ */
+bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
+                           hw_deviceio_callback_t callback, void *userdata);
 
 /**
  * @brief Read bytes from a register on a device.

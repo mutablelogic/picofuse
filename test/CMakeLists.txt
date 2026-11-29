@@ -782,6 +782,16 @@ picofuse_test(pix_002
 	LIBRARIES picofuse-pix
 )
 
+# SPI by DMA on a Pico, blocking and in the background, with the SPI block's
+# own loopback - see hw_032/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(hw_032
+		hw_032/main.c
+		LIBRARIES picofuse-hw
+	)
+	target_link_libraries(hw_032 PRIVATE hardware_spi_headers)
+endif()
+
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
 # NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
 # cleanly if none is available, as on a Mac, or on Linux without root, see
