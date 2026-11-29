@@ -276,16 +276,46 @@ static void _dev_sdl_unlock(pix_display_t *display) {
   SDL_RenderPresent(ctx->renderer);
 }
 
+// Marks every SDL display whose window has an ID as changed all over, or every
+// SDL display for an ID of 0, from the events of the queue they share
+static void _dev_sdl_invalidate(Uint32 window_id) {
+  for (size_t i = 0; i < PIX_DISPLAY_POOL_CAPACITY; i++) {
+    pix_display_t *display = &_pix_display_pool[i];
+    if (display->ops != &_dev_sdl_ops) {
+      continue;
+    }
+    _dev_sdl_ctx_t *ctx = _pix_display_context(display);
+    if (ctx->window != NULL &&
+        (window_id == 0 || SDL_GetWindowID(ctx->window) == window_id)) {
+      pix_display_invalidate_all(display);
+    }
+  }
+}
+
 /**
- * @brief Poll an SDL display for events and determine if it needs a redraw.
+ * @brief Poll SDL's events, for every SDL display, and report this one ready.
  * @param display The display to poll.
- * @return `true` if the display should be redrawn, `false` otherwise.
+ * @return `true`, as pix_poll() decides whether it's changed.
+ *
+ * SDL's event queue is shared, so its events are for whichever display's
+ * window they say. A window which was hidden or covered and is shown again is
+ * redrawn all over, as is every display when SDL has lost what its textures
+ * held.
  */
 static bool _dev_sdl_poll(pix_display_t *display) {
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     sys_debugf("sdl", "_dev_sdl_poll: SDL event received (type=%u)",
                (unsigned)event.type);
+    if (event.type == SDL_WINDOWEVENT &&
+        (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
+         event.window.event == SDL_WINDOWEVENT_SHOWN ||
+         event.window.event == SDL_WINDOWEVENT_RESTORED)) {
+      _dev_sdl_invalidate(event.window.windowID);
+    } else if (event.type == SDL_RENDER_TARGETS_RESET ||
+               event.type == SDL_RENDER_DEVICE_RESET) {
+      _dev_sdl_invalidate(0);
+    }
   }
 
   // Always ready: pix_poll() decides whether it's changed, and how often

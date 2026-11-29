@@ -77,10 +77,15 @@ bool pix_poll(void) {
     return false;
   }
 
-  // Only the winner's `ts` advances - see pix_display_t::ts's own doc.
-  candidate->ts = sys_timestamp_ms();
-  candidate->drawn = true;
-  _pix_display_draw(candidate);
+  // Only the winner's `ts` advances, and only once it's drawn, so one whose
+  // backend couldn't be locked is tried again next time, without waiting for
+  // its interval - see pix_display_t::ts's own doc
+  uint64_t now = sys_timestamp_ms();
+  bool drawn = _pix_display_draw(candidate);
+  if (drawn) {
+    candidate->ts = now;
+    candidate->drawn = true;
+  }
   sys_atomic_set(&candidate->polling, 0);
-  return true;
+  return drawn;
 }

@@ -220,16 +220,17 @@ void _pix_display_free(pix_display_t *display);
  *
  * Only if a draw callback is registered (see `pix_display_set_callback()`)
  * and `ops->lock()`/`ops->unlock()` are both implemented and `ops->lock()`
- * actually returns a bitmap, runs the callback and unlocks - a silent no-op
- * otherwise. Doesn't call `ops->poll()` or touch `ts` itself - poll.c's own
- * `pix_poll()` already did both, for every allocated display, before
- * picking @p display as the one due display worth actually drawing this
- * round (see `pix_display_t::ts`'s own doc). Not public API, and not
- * safety-checked against @p display going invalid concurrently - the
- * caller must already hold it claimed (see `pix_display_t::polling`).
+ * actually returns a bitmap, runs the callback and unlocks - a no-op
+ * otherwise, when a failed lock leaves the area changed. Doesn't call
+ * `ops->poll()` or touch `ts` itself - poll.c's own `pix_poll()` polls every
+ * display first, and stamps `ts` once this has drawn (see
+ * `pix_display_t::ts`'s own doc). Not public API, and not safety-checked
+ * against @p display going invalid concurrently - the caller must already
+ * hold it claimed (see `pix_display_t::polling`).
  * @param display The display to draw. Must be valid and due.
+ * @return `true` if the callback ran.
  */
-void _pix_display_draw(pix_display_t *display);
+bool _pix_display_draw(pix_display_t *display);
 
 /**
  * @brief Whether a display is due a redraw, once its backend is ready: it has
