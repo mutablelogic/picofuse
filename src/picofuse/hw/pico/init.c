@@ -74,18 +74,3 @@ void hw_poll(void) {
   _hw_led_poll();
   _hw_watchdog_poll();
 }
-
-///////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS
-
-/**
- * @brief picofuse-app's own app_main() uses this to decide whether
- * app_flag_multicore should be allowed.
- */
-bool _hw_requires_single_core(void) {
-#if PICO_CYW43_SUPPORTED && PICO_CYW43_ARCH_POLL
-  return true;
-#else
-  return false;
-#endif
-}

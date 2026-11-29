@@ -13,11 +13,6 @@ underlying hardware. There are a variety of modules which define the abstraction
 block-beta
   columns 5
 
-  block:top:5
-    columns 1
-    app["<b>app</b><br/>Application"]
-  end
-
   net["<b>net</b><br/>Network"] fs["<b>fs</b><br/>Filesystem"] pix["<b>pix</b><br/>Graphics"] wav["<b>wav</b><br/>Audio"] hid["<b>hid</b><br/>Input devices"]
 
   block:middle:5
@@ -44,7 +39,6 @@ block-beta
 * `net`: [Network stack for TCP/IP communication.](https://mutablelogic.github.io/picofuse/group__Network.html)
 * `wav`: Audio library for playing and recording sound.
 * `hid`: [Human Interface Device library for handling input events from keyboards, buttons and mice, plus sensor readings.](https://mutablelogic.github.io/picofuse/group__HID.html)
-* `app`: [Application framework for event-driven programming.](https://mutablelogic.github.io/picofuse/group__Application.html)
 
 A standalone, per-board "picofuse"
 installation is built, together with its headers and `pkg-config` metadata,
@@ -59,22 +53,22 @@ installed under a plain directory prefix (e.g. `/opt/picofuse`).
 
 You can then build a real `.elf` for that board using nothing but CMake, `pkg-config`
 and the compiler toolchain, via the `picofuse_executable()` helper installed
-alongside the prefix (see [`examples/helloworld`](examples/helloworld)):
+alongside the prefix:
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
-project(helloworld C)
+project(myapp C)
 
 include(/opt/picofuse/cmake/picofuse_executable.cmake)
 
 picofuse_executable(
-    NAME helloworld
-    LIBRARIES picofuse-app picofuse-hw picofuse-hid
-    SOURCES helloworld.c
+    NAME myapp
+    LIBRARIES picofuse-sys picofuse-hw picofuse-hid
+    SOURCES main.c
 )
 ```
 
-Then build the example:
+Then build it:
 
 ```sh
 # Host
@@ -233,9 +227,11 @@ to write a test, and `testrunner`'s own flags.
 
 ## Examples
 
-Example applications are available in the [`examples`](examples) folder
-(currently `blink` and `helloworld`), showing how to build a real
-application against an installed prefix.
+Small C examples are in the [`examples`](examples) folder: `blink`,
+`echo/client`, `flags`, `pitft` and `stdin`. For applications, see
+picofuse-objc, whose Application framework runs the system, hardware and
+run loop for a program, and whose examples are built against an installed
+prefix.
 
 ## Documentation
 
