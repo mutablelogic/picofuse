@@ -759,6 +759,15 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_sdl_init() in a window, where SDL2 is installed - skips without it, see
+# dev_sdl/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(dev_sdl
+		dev_sdl/main.c
+		LIBRARIES picofuse-dev picofuse-pix
+	)
+endif()
+
 # pix_poll() redraws a display only when it's changed, its interval has
 # passed and its backend is ready, with the area which changed - see
 # pix_001/main.c
