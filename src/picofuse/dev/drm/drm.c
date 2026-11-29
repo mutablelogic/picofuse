@@ -58,6 +58,7 @@ typedef struct {
   uint32_t count_saved_connectors;
 
   _dev_drm_buf_t buf[2];
+  uint16_t rotation;    // degrees the picture's turned clockwise on the screen
   int front;            // the buffer on screen
   bool flip_pending;    // flipped to the other, until the flip has finished
   bool present_pending; // the other is ready, but couldn't be flipped to yet
@@ -429,6 +430,40 @@ static pix_bitmap_t *_dev_drm_lock(pix_display_t *display) {
   return &display->bitmap;
 }
 
+// Copies an area of the bitmap into a buffer, turned as it's shown: a point
+// (x, y) of the bitmap is at (W-1-y, x) on a screen W wide and H high at 90,
+// (W-1-x, H-1-y) at 180, and (y, H-1-x) at 270
+static void _dev_drm_copy(_dev_drm_t *drm, _dev_drm_buf_t *buf, pix_point_t origin,
+                          pix_size_t size) {
+  uint32_t w = drm->mode.hdisplay, h = drm->mode.vdisplay;
+  for (uint16_t dy = 0; dy < size.h; dy++) {
+    uint32_t y = (uint32_t)(origin.y + dy);
+    const uint8_t *in = drm->shadow + (size_t)y * drm->shadow_stride + (size_t)origin.x * 4;
+    if (drm->rotation == 0) {
+      memcpy(buf->pixels + (size_t)y * buf->pitch + (size_t)origin.x * 4, in, (size_t)size.w * 4);
+      continue;
+    }
+    for (uint16_t dx = 0; dx < size.w; dx++, in += 4) {
+      uint32_t x = (uint32_t)(origin.x + dx), px, py;
+      switch (drm->rotation) {
+      case 90:
+        px = w - 1 - y;
+        py = x;
+        break;
+      case 180:
+        px = w - 1 - x;
+        py = h - 1 - y;
+        break;
+      default: // 270
+        px = y;
+        py = h - 1 - x;
+        break;
+      }
+      memcpy(buf->pixels + (size_t)py * buf->pitch + (size_t)px * 4, in, 4);
+    }
+  }
+}
+
 // Copies what was drawn, and what the buffer missed last time, into the buffer
 // which isn't on screen, and flips to it
 static void _dev_drm_unlock(pix_display_t *display) {
@@ -442,12 +477,7 @@ static void _dev_drm_unlock(pix_display_t *display) {
   pix_point_t origin = drm->missed_origin;
   pix_size_t size = drm->missed_size;
   _dev_drm_union(&origin, &size, display->drawn_origin, display->drawn_size);
-  for (uint16_t y = 0; y < size.h; y++) {
-    size_t row = (size_t)(origin.y + y);
-    memcpy(buf->pixels + row * buf->pitch + (size_t)origin.x * 4,
-           drm->shadow + row * drm->shadow_stride + (size_t)origin.x * 4,
-           (size_t)size.w * 4);
-  }
+  _dev_drm_copy(drm, buf, origin, size);
 
   // That buffer has everything, and the one on screen lacks what was drawn
   drm->missed_size = (pix_size_t){0};
@@ -482,14 +512,18 @@ static void _dev_drm_deinit(pix_display_t *display) {
 // LIFECYCLE
 
 // See dev/drm.h for the public doc.
-pix_display_t *dev_drm_init(const char *device) {
+pix_display_t *dev_drm_init(const char *device, uint16_t rotation) {
   if (device == NULL) {
     device = DEV_DRM_DEFAULT_DEVICE;
+  }
+  if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
+    return NULL;
   }
   _dev_drm_t *drm = sys_calloc(1, sizeof(_dev_drm_t));
   if (drm == NULL) {
     return NULL;
   }
+  drm->rotation = rotation;
   drm->fd = open(device, O_RDWR | O_CLOEXEC);
   if (drm->fd < 0) {
     sys_debugf("drm", "dev_drm_init: can't open %s: %s", device, strerror(errno));
@@ -511,8 +545,12 @@ pix_display_t *dev_drm_init(const char *device) {
   drm->have_saved = _dev_drm_ioctl(drm->fd, DRM_IOCTL_MODE_GETCRTC, &drm->saved) == 0 &&
                     drm->saved.mode_valid != 0 && _dev_drm_save_connectors(drm);
 
-  // The buffers, and the bitmap which is drawn into, which are all black
+  // The buffers, and the bitmap which is drawn into, which are all black, and
+  // which is the screen's size turned
   pix_size_t size = {.w = drm->mode.hdisplay, .h = drm->mode.vdisplay};
+  if (rotation == 90 || rotation == 270) {
+    size = (pix_size_t){.w = size.h, .h = size.w};
+  }
   drm->shadow_stride = (size_t)size.w * 4;
   drm->shadow = sys_calloc((size_t)size.h, drm->shadow_stride);
   if (drm->shadow == NULL || !_dev_drm_buf_init(drm, &drm->buf[0]) ||

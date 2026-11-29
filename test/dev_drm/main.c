@@ -52,13 +52,24 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
 }
 
 test_main_sys(0) {
-  test_assert(dev_drm_init("/dev/nothing") == NULL);
+  test_assert(dev_drm_init("/dev/nothing", 0) == NULL);
+  test_assert(dev_drm_init(NULL, 45) == NULL);
 
-  pix_display_t *display = dev_drm_init(NULL);
+  pix_display_t *display = dev_drm_init(NULL, 0);
   if (display == NULL) {
     sys_printf("[dev_drm] no DRM device with a connected display, skipping\n");
     return;
   }
+
+  // Turned a quarter, it's as high as it was wide
+  pix_size_t screen = pix_display_size(display);
+  pix_display_deinit(display);
+  display = dev_drm_init(NULL, 90);
+  test_assert(display != NULL);
+  test_assert(pix_display_size(display).w == screen.h && pix_display_size(display).h == screen.w);
+  pix_display_deinit(display);
+  display = dev_drm_init(NULL, 0);
+  test_assert(display != NULL);
   pix_display_set_callback(display, _draw, NULL);
 
   // The first draw is the whole display
