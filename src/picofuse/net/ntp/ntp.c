@@ -1,5 +1,6 @@
 #include "private.h"
 #include "../dns/private.h"
+#include "../private.h"
 #include <string.h>
 
 // Seconds between the NTP epoch (1900-01-01) and the Unix epoch (1970-01-01)
@@ -16,9 +17,9 @@
 
 static struct net_ntp_t _net_ntp_singleton = {0};
 
-// 1 while the handle's claimed: net_ntp_init() claims it with a compare and
-// swap, so two threads can't both have it, and net_ntp_deinit() releases it last
-static sys_atomic_t _net_ntp_claimed = {0};
+// While the handle's claimed: net_ntp_init() claims it under the net module's
+// lock, so two threads can't both have it, and net_ntp_deinit() releases it last
+static bool _net_ntp_claimed = false;
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -48,8 +49,11 @@ hid_device_t *_net_ntp_device(void) {
 
 net_ntp_t *net_ntp_init(const net_addr_t *addr, uint16_t port,
                         uint32_t timeout_ms) {
-  uint32_t unclaimed = 0;
-  if (!sys_atomic_compare_swap(&_net_ntp_claimed, &unclaimed, 1)) {
+  _net_sync_shared_lock();
+  bool claimed = _net_ntp_claimed;
+  _net_ntp_claimed = true;
+  _net_sync_shared_unlock();
+  if (claimed) {
     return NULL;
   }
   // A HID device still registered for the last stays this one's, with its
@@ -104,7 +108,9 @@ void net_ntp_deinit(net_ntp_t *ntp) {
   }
   ntp->host[0] = '\0';
   ntp->active = false;
-  sys_atomic_set(&_net_ntp_claimed, 0);
+  _net_sync_shared_lock();
+  _net_ntp_claimed = false;
+  _net_sync_shared_unlock();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
