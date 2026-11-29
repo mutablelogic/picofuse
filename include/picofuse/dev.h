@@ -27,7 +27,7 @@
 /**
  * @defgroup Display Display
  * @ingroup Device
- * @brief Display controller drivers (ILI9341).
+ * @brief Display controller drivers (ILI9341, ST7789, UC8151).
  */
 
 #pragma once
@@ -35,6 +35,9 @@
 #include "dev/drm.h"
 #include "dev/ft6236.h"
 #include "dev/ili9341.h"
+#include "dev/pimoroni/inkypack.h"
+#include "dev/pimoroni/picodisplay.h"
 #include "dev/sdl.h"
 #include "dev/st7789.h"
 #include "dev/stmpe610.h"
+#include "dev/uc8151.h"

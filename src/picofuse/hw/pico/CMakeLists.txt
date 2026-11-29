@@ -41,6 +41,7 @@ picofuse_library(
         ../led/blink.c
         ../led/gpio.c
         ../led/pwm.c
+        ../led/rgb.c
         led_wifi.c
         led_default.c
         led_neopixel.c

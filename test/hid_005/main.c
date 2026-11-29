@@ -6,10 +6,9 @@
 // hid_register_gpio_input(): NULL on a platform with no GPIO hardware at
 // all (Darwin's stub backend - hw_gpio_count() reports 0, same guard as
 // test/hw_001), and a full register/handle/userdata/deregister round trip
-// on a platform that does have one. This only exercises the raw
-// input mode - not hid_register_gpio_pullup()/_pulldown(), which share
-// the same internal _hid_register_gpio_mode() path, or edge delivery
-// itself, which needs a real driven pin to observe.
+// on a platform that does have one, and hid_register_gpio_pullup()/
+// _pulldown()'s modes, inverted or not. Edge delivery itself needs a real
+// driven pin to observe.
 test_main_hw(0) {
   uint8_t bank = 0;
   uint8_t pin = 0;
@@ -57,6 +56,18 @@ test_main_hw(0) {
 
   test_assert(hid_deregister(instance, device));
   test_assert(!hid_device_info(device, NULL, NULL, NULL, NULL));
+
+  // Pulled up or down, either way round, on the same pin in turn
+  for (int invert = 0; invert < 2; invert++) {
+    device = hid_register_gpio_pullup(instance, bank, pin, KEYCODE_A, invert, NULL);
+    test_assert(device != NULL);
+    test_assert(hw_gpio_get_mode((hw_gpio_t *)hid_device_handle(device)) == hw_gpio_pullup);
+    test_assert(hid_deregister(instance, device));
+    device = hid_register_gpio_pulldown(instance, bank, pin, KEYCODE_A, invert, NULL);
+    test_assert(device != NULL);
+    test_assert(hw_gpio_get_mode((hw_gpio_t *)hid_device_handle(device)) == hw_gpio_pulldown);
+    test_assert(hid_deregister(instance, device));
+  }
 
   hid_deinit(instance);
   sys_event_queue_deinit(queue);

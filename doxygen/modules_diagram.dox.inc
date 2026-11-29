@@ -55,6 +55,9 @@ digraph modules {
   ILI9341     [label="ILI9341",                  URL="\ref ILI9341"];
   ST7789      [label="ST7789",                   URL="\ref ST7789"];
   DRM         [label="DRM",                      URL="\ref DRM"];
+  UC8151      [label="UC8151",                   URL="\ref UC8151"];
+  InkyPack    [label="Inky Pack",                URL="\ref InkyPack"];
+  PicoDisplay [label="Pico Display Pack",        URL="\ref PicoDisplay"];
   SDL         [label="SDL",                      URL="\ref SDL"];
   Pixels      [label="Pixels",                    URL="\ref Pixel"];
   PixelDisplay [label="Display",                 URL="\ref PixelDisplay"];
@@ -115,6 +118,9 @@ digraph modules {
   Display -> ILI9341;
   Display -> ST7789;
   Display -> DRM;
+  Display -> UC8151;
+  Display -> InkyPack;
+  Display -> PicoDisplay;
   Display -> SDL;
   Pixels -> PixelDisplay;
   Pixels -> PixelBitmap;

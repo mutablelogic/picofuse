@@ -196,14 +196,14 @@ hid_device_t *hid_register_gpio_input(hid_t *instance, uint8_t bank,
 
 hid_device_t *hid_register_gpio_pullup(hid_t *instance, uint8_t bank,
                                        uint8_t pin, uint16_t keycode,
-                                       void *userdata) {
+                                       bool invert, void *userdata) {
   return _hid_register_gpio_mode(instance, bank, pin, keycode, hw_gpio_pullup,
-                                 false, userdata);
+                                 invert, userdata);
 }
 
 hid_device_t *hid_register_gpio_pulldown(hid_t *instance, uint8_t bank,
                                          uint8_t pin, uint16_t keycode,
-                                         void *userdata) {
+                                         bool invert, void *userdata) {
   return _hid_register_gpio_mode(instance, bank, pin, keycode,
-                                 hw_gpio_pulldown, false, userdata);
+                                 hw_gpio_pulldown, invert, userdata);
 }

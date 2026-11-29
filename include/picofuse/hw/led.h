@@ -158,6 +158,25 @@ hw_led_t *hw_led_init_wifi(void);
 hw_led_t *hw_led_init_pwm(hw_pwm_t *pwm);
 
 /**
+ * @brief Initialize an RGB LED on three PWM outputs.
+ * @ingroup LED
+ * @param red PWM handle for the red channel.
+ * @param green PWM handle for the green channel.
+ * @param blue PWM handle for the blue channel.
+ * @param invert `false` if a channel's lit by a high output, as for an LED
+ * whose common pin is its cathode, or `true` if it's lit by a low one, as for
+ * a common anode, such as a Pimoroni Pico Display Pack's.
+ *
+ * The PWM handles are borrowed, as hw_led_init_pwm()'s is, so have to outlive
+ * the LED and are deinitialized by the caller. It's one LED, index 0, with a
+ * color, as a NeoPixel: hw_led_set() turns it on white or off,
+ * hw_led_set_color() sets its color, whose alpha is its brightness, and
+ * hw_led_set_brightness() sets that alone. It starts off.
+ * @return LED handle, or `NULL` when a handle is `NULL`, or two are the same.
+ */
+hw_led_t *hw_led_init_rgb(hw_pwm_t *red, hw_pwm_t *green, hw_pwm_t *blue, bool invert);
+
+/**
  * @brief Initialize an LED from a platform-specific device path or name.
  * @ingroup LED
  * @param name LED identifier, e.g. `"led0"` for `/sys/class/leds/led0` on
@@ -269,8 +288,8 @@ bool hw_led_set_brightness(hw_led_t *led, uint8_t index, float percent);
  * color-capable backend (NeoPixel), or the LED type supports neither
  * real color nor the @ref hw_led_set_brightness fallback.
  *
- * Only @ref hw_led_type_neopixel has a real color concept - every other
- * LED type falls back to @ref hw_led_set_brightness, deriving a
+ * Only a NeoPixel and an RGB LED (see hw_led_init_rgb()) have a real color
+ * concept - every other LED type falls back to @ref hw_led_set_brightness, deriving a
  * brightness percentage from @p color's perceived luma
  * (0.2*R + 0.7*G + 0.1*B, weighted for how much brighter green reads to
  * the eye than red or blue at the same channel value) scaled by alpha.
