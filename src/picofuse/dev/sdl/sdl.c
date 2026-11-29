@@ -1,4 +1,5 @@
 #include "../../pix/private.h"
+#include "private.h"
 #include <SDL.h>
 #include <picofuse/dev/sdl.h>
 #include <picofuse/sys.h>
@@ -292,20 +293,18 @@ static void _dev_sdl_invalidate(Uint32 window_id) {
   }
 }
 
-/**
- * @brief Poll SDL's events, for every SDL display, and report this one ready.
- * @param display The display to poll.
- * @return `true`, as pix_poll() decides whether it's changed.
- *
- * SDL's event queue is shared, so its events are for whichever display's
- * window they say. A window which was hidden or covered and is shown again is
- * redrawn all over, as is every display when SDL has lost what its textures
- * held.
- */
-static bool _dev_sdl_poll(pix_display_t *display) {
+// SDL's events, which are shared by every SDL display and HID device: a
+// window which was hidden or covered and is shown again is redrawn all over,
+// as is every display when SDL has lost what its textures held, and the rest
+// go to the HID device, if there's one. From pix_poll() and hid_poll(), on
+// the thread SDL was started on.
+void _dev_sdl_pump(void) {
+  if (sys_atomic_get(&_dev_sdl_retain) == 0) {
+    return; // SDL isn't started
+  }
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
-    sys_debugf("sdl", "_dev_sdl_poll: SDL event received (type=%u)",
+    sys_debugf("sdl", "_dev_sdl_pump: SDL event received (type=%u)",
                (unsigned)event.type);
     if (event.type == SDL_WINDOWEVENT &&
         (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
@@ -315,8 +314,19 @@ static bool _dev_sdl_poll(pix_display_t *display) {
     } else if (event.type == SDL_RENDER_TARGETS_RESET ||
                event.type == SDL_RENDER_DEVICE_RESET) {
       _dev_sdl_invalidate(0);
+    } else {
+      _dev_sdl_hid_event(&event);
     }
   }
+}
+
+/**
+ * @brief Poll SDL's events, for every SDL display, and report this one ready.
+ * @param display The display to poll.
+ * @return `true`, as pix_poll() decides whether it's changed.
+ */
+static bool _dev_sdl_poll(pix_display_t *display) {
+  _dev_sdl_pump();
 
   // Always ready: pix_poll() decides whether it's changed, and how often
   (void)display;
