@@ -9,9 +9,12 @@
 // dev_sdl_register_hid(): SDL's events, pushed onto its queue as if they'd
 // come from a hidden window, as HID events - Shift and A, A repeating, the
 // left mouse button pressed, dragged and released, moving without it, and
-// quitting. Skips without a display to open a window on.
+// quitting. Then more keys than HID has room for at once, which all arrive,
+// Caps Lock held, which toggles once, and windows closed, which quit once the
+// display's is. Skips without a display to open a window on.
 
-#define EVENTS 16
+#define EVENTS 64
+#define FLOOD 40
 
 static hid_event_t *_events[EVENTS];
 static int _count = 0;
@@ -46,6 +49,42 @@ static void _motion(Uint32 state, Sint32 x, Sint32 y) {
 static hid_keycode_t _keycode(int i) {
   test_assert(i < _count && _events[i]->type == hid_event_type_keycode);
   return _events[i]->data.keycode;
+}
+
+// Polls, and takes what HID queued, until there are as many as expected, or
+// a second has passed
+static void _collect(hid_t *hid, sys_event_queue_t *queue, int expected) {
+  uint64_t start = sys_timestamp_ms();
+  while (_count < expected && sys_timestamp_ms() - start < 1000) {
+    hid_poll(hid);
+    pix_poll();
+    sys_event_t event;
+    while (_count < EVENTS && (event = sys_event_queue_try_pop(queue)) != NULL) {
+      test_assert(hid_event_owned(hid, event));
+      hid_event_type_t type = ((hid_event_t *)event)->type;
+      if (type == hid_event_type_keycode || type == hid_event_type_touch ||
+          type == hid_event_type_signal) {
+        _events[_count++] = event;
+      } else {
+        hid_event_free(event);
+      }
+    }
+    sys_sleep_ms(5);
+  }
+}
+
+static void _free_events(void) {
+  for (int i = 0; i < _count; i++) {
+    hid_event_free(_events[i]);
+  }
+  _count = 0;
+}
+
+static void _close(Uint32 window_id) {
+  SDL_Event event = {.type = SDL_WINDOWEVENT};
+  event.window.event = SDL_WINDOWEVENT_CLOSE;
+  event.window.windowID = window_id;
+  _push(event);
 }
 
 static hid_touch_t _touch(int i) {
@@ -89,23 +128,7 @@ test_main_hw(0) {
   _push(quit);
 
   // Read when HID polls it, or the display does
-  uint64_t start = sys_timestamp_ms();
-  while (_count < 9 && sys_timestamp_ms() - start < 1000) {
-    hid_poll(hid);
-    pix_poll();
-    sys_event_t event;
-    while (_count < EVENTS && (event = sys_event_queue_try_pop(queue)) != NULL) {
-      test_assert(hid_event_owned(hid, event));
-      if (((hid_event_t *)event)->type == hid_event_type_keycode ||
-          ((hid_event_t *)event)->type == hid_event_type_touch ||
-          ((hid_event_t *)event)->type == hid_event_type_signal) {
-        _events[_count++] = event;
-      } else {
-        hid_event_free(event);
-      }
-    }
-    sys_sleep_ms(5);
-  }
+  _collect(hid, queue, 9);
   sys_printf("[dev_sdl_hid] %d events\n", _count);
   test_assert(_count == 9);
 
@@ -131,9 +154,72 @@ test_main_hw(0) {
   test_assert(_events[8]->data.signal.signal == sys_env_signal_quit);
   test_assert(_events[8]->device == device);
 
-  for (int i = 0; i < _count; i++) {
-    hid_event_free(_events[i]);
+  _free_events();
+
+  // More keys than HID has events for at once: those it has no room for wait in
+  // SDL's queue, and all of them arrive, in order, as the first are freed
+  for (int i = 0; i < FLOOD / 2; i++) {
+    _key(SDL_KEYDOWN, SDL_SCANCODE_B, 0);
+    _key(SDL_KEYUP, SDL_SCANCODE_B, 0);
   }
+  int received = 0;
+  uint64_t start = sys_timestamp_ms();
+  while (received < FLOOD && sys_timestamp_ms() - start < 2000) {
+    _collect(hid, queue, 1);
+    for (int i = 0; i < _count; i++) {
+      test_assert(_keycode(i).keycode == KEYCODE_B);
+      test_assert((_keycode(i).state & (received % 2 == 0 ? hid_state_on : hid_state_off)) != 0);
+      received++;
+    }
+    _free_events();
+  }
+  sys_printf("[dev_sdl_hid] %d of %d keys\n", received, FLOOD);
+  test_assert(received == FLOOD);
+
+  // Caps Lock held toggles it once, however often it repeats
+  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 0);
+  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 1);
+  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 1);
+  _key(SDL_KEYUP, SDL_SCANCODE_CAPSLOCK, 0);
+  _key(SDL_KEYDOWN, SDL_SCANCODE_A, 0);
+  _collect(hid, queue, 3);
+  test_assert(_count == 3);
+  test_assert(_keycode(0).keycode == KEYCODE_CAPSLOCK && (_keycode(0).state & hid_state_on));
+  test_assert(_keycode(1).keycode == KEYCODE_CAPSLOCK && (_keycode(1).state & hid_state_off));
+  test_assert(_keycode(2).keycode == KEYCODE_A && (_keycode(2).state & hid_state_caps_lock));
+  _free_events();
+
+  // Two windows, the display's shown and another of SDL's own: closing the other
+  // only hides it, while the display's is shown, and closing the display's is a
+  // quit, and SDL's own quit after it isn't another. (pix has one display by
+  // default, so the other isn't one.)
+  SDL_Window *other = SDL_CreateWindow("other", 0, 0, 16, 16, SDL_WINDOW_HIDDEN);
+  test_assert(other != NULL);
+  Uint32 ours = 0;
+  for (Uint32 id = 1; id < 16 && ours == 0; id++) {
+    SDL_Window *window = SDL_GetWindowFromID(id);
+    if (window != NULL && window != other) {
+      ours = id;
+    }
+  }
+  test_assert(ours != 0);
+  SDL_ShowWindow(SDL_GetWindowFromID(ours));
+  SDL_PumpEvents();
+  _collect(hid, queue, 0);
+  _free_events();
+  _close(SDL_GetWindowID(other));
+  _collect(hid, queue, 1);
+  test_assert(_count == 0);
+  test_assert((SDL_GetWindowFlags(SDL_GetWindowFromID(ours)) & SDL_WINDOW_HIDDEN) == 0);
+  _close(ours);
+  _push(quit);
+  _collect(hid, queue, 2);
+  test_assert(_count == 1 && _events[0]->type == hid_event_type_signal);
+  test_assert(_events[0]->data.signal.signal == sys_env_signal_quit);
+  test_assert((SDL_GetWindowFlags(SDL_GetWindowFromID(ours)) & SDL_WINDOW_HIDDEN) != 0);
+  _free_events();
+  SDL_DestroyWindow(other);
+
   pix_display_deinit(display);
   hid_deinit(hid);
   sys_event_queue_deinit(queue);

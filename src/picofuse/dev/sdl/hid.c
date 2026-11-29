@@ -23,6 +23,10 @@
 // The HID device, while there's one
 static _Atomic(hid_device_t *) _dev_sdl_hid = NULL;
 
+// A quit's been reported for the last window closing, so SDL's own, which
+// follows it when there was only one, isn't
+static bool _dev_sdl_quitting = false;
+
 // SDL's scancodes, which are USB HID usages, as picofuse's keycodes
 static const struct {
   SDL_Scancode scancode;
@@ -166,47 +170,72 @@ static pix_point_t _dev_sdl_point(Sint32 x, Sint32 y) {
   return (pix_point_t){.x = (int16_t)x, .y = (int16_t)y};
 }
 
-// A key pressed, held, or released, the left mouse button pressed, moved or
-// released, or quitting, as the device's event. Other events, such as the
-// other buttons, aren't reported.
-void _dev_sdl_hid_event(const SDL_Event *event) {
+// Whether a key toggles a lock, which a repeat mustn't toggle again
+static bool _dev_sdl_lock_key(uint16_t keycode) {
+  return keycode == KEYCODE_CAPSLOCK || keycode == KEYCODE_NUMLOCK ||
+         keycode == KEYCODE_SCROLLLOCK;
+}
+
+bool _dev_sdl_hid_active(void) { return atomic_load(&_dev_sdl_hid) != NULL; }
+
+bool _dev_sdl_hid_quit(void) {
   hid_device_t *device = atomic_load(&_dev_sdl_hid);
   if (device == NULL) {
-    return;
+    return true;
+  }
+  if (!hid_event_queue_signal(device, sys_env_signal_quit)) {
+    return false;
+  }
+  _dev_sdl_quitting = true;
+  return true;
+}
+
+void _dev_sdl_hid_shown(void) { _dev_sdl_quitting = false; }
+
+// A key pressed, held, or released, the left mouse button pressed, moved or
+// released, or quitting, as the device's event, or false if it couldn't be
+// queued. Other events, such as the other buttons, aren't reported.
+bool _dev_sdl_hid_event(const SDL_Event *event) {
+  hid_device_t *device = atomic_load(&_dev_sdl_hid);
+  if (device == NULL) {
+    return true;
   }
   switch (event->type) {
   case SDL_KEYDOWN:
   case SDL_KEYUP: {
     uint16_t keycode = _dev_sdl_keycode(event->key.keysym.scancode);
-    if (keycode == KEYCODE_NONE) {
-      break;
+    if (keycode == KEYCODE_NONE || (event->key.repeat != 0 && _dev_sdl_lock_key(keycode))) {
+      return true;
     }
     hid_state_t state = event->type == SDL_KEYDOWN ? hid_state_on : hid_state_off;
     if (event->key.repeat != 0) {
       state |= hid_state_repeat;
     }
-    hid_event_queue_keycode(device, state, keycode);
-    break;
+    return hid_event_queue_keycode(device, state, keycode);
   }
   case SDL_MOUSEBUTTONDOWN:
   case SDL_MOUSEBUTTONUP:
-    if (event->button.button == SDL_BUTTON_LEFT) {
-      hid_event_queue_touch(device,
-                            event->type == SDL_MOUSEBUTTONDOWN ? hid_state_on : hid_state_off,
-                            _dev_sdl_point(event->button.x, event->button.y), 0, 0);
+    if (event->button.button != SDL_BUTTON_LEFT) {
+      return true;
     }
-    break;
+    return hid_event_queue_touch(device,
+                                 event->type == SDL_MOUSEBUTTONDOWN ? hid_state_on : hid_state_off,
+                                 _dev_sdl_point(event->button.x, event->button.y), 0, 0);
   case SDL_MOUSEMOTION:
-    if ((event->motion.state & SDL_BUTTON_LMASK) != 0) {
-      hid_event_queue_touch(device, hid_state_repeat,
-                            _dev_sdl_point(event->motion.x, event->motion.y), 0, 0);
+    if ((event->motion.state & SDL_BUTTON_LMASK) == 0) {
+      return true;
     }
-    break;
+    return hid_event_queue_touch(device, hid_state_repeat,
+                                 _dev_sdl_point(event->motion.x, event->motion.y), 0, 0);
   case SDL_QUIT:
-    hid_event_queue_signal(device, sys_env_signal_quit);
-    break;
+    // Reported already, if it's for closing the last window
+    if (_dev_sdl_quitting) {
+      _dev_sdl_quitting = false;
+      return true;
+    }
+    return hid_event_queue_signal(device, sys_env_signal_quit);
   default:
-    break;
+    return true;
   }
 }
 
