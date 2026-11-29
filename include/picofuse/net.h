@@ -49,6 +49,7 @@
  * @endcode
  */
 #pragma once
+#include "net/dns.h"
 #include "net/mqtt.h"
 #include "net/net.h"
 #include "net/ntp.h"

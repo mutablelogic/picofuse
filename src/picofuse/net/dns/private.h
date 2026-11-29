@@ -1,0 +1,87 @@
+#pragma once
+#include <picofuse/hid.h>
+#include <picofuse/net.h>
+#include <picofuse/sys.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// The largest message over UDP, without EDNS
+#define NET_DNS_MESSAGE_SIZE 512
+
+// Tries per lookup, each to the next server
+#define NET_DNS_TRIES 3
+
+// The longest a cached answer's kept, whatever its TTL
+#define NET_DNS_MAX_TTL_S (24u * 60u * 60u)
+
+///////////////////////////////////////////////////////////////////////////////
+// WIRE FORMAT
+
+// A query for name, of qtype (1 for A, 28 for AAAA), with an id, into buf.
+// Returns its size, or 0 if the name won't do or buf's too small.
+size_t _net_dns_query(uint8_t *buf, size_t size, uint16_t xid, const char *name,
+                      uint16_t qtype);
+
+// What a reply says
+typedef enum {
+  _net_dns_reply_ignore = 0, // not this query's: another's id or question
+  _net_dns_reply_done,       // addresses, and their least TTL
+  _net_dns_reply_notfound,   // NXDOMAIN, or no address of qtype
+  _net_dns_reply_failed,     // another error, or a reply which won't parse
+} _net_dns_reply_t;
+
+// Reads a reply to the query with xid for name, of qtype: the addresses of
+// qtype for name, through any CNAMEs, up to max of them, and their least TTL
+_net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
+                                const char *name, uint16_t qtype,
+                                net_addr_t *addrs, uint8_t max, uint8_t *count,
+                                uint32_t *ttl);
+
+///////////////////////////////////////////////////////////////////////////////
+// SERVERS
+
+// The system's servers, up to max of them: DHCP's on a Pico, or
+// /etc/resolv.conf's
+size_t _net_dns_system_servers(net_addr_t *addrs, size_t max);
+
+///////////////////////////////////////////////////////////////////////////////
+// RESOLVER
+
+typedef struct {
+  uint32_t id; // 0 when it's free
+  net_dns_status_t status;
+  char name[NET_DNS_MAX_NAME + 1];
+  net_addr_family_t family;
+  net_addr_t servers[NET_DNS_MAX_SERVERS];
+  size_t nservers;
+  unsigned tries;
+  uint16_t xid;
+  sys_iostream_t *conn;
+  uint64_t sent_ms;
+  net_dns_result_t result;
+} _net_dns_lookup_t;
+
+typedef struct {
+  char name[NET_DNS_MAX_NAME + 1]; // empty when it's free
+  net_addr_family_t family;
+  uint8_t count;
+  net_addr_t addrs[NET_DNS_MAX_ADDRS];
+  uint64_t expires_ms;
+} _net_dns_entry_t;
+
+struct net_dns_t {
+  bool active;
+  uint32_t timeout_ms;
+  uint32_t ids;
+  net_addr_t servers[NET_DNS_MAX_SERVERS];
+  bool set[NET_DNS_MAX_SERVERS];
+  _net_dns_lookup_t lookups[NET_DNS_MAX_LOOKUPS];
+  _net_dns_entry_t cache[NET_DNS_CACHE_SIZE];
+  hid_device_t *device;
+};
+
+// Moves every lookup on, without waiting
+void _net_dns_poll(net_dns_t *dns);
+
+// The HID device registered for it, or NULL
+hid_device_t *_net_dns_device(void);

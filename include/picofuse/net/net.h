@@ -99,6 +99,17 @@ net_addr_t net_addr_v6_any(void);
  */
 size_t net_addr_to_string(const net_addr_t *addr, char *buf, size_t buf_size);
 
+/**
+ * @brief Parse an address written as one: IPv4's dotted quad, or IPv6's
+ * colon-separated groups, with at most one "::", and maybe a dotted quad last.
+ * @ingroup Network
+ * @param str The text.
+ * @param addr Set to the address.
+ * @retval true It's an address.
+ * @retval false It isn't, or either is NULL.
+ */
+bool net_addr_parse(const char *str, net_addr_t *addr);
+
 /** @} */
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -1,0 +1,377 @@
+#include "private.h"
+#include <string.h>
+
+// How long a lookup waits, across its tries, when net_dns_init() is given 0
+#define NET_DNS_DEFAULT_TIMEOUT_MS 3000
+
+// The shortest a try waits
+#define NET_DNS_MIN_TRY_MS 200
+
+// How often net_dns_resolve() checks
+#define NET_DNS_POLL_MS 10
+
+#define DNS_TYPE_A 1
+#define DNS_TYPE_AAAA 28
+
+///////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+static struct net_dns_t _net_dns_singleton = {0};
+
+// One reply at a time is read, and parsed at once
+static uint8_t _net_dns_message[NET_DNS_MESSAGE_SIZE];
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+static bool _net_dns_valid(const net_dns_t *dns) {
+  return dns != NULL && dns == &_net_dns_singleton && dns->active;
+}
+
+hid_device_t *_net_dns_device(void) { return _net_dns_singleton.device; }
+
+static uint16_t _net_dns_qtype(net_addr_family_t family) {
+  return family == net_addr_family_v6 ? DNS_TYPE_AAAA : DNS_TYPE_A;
+}
+
+static bool _net_dns_same(const char *a, const char *b) {
+  for (; *a != '\0' && *b != '\0'; a++, b++) {
+    char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
+    char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b - 'A' + 'a') : *b;
+    if (ca != cb) {
+      return false;
+    }
+  }
+  return *a == *b;
+}
+
+static _net_dns_lookup_t *_net_dns_find(net_dns_t *dns, uint32_t id) {
+  for (size_t i = 0; id != 0 && i < NET_DNS_MAX_LOOKUPS; i++) {
+    if (dns->lookups[i].id == id) {
+      return &dns->lookups[i];
+    }
+  }
+  return NULL;
+}
+
+static void _net_dns_close(_net_dns_lookup_t *lookup) {
+  if (lookup->conn != NULL) {
+    sys_iostream_close(lookup->conn);
+    lookup->conn = NULL;
+  }
+}
+
+static void _net_dns_end(_net_dns_lookup_t *lookup, net_dns_status_t status) {
+  _net_dns_close(lookup);
+  lookup->status = status;
+  lookup->result.status = status;
+  if (status != net_dns_status_done) {
+    lookup->result.count = 0;
+  }
+}
+
+// A name cached, and not expired, which it removes once it is
+static _net_dns_entry_t *_net_dns_cached(net_dns_t *dns, const char *name,
+                                         net_addr_family_t family) {
+  uint64_t now = sys_timestamp_ms();
+  for (size_t i = 0; i < NET_DNS_CACHE_SIZE; i++) {
+    _net_dns_entry_t *entry = &dns->cache[i];
+    if (entry->name[0] == '\0') {
+      continue;
+    }
+    if (now >= entry->expires_ms) {
+      entry->name[0] = '\0';
+    } else if (entry->family == family && _net_dns_same(entry->name, name)) {
+      return entry;
+    }
+  }
+  return NULL;
+}
+
+// Into a free entry, or else the one which expires first
+static void _net_dns_cache(net_dns_t *dns, const _net_dns_lookup_t *lookup,
+                           uint32_t ttl) {
+  if (ttl == 0 || lookup->result.count == 0) {
+    return;
+  }
+  ttl = ttl < NET_DNS_MAX_TTL_S ? ttl : NET_DNS_MAX_TTL_S;
+  _net_dns_entry_t *entry = &dns->cache[0];
+  for (size_t i = 0; i < NET_DNS_CACHE_SIZE; i++) {
+    if (dns->cache[i].name[0] == '\0') {
+      entry = &dns->cache[i];
+      break;
+    }
+    if (dns->cache[i].expires_ms < entry->expires_ms) {
+      entry = &dns->cache[i];
+    }
+  }
+  memcpy(entry->name, lookup->name, sizeof(entry->name));
+  entry->family = lookup->family;
+  entry->count = lookup->result.count;
+  memcpy(entry->addrs, lookup->result.addrs, sizeof(entry->addrs));
+  entry->expires_ms = sys_timestamp_ms() + (uint64_t)ttl * 1000u;
+}
+
+// The next try, to the next server, with a new id and port
+static void _net_dns_send(net_dns_t *dns, _net_dns_lookup_t *lookup) {
+  _net_dns_close(lookup);
+  while (lookup->tries < NET_DNS_TRIES) {
+    const net_addr_t *server = &lookup->servers[lookup->tries % lookup->nservers];
+    lookup->tries++;
+    lookup->xid = (uint16_t)sys_random_uint32();
+    size_t size = _net_dns_query(_net_dns_message, sizeof(_net_dns_message),
+                                 lookup->xid, lookup->name,
+                                 _net_dns_qtype(lookup->family));
+    lookup->conn = net_open(net_proto_udp, server, NET_DNS_PORT, dns->timeout_ms);
+    if (lookup->conn != NULL &&
+        sys_iostream_write(lookup->conn, (char *)_net_dns_message, size) == size) {
+      lookup->sent_ms = sys_timestamp_ms();
+      return;
+    }
+    sys_debugf("net", "dns: couldn't send to a server");
+    _net_dns_close(lookup);
+  }
+  _net_dns_end(lookup, net_dns_status_failed);
+}
+
+// Replies arrived, without waiting for more: other queries' are ignored
+static void _net_dns_receive(net_dns_t *dns, _net_dns_lookup_t *lookup) {
+  for (;;) {
+    size_t len = sys_iostream_read(lookup->conn, (char *)_net_dns_message,
+                                   sizeof(_net_dns_message));
+    if (len == 0) {
+      return;
+    }
+    uint32_t ttl = 0;
+    switch (_net_dns_parse(_net_dns_message, len, lookup->xid, lookup->name,
+                           _net_dns_qtype(lookup->family), lookup->result.addrs,
+                           NET_DNS_MAX_ADDRS, &lookup->result.count, &ttl)) {
+    case _net_dns_reply_ignore:
+      continue;
+    case _net_dns_reply_done:
+      _net_dns_end(lookup, net_dns_status_done);
+      _net_dns_cache(dns, lookup, ttl);
+      return;
+    case _net_dns_reply_notfound:
+      _net_dns_end(lookup, net_dns_status_notfound);
+      return;
+    case _net_dns_reply_failed:
+      // Another server may do better
+      if (lookup->tries < NET_DNS_TRIES) {
+        _net_dns_send(dns, lookup);
+      } else {
+        _net_dns_end(lookup, net_dns_status_failed);
+      }
+      return;
+    }
+  }
+}
+
+// Each try waits its share of the timeout
+static uint32_t _net_dns_try_ms(const net_dns_t *dns) {
+  uint32_t ms = dns->timeout_ms / NET_DNS_TRIES;
+  return ms > NET_DNS_MIN_TRY_MS ? ms : NET_DNS_MIN_TRY_MS;
+}
+
+void _net_dns_poll(net_dns_t *dns) {
+  if (!_net_dns_valid(dns)) {
+    return;
+  }
+  for (size_t i = 0; i < NET_DNS_MAX_LOOKUPS; i++) {
+    _net_dns_lookup_t *lookup = &dns->lookups[i];
+    if (lookup->id == 0 || lookup->status != net_dns_status_pending) {
+      continue;
+    }
+    _net_dns_receive(dns, lookup);
+    if (lookup->status == net_dns_status_pending &&
+        sys_timestamp_ms() - lookup->sent_ms >= _net_dns_try_ms(dns)) {
+      if (lookup->tries < NET_DNS_TRIES) {
+        _net_dns_send(dns, lookup);
+      } else {
+        _net_dns_end(lookup, net_dns_status_timeout);
+      }
+    }
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// LIFECYCLE
+
+net_dns_t *net_dns_init(uint32_t timeout_ms) {
+  net_dns_t *dns = &_net_dns_singleton;
+  if (dns->active) {
+    return NULL;
+  }
+  // A HID device still registered for the last stays this one's
+  hid_device_t *device = dns->device;
+  *dns = (struct net_dns_t){0};
+  dns->device = device;
+  dns->timeout_ms = timeout_ms != 0 ? timeout_ms : NET_DNS_DEFAULT_TIMEOUT_MS;
+  dns->active = true;
+  return dns;
+}
+
+void net_dns_deinit(net_dns_t *dns) {
+  if (!_net_dns_valid(dns)) {
+    return;
+  }
+  for (size_t i = 0; i < NET_DNS_MAX_LOOKUPS; i++) {
+    _net_dns_close(&dns->lookups[i]);
+    dns->lookups[i].id = 0;
+  }
+  memset(dns->cache, 0, sizeof(dns->cache));
+  dns->active = false;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// METHODS
+
+bool net_dns_set_server(net_dns_t *dns, size_t index, const net_addr_t *addr) {
+  if (!_net_dns_valid(dns) || index >= NET_DNS_MAX_SERVERS) {
+    return false;
+  }
+  dns->set[index] = addr != NULL;
+  if (addr != NULL) {
+    dns->servers[index] = *addr;
+  }
+  return true;
+}
+
+size_t net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
+  if (!_net_dns_valid(dns)) {
+    return 0;
+  }
+  net_addr_t servers[NET_DNS_MAX_SERVERS];
+  size_t n = 0;
+  for (size_t i = 0; i < NET_DNS_MAX_SERVERS; i++) {
+    if (dns->set[i]) {
+      servers[n++] = dns->servers[i];
+    }
+  }
+  if (n == 0) {
+    n = _net_dns_system_servers(servers, NET_DNS_MAX_SERVERS);
+  }
+  for (size_t i = 0; addrs != NULL && i < n && i < count; i++) {
+    addrs[i] = servers[i];
+  }
+  return n;
+}
+
+uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
+                        net_addr_family_t family) {
+  if (!_net_dns_valid(dns) || name == NULL || name[0] == '\0' ||
+      strlen(name) > NET_DNS_MAX_NAME + 1 ||
+      (family != net_addr_family_v4 && family != net_addr_family_v6)) {
+    return 0;
+  }
+  _net_dns_lookup_t *lookup = NULL;
+  for (size_t i = 0; i < NET_DNS_MAX_LOOKUPS && lookup == NULL; i++) {
+    if (dns->lookups[i].id == 0) {
+      lookup = &dns->lookups[i];
+    }
+  }
+  if (lookup == NULL) {
+    return 0;
+  }
+
+  *lookup = (_net_dns_lookup_t){0};
+  strcpy(lookup->name, name);
+  size_t len = strlen(lookup->name);
+  if (lookup->name[len - 1] == '.') {
+    lookup->name[len - 1] = '\0'; // the root's implied
+  }
+  lookup->family = family;
+  dns->ids = dns->ids == UINT32_MAX ? 1 : dns->ids + 1;
+  lookup->id = dns->ids;
+  lookup->result.id = lookup->id;
+  lookup->status = net_dns_status_pending;
+
+  // An address, localhost, or a cached name, has its answer now
+  net_addr_t addr;
+  if (net_addr_parse(lookup->name, &addr) ||
+      (_net_dns_same(lookup->name, "localhost") &&
+       net_addr_parse(family == net_addr_family_v6 ? "::1" : "127.0.0.1", &addr))) {
+    if (addr.family == family) {
+      lookup->result.addrs[0] = addr;
+      lookup->result.count = 1;
+      _net_dns_end(lookup, net_dns_status_done);
+    } else {
+      _net_dns_end(lookup, net_dns_status_notfound);
+    }
+    return lookup->id;
+  }
+  _net_dns_entry_t *entry = _net_dns_cached(dns, lookup->name, family);
+  if (entry != NULL) {
+    lookup->result.count = entry->count;
+    memcpy(lookup->result.addrs, entry->addrs, sizeof(entry->addrs));
+    _net_dns_end(lookup, net_dns_status_done);
+    return lookup->id;
+  }
+
+  // A name which won't make a query has no answer
+  if (_net_dns_query(_net_dns_message, sizeof(_net_dns_message), 0,
+                     lookup->name, _net_dns_qtype(family)) == 0) {
+    lookup->id = 0;
+    return 0;
+  }
+  lookup->nservers = net_dns_servers(dns, lookup->servers, NET_DNS_MAX_SERVERS);
+  if (lookup->nservers == 0) {
+    sys_debugf("net", "dns: no servers");
+    _net_dns_end(lookup, net_dns_status_failed);
+    return lookup->id;
+  }
+  _net_dns_send(dns, lookup);
+  return lookup->id;
+}
+
+net_dns_status_t net_dns_response(net_dns_t *dns, uint32_t id,
+                                  net_dns_result_t *result) {
+  if (!_net_dns_valid(dns)) {
+    return net_dns_status_idle;
+  }
+  _net_dns_poll(dns);
+  _net_dns_lookup_t *lookup = _net_dns_find(dns, id);
+  if (lookup == NULL) {
+    return net_dns_status_idle;
+  }
+  net_dns_status_t status = lookup->status;
+  if (status != net_dns_status_pending) {
+    if (result != NULL) {
+      *result = lookup->result;
+    }
+    lookup->id = 0; // reported once
+  }
+  return status;
+}
+
+void net_dns_cancel(net_dns_t *dns, uint32_t id) {
+  if (!_net_dns_valid(dns)) {
+    return;
+  }
+  _net_dns_lookup_t *lookup = _net_dns_find(dns, id);
+  if (lookup != NULL) {
+    _net_dns_close(lookup);
+    lookup->id = 0;
+  }
+}
+
+bool net_dns_resolve(net_dns_t *dns, const char *name, net_addr_family_t family,
+                     net_addr_t *addr) {
+  if (addr == NULL) {
+    return false;
+  }
+  uint32_t id = net_dns_lookup(dns, name, family);
+  if (id == 0) {
+    return false;
+  }
+  net_dns_result_t result;
+  net_dns_status_t status;
+  while ((status = net_dns_response(dns, id, &result)) == net_dns_status_pending) {
+    sys_sleep_ms(NET_DNS_POLL_MS);
+  }
+  if (status != net_dns_status_done || result.count == 0) {
+    return false;
+  }
+  *addr = result.addrs[0];
+  return true;
+}
