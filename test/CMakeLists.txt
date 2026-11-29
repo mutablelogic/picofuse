@@ -812,6 +812,21 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_sdl_register_hid(): SDL's keys, mouse and quitting as HID events, where
+# SDL2 is installed - skips without a display, see dev_sdl_hid/main.c
+if(NOT DEFINED PICO_BOARD)
+	find_package(PkgConfig QUIET)
+	if(PkgConfig_FOUND)
+		pkg_check_modules(TEST_SDL2 QUIET IMPORTED_TARGET sdl2)
+	endif()
+	if(TEST_SDL2_FOUND)
+		picofuse_test(dev_sdl_hid
+			dev_sdl_hid/main.c
+			LIBRARIES picofuse-dev picofuse-hid picofuse-pix PkgConfig::TEST_SDL2
+		)
+	endif()
+endif()
+
 # pix_poll() redraws a display only when it's changed, its interval has
 # passed and its backend is ready, with the area which changed - see
 # pix_001/main.c
