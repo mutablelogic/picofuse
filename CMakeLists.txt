@@ -24,7 +24,9 @@ endif()
 
 project(picofuse C CXX ASM)
 
-option(PICOFUSE_WIFI "Enable real Wi-Fi networking backends" OFF)
+# Wi-Fi, on a board which has it: its header sets PICO_CYW43_SUPPORTED, which every
+# use of this needs too, so it's on by default, and does nothing elsewhere
+option(PICOFUSE_WIFI "Enable Wi-Fi on boards with a CYW43" ON)
 option(PICOFUSE_USB "Enable USB support" OFF)
 option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, without PICOFUSE_USB" ON)
 set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 5000 CACHE STRING
