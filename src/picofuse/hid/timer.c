@@ -49,6 +49,7 @@ static void _hid_timer_callback(sys_timer_t *timer) {
 
   hid_device_t *device = NULL;
   bool repeating = false;
+  bool pending = false;
   void *userdata = NULL;
 
   _HID_LOCK();
@@ -60,12 +61,21 @@ static void _hid_timer_callback(sys_timer_t *timer) {
       device = candidate;
       repeating = candidate->timer_repeating;
       userdata = candidate->userdata;
+      // A repeating timer's tick is skipped while its last is still to be
+      // handled, so a consumer slower than it doesn't fill the event pool
+      // and the queue with its ticks, leaving no room for anything else, a
+      // signal say, which would then be lost - ticks it misses merge into
+      // the one which is waiting
+      pending = repeating && candidate->timer_pending;
+      if (repeating && !pending) {
+        candidate->timer_pending = true;
+      }
       break;
     }
   }
   _HID_UNLOCK();
 
-  if (device == NULL) {
+  if (device == NULL || pending) {
     return;
   }
 
@@ -95,8 +105,12 @@ static void _hid_timer_callback(sys_timer_t *timer) {
   if (event != NULL) {
     event->device = device;
     event->data.timer.userdata = userdata;
-    _hid_event_push(event);
-  } else if (!repeating) {
+    _hid_event_push(event); // which frees it, clearing timer_pending, if it fails
+  } else if (repeating) {
+    _HID_LOCK();
+    device->timer_pending = false;
+    _HID_UNLOCK();
+  } else {
     // No event slot was available to ever carry the deferred deregister
     // above through to hid_event_free() - deregister directly instead, or
     // this already-expired one-shot device would sit in the pool forever
@@ -136,6 +150,7 @@ hid_device_t *hid_register_timer(hid_t *instance, uint32_t id,
   memcpy(device->context, &timer, sizeof(timer));
   device->timer_repeating = repeating;
   device->timer_remove_after_event = false;
+  device->timer_pending = false;
   _HID_UNLOCK();
 
   // Started only now that context/timer_repeating/timer_remove_after_event

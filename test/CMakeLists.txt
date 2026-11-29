@@ -1240,6 +1240,13 @@ picofuse_test(hid_014
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
+# A repeating timer's ticks are skipped while its last is pending - see
+# hid_015/main.c
+picofuse_test(hid_015
+	hid_015/main.c
+	LIBRARIES picofuse-hw picofuse-hid
+)
+
 # net_addr_v4()/_v4_any()/_v6()/_v6_any()/_to_string() - pure logic, no
 # sockets, so this runs (and is expected to fully pass) on every platform.
 picofuse_test(net_001

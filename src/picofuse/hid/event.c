@@ -338,11 +338,14 @@ void hid_event_free(hid_event_t *event) {
   if (event != NULL && event->type == hid_event_type_timer && event->device != NULL) {
     _HID_LOCK();
     if (event->device->type != hid_type_none &&
-        event->device->generation == event->generation &&
-        event->device->timer_remove_after_event) {
-      device = event->device;
-      instance = device->instance;
-      device->timer_remove_after_event = false;
+        event->device->generation == event->generation) {
+      // A repeating timer's next tick can be queued now this one's handled
+      event->device->timer_pending = false;
+      if (event->device->timer_remove_after_event) {
+        device = event->device;
+        instance = device->instance;
+        device->timer_remove_after_event = false;
+      }
     }
     _HID_UNLOCK();
   }

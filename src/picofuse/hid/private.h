@@ -26,6 +26,9 @@ struct hid_device_t {
   uint64_t last_event_ms;
   bool timer_repeating;
   bool timer_remove_after_event;
+  // A repeating timer's event is in the queue, or being handled, so its next
+  // tick is skipped - see timer.c's _hid_timer_callback()
+  bool timer_pending;
 
   // GPIO state - see hid_register_gpio_input()/_pullup()/_pulldown() in
   // gpio.c. When true, a falling edge reports hid_state_on and a rising
