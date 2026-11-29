@@ -17,9 +17,12 @@
 // Ubuntu, where NetworkManager runs wpa_supplicant and owns the radio.
 //
 // A thread of its own owns the bus, as sd-bus isn't thread-safe, and does what's
-// asked of it through a pipe, and polls the device's state, its last scan and its
-// access points: every RUN_MS while scanning or joining, and every IDLE_MS
-// otherwise, to see it connect or disconnect. Callbacks come from that thread.
+// asked of it through a pipe, and polls: a scan's time, a join's active
+// connection, and the device's state, every RUN_MS while scanning or joining,
+// and every IDLE_MS otherwise, to see it connect or disconnect. Callbacks come
+// from that thread: replacing or detaching the callback from another waits for
+// one which is running, and a handle deinitialized from one is released as the
+// thread ends.
 //
 // NetworkManager asks polkit whether a scan or a connection is allowed, which for
 // a program outside a desktop session, as a service, is usually only with a rule
@@ -38,12 +41,14 @@
 #define NM_DEVICE "org.freedesktop.NetworkManager.Device"
 #define NM_WIRELESS "org.freedesktop.NetworkManager.Device.Wireless"
 #define NM_AP "org.freedesktop.NetworkManager.AccessPoint"
+#define NM_ACTIVE "org.freedesktop.NetworkManager.Connection.Active"
+
+#define NM_ACTIVE_ACTIVATED 2u
+#define NM_ACTIVE_DEACTIVATED 4u
 
 #define NM_DEVICE_TYPE_WIFI 2u
-#define NM_STATE_DISCONNECTED 30u
 #define NM_STATE_PREPARE 40u
 #define NM_STATE_ACTIVATED 100u
-#define NM_STATE_FAILED 120u
 
 // Reasons a device failed, from NMDeviceStateReason
 #define NM_REASON_NO_SECRETS 7u
@@ -72,17 +77,21 @@ enum { REQUEST_NONE = 0, REQUEST_SCAN = 1, REQUEST_CONNECT = 2, REQUEST_DISCONNE
 
 struct hw_wifi_t {
   pthread_mutex_t lock; // guards everything below which the thread and callers share
+  pthread_cond_t idle;  // signalled as a callback returns
   pthread_t thread;
+  bool started;         // the thread's running
   int wake[2];          // a pipe, which a request or deinit writes to
   bool active;          // between a successful init and hw_wifi_deinit()
   bool stopping;
+  bool deferred;        // deinitialized from a callback, so released as the thread ends
 
   hw_wifi_callback_t callback;
   void *userdata;
+  unsigned callbacks; // callbacks running
 
   // What's asked, and the network and password to join
   unsigned requests;
-  bool scanning, connecting;
+  bool scanning, connecting, joined, cancel;
   hw_wifi_network_t join;
   char *password;
 
@@ -90,10 +99,9 @@ struct hw_wifi_t {
   sd_bus *bus;
   char *device;    // the device's object path
   char ifname[32]; // its interface, such as "wlan0"
+  char *joining;   // a join's active connection's object path, while it's joining
   int64_t scan_since;
   uint64_t scan_deadline;
-  uint32_t state;
-  bool joined;
   hw_wifi_network_t network; // the network it's joined
   uint64_t status_ts;
 };
@@ -102,7 +110,8 @@ struct hw_wifi_t {
 // GLOBALS
 
 // There's one radio, as on a Pico
-static struct hw_wifi_t _hw_wifi = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = {-1, -1}};
+static struct hw_wifi_t _hw_wifi = {
+    .lock = PTHREAD_MUTEX_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER, .wake = {-1, -1}};
 
 ///////////////////////////////////////////////////////////////////////////////
 // D-BUS
@@ -264,13 +273,28 @@ static bool _nm_find_device(hw_wifi_t *wifi, const char *ifname) {
 ///////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
+static void _nm_release(hw_wifi_t *wifi);
+
+// Whether it's the thread, which callbacks come from
+static bool _nm_on_thread(hw_wifi_t *wifi) {
+  return wifi->started && pthread_equal(pthread_self(), wifi->thread);
+}
+
+// Counted while it runs, so the callback isn't replaced or detached under it
 static void _nm_notify(hw_wifi_t *wifi, hw_wifi_event_t event, const hw_wifi_network_t *network) {
   pthread_mutex_lock(&wifi->lock);
   hw_wifi_callback_t callback = wifi->callback;
   void *userdata = wifi->userdata;
+  if (callback != NULL) {
+    wifi->callbacks++;
+  }
   pthread_mutex_unlock(&wifi->lock);
   if (callback != NULL) {
     callback(wifi, event, network, userdata);
+    pthread_mutex_lock(&wifi->lock);
+    wifi->callbacks--;
+    pthread_cond_broadcast(&wifi->idle);
+    pthread_mutex_unlock(&wifi->lock);
   }
 }
 
@@ -421,6 +445,26 @@ static void _nm_start_connect(hw_wifi_t *wifi) {
   if (r >= 0) {
     r = _nm_append_sv(m, "mode", "s", "infrastructure");
   }
+  // Its access point, where it's known, as others may share its name
+  static const uint8_t zero[6] = {0};
+  if (r >= 0 && memcmp(network.bssid, zero, sizeof(zero)) != 0) {
+    r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r >= 0) {
+      r = sd_bus_message_append(m, "s", "bssid");
+    }
+    if (r >= 0) {
+      r = sd_bus_message_open_container(m, 'v', "ay");
+    }
+    if (r >= 0) {
+      r = sd_bus_message_append_array(m, 'y', network.bssid, sizeof(network.bssid));
+    }
+    if (r >= 0) {
+      r = sd_bus_message_close_container(m);
+    }
+    if (r >= 0) {
+      r = sd_bus_message_close_container(m);
+    }
+  }
   if (r >= 0) {
     r = sd_bus_message_close_container(m);
   }
@@ -435,8 +479,12 @@ static void _nm_start_connect(hw_wifi_t *wifi) {
     if (r >= 0) {
       r = sd_bus_message_open_container(m, 'a', "{sv}");
     }
+    // WPA3 alone is SAE, and anything else with a password, WPA and WPA2's PSK
+    unsigned psk = hw_wifi_auth_wpa_tkip | hw_wifi_auth_wpa_aes | hw_wifi_auth_wpa2_tkip |
+                   hw_wifi_auth_wpa2_aes;
+    bool sae = (network.auth & hw_wifi_auth_wpa3_sae) && !(network.auth & psk);
     if (r >= 0) {
-      r = _nm_append_sv(m, "key-mgmt", "s", "wpa-psk");
+      r = _nm_append_sv(m, "key-mgmt", "s", sae ? "sae" : "wpa-psk");
     }
     if (r >= 0) {
       r = _nm_append_sv(m, "psk", "s", password);
@@ -471,6 +519,16 @@ static void _nm_start_connect(hw_wifi_t *wifi) {
     memset(password, 0, strlen(password));
     free(password);
   }
+  // The connection, and the active connection which follows it while it joins
+  const char *connection = NULL, *active = NULL;
+  if (r >= 0) {
+    r = sd_bus_message_read(reply, "oo", &connection, &active);
+  }
+  if (r >= 0) {
+    free(wifi->joining);
+    wifi->joining = strdup(active);
+    r = wifi->joining == NULL ? -ENOMEM : r;
+  }
   sd_bus_message_unref(m);
   sd_bus_message_unref(reply);
 
@@ -500,54 +558,91 @@ static void _nm_active_network(hw_wifi_t *wifi) {
   }
 }
 
-// What its state's become: joined, failed and why, or left
-static void _nm_check_state(hw_wifi_t *wifi) {
+// A join's end: its active connection activated, or deactivated, as it failed,
+// or was cancelled, or went, which is read from the device's reason
+static void _nm_check_join(hw_wifi_t *wifi) {
+  if (wifi->joining == NULL) {
+    return;
+  }
+  uint32_t state = 0;
+  bool exists = _nm_get_u32(wifi->bus, wifi->joining, NM_ACTIVE, "State", &state);
+  if (exists && state != NM_ACTIVE_ACTIVATED && state != NM_ACTIVE_DEACTIVATED) {
+    return;
+  }
+  free(wifi->joining);
+  wifi->joining = NULL;
+
+  if (exists && state == NM_ACTIVE_ACTIVATED) {
+    _nm_active_network(wifi);
+    pthread_mutex_lock(&wifi->lock);
+    wifi->connecting = false;
+    wifi->cancel = false;
+    wifi->joined = true;
+    pthread_mutex_unlock(&wifi->lock);
+    wifi->status_ts = sys_timestamp_ms();
+    _nm_notify(wifi, hw_wifi_event_connected, &wifi->network);
+    return;
+  }
+
+  sd_bus_error error = SD_BUS_ERROR_NULL;
+  sd_bus_message *reply = NULL;
+  uint32_t st = 0, reason = 0;
+  if (sd_bus_get_property(wifi->bus, NM_SERVICE, wifi->device, NM_DEVICE, "StateReason", &error,
+                          &reply, "(uu)") >= 0) {
+    sd_bus_message_read(reply, "(uu)", &st, &reason);
+  }
+  sd_bus_message_unref(reply);
+  sd_bus_error_free(&error);
+  pthread_mutex_lock(&wifi->lock);
+  bool cancelled = wifi->cancel;
+  wifi->connecting = false;
+  wifi->cancel = false;
+  wifi->joined = false;
+  pthread_mutex_unlock(&wifi->lock);
+  hw_wifi_event_t event = hw_wifi_event_error;
+  if (cancelled) {
+    event = hw_wifi_event_disconnected;
+  } else if (reason == NM_REASON_NO_SECRETS || reason == NM_REASON_SUPPLICANT_DISCONNECT ||
+             reason == NM_REASON_SUPPLICANT_CONFIG_FAILED ||
+             reason == NM_REASON_SUPPLICANT_TIMEOUT) {
+    event = hw_wifi_event_badauth;
+  } else if (reason == NM_REASON_SSID_NOT_FOUND) {
+    event = hw_wifi_event_notfound;
+  }
+  _nm_notify(wifi, event, cancelled ? NULL : &wifi->network);
+}
+
+// While it's not joining: connected, by it or anything else, or not, and its
+// status each STATUS_MS while it is
+static void _nm_check_device(hw_wifi_t *wifi) {
   uint32_t state = 0;
   if (!_nm_get_u32(wifi->bus, wifi->device, NM_DEVICE, "State", &state)) {
     return;
   }
   pthread_mutex_lock(&wifi->lock);
   bool connecting = wifi->connecting;
+  bool joined = wifi->joined;
   pthread_mutex_unlock(&wifi->lock);
-
-  if (state == NM_STATE_ACTIVATED && (!wifi->joined || connecting)) {
-    wifi->joined = true;
-    pthread_mutex_lock(&wifi->lock);
-    wifi->connecting = false;
-    pthread_mutex_unlock(&wifi->lock);
+  if (connecting) {
+    return;
+  }
+  if (state == NM_STATE_ACTIVATED && !joined) {
     _nm_active_network(wifi);
+    pthread_mutex_lock(&wifi->lock);
+    wifi->joined = true;
+    pthread_mutex_unlock(&wifi->lock);
     wifi->status_ts = sys_timestamp_ms();
     _nm_notify(wifi, hw_wifi_event_connected, &wifi->network);
-  } else if (state == NM_STATE_FAILED && connecting) {
-    sd_bus_error error = SD_BUS_ERROR_NULL;
-    sd_bus_message *reply = NULL;
-    uint32_t st = 0, reason = 0;
-    if (sd_bus_get_property(wifi->bus, NM_SERVICE, wifi->device, NM_DEVICE, "StateReason",
-                            &error, &reply, "(uu)") >= 0) {
-      sd_bus_message_read(reply, "(uu)", &st, &reason);
-    }
-    sd_bus_message_unref(reply);
-    sd_bus_error_free(&error);
+  } else if (state < NM_STATE_PREPARE && joined) {
     pthread_mutex_lock(&wifi->lock);
-    wifi->connecting = false;
-    pthread_mutex_unlock(&wifi->lock);
-    hw_wifi_event_t event = hw_wifi_event_error;
-    if (reason == NM_REASON_NO_SECRETS || reason == NM_REASON_SUPPLICANT_DISCONNECT ||
-        reason == NM_REASON_SUPPLICANT_CONFIG_FAILED || reason == NM_REASON_SUPPLICANT_TIMEOUT) {
-      event = hw_wifi_event_badauth;
-    } else if (reason == NM_REASON_SSID_NOT_FOUND) {
-      event = hw_wifi_event_notfound;
-    }
-    _nm_notify(wifi, event, &wifi->network);
-  } else if (state < NM_STATE_PREPARE && wifi->joined) {
     wifi->joined = false;
+    pthread_mutex_unlock(&wifi->lock);
     _nm_notify(wifi, hw_wifi_event_disconnected, NULL);
   } else if (state == NM_STATE_ACTIVATED && sys_timestamp_ms() - wifi->status_ts >= STATUS_MS) {
     wifi->status_ts = sys_timestamp_ms();
     _nm_active_network(wifi);
     _nm_notify(wifi, hw_wifi_event_status, &wifi->network);
   }
-  wifi->state = state;
 }
 
 static void *_nm_thread(void *arg) {
@@ -584,7 +679,8 @@ static void *_nm_thread(void *arg) {
     if (scanning && requests == REQUEST_NONE) {
       _nm_check_scan(wifi);
     }
-    _nm_check_state(wifi);
+    _nm_check_join(wifi);
+    _nm_check_device(wifi);
 
     // Until the next poll, or a request
     struct pollfd pfd = {.fd = wifi->wake[0], .events = POLLIN};
@@ -593,6 +689,16 @@ static void *_nm_thread(void *arg) {
       while (read(wifi->wake[0], buf, sizeof(buf)) > 0) {
       }
     }
+  }
+
+  // Deinitialized from a callback, which couldn't wait for the thread to end, so
+  // it's released here, and the thread's detached
+  pthread_mutex_lock(&wifi->lock);
+  bool deferred = wifi->deferred;
+  pthread_mutex_unlock(&wifi->lock);
+  if (deferred) {
+    _nm_release(wifi);
+    pthread_detach(pthread_self());
   }
   return NULL;
 }
@@ -611,6 +717,8 @@ static void _nm_close(hw_wifi_t *wifi) {
   wifi->bus = NULL;
   free(wifi->device);
   wifi->device = NULL;
+  free(wifi->joining);
+  wifi->joining = NULL;
   for (int i = 0; i < 2; i++) {
     if (wifi->wake[i] >= 0) {
       close(wifi->wake[i]);
@@ -633,8 +741,9 @@ hw_wifi_t *hw_wifi_init_device(const char *device) {
   wifi->userdata = NULL;
   wifi->requests = REQUEST_NONE;
   wifi->scanning = wifi->connecting = wifi->stopping = wifi->joined = false;
+  wifi->cancel = wifi->deferred = wifi->started = false;
+  wifi->callbacks = 0;
   wifi->password = NULL;
-  wifi->state = 0;
 
   bool ok = sd_bus_open_system(&wifi->bus) >= 0 && _nm_find_device(wifi, device) &&
             pipe(wifi->wake) == 0;
@@ -643,13 +752,11 @@ hw_wifi_t *hw_wifi_init_device(const char *device) {
       fcntl(wifi->wake[i], F_SETFL, fcntl(wifi->wake[i], F_GETFL) | O_NONBLOCK);
       fcntl(wifi->wake[i], F_SETFD, FD_CLOEXEC);
     }
-    // Whether it's joined a network already, which it reports as it starts
-    uint32_t state = 0;
-    if (_nm_get_u32(wifi->bus, wifi->device, NM_DEVICE, "State", &state) &&
-        state == NM_STATE_ACTIVATED) {
-      _nm_active_network(wifi);
-    }
+    // Whether it's joined a network already is reported as it starts
+    pthread_mutex_lock(&wifi->lock);
     ok = pthread_create(&wifi->thread, NULL, _nm_thread, wifi) == 0;
+    wifi->started = ok;
+    pthread_mutex_unlock(&wifi->lock);
   }
   if (!ok) {
     _nm_close(wifi);
@@ -678,6 +785,8 @@ hw_wifi_t *hw_wifi_init_accesspoint(const char *country_code, const char *ssid,
   return NULL;
 }
 
+// From another thread, it waits for a callback which is running, so the old one
+// isn't called once this returns; from a callback, it can't wait for itself
 void hw_wifi_set_callback(hw_wifi_t *wifi, hw_wifi_callback_t callback, void *userdata) {
   if (wifi == NULL) {
     return;
@@ -685,23 +794,16 @@ void hw_wifi_set_callback(hw_wifi_t *wifi, hw_wifi_callback_t callback, void *us
   pthread_mutex_lock(&wifi->lock);
   wifi->callback = callback;
   wifi->userdata = userdata;
+  if (!_nm_on_thread(wifi)) {
+    while (wifi->callbacks > 0) {
+      pthread_cond_wait(&wifi->idle, &wifi->lock);
+    }
+  }
   pthread_mutex_unlock(&wifi->lock);
 }
 
-void hw_wifi_deinit(hw_wifi_t *wifi) {
-  if (wifi == NULL) {
-    return;
-  }
-  pthread_mutex_lock(&wifi->lock);
-  if (!wifi->active) {
-    pthread_mutex_unlock(&wifi->lock);
-    return;
-  }
-  wifi->stopping = true;
-  wifi->callback = NULL;
-  pthread_mutex_unlock(&wifi->lock);
-  _nm_wake(wifi);
-  pthread_join(wifi->thread, NULL);
+// Its bus, device and pipe, and the password, and then it's not active
+static void _nm_release(hw_wifi_t *wifi) {
   _nm_close(wifi);
   pthread_mutex_lock(&wifi->lock);
   if (wifi->password != NULL) {
@@ -709,8 +811,33 @@ void hw_wifi_deinit(hw_wifi_t *wifi) {
     free(wifi->password);
     wifi->password = NULL;
   }
+  wifi->started = false;
+  wifi->deferred = false;
   wifi->active = false;
   pthread_mutex_unlock(&wifi->lock);
+}
+
+// From a callback, which runs on the thread, it can't wait for the thread to end,
+// so the thread releases it as it does
+void hw_wifi_deinit(hw_wifi_t *wifi) {
+  if (wifi == NULL) {
+    return;
+  }
+  pthread_mutex_lock(&wifi->lock);
+  if (!wifi->active || wifi->stopping) {
+    pthread_mutex_unlock(&wifi->lock);
+    return;
+  }
+  wifi->stopping = true;
+  wifi->callback = NULL;
+  bool deferred = _nm_on_thread(wifi);
+  wifi->deferred = deferred;
+  pthread_mutex_unlock(&wifi->lock);
+  _nm_wake(wifi);
+  if (!deferred) {
+    pthread_join(wifi->thread, NULL);
+    _nm_release(wifi);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -721,7 +848,7 @@ bool hw_wifi_scan(hw_wifi_t *wifi) {
     return false;
   }
   pthread_mutex_lock(&wifi->lock);
-  bool ok = wifi->active && !wifi->scanning && !wifi->connecting;
+  bool ok = wifi->active && !wifi->stopping && !wifi->scanning && !wifi->connecting;
   if (ok) {
     wifi->scanning = true;
     wifi->requests |= REQUEST_SCAN;
@@ -737,14 +864,23 @@ bool hw_wifi_connect(hw_wifi_t *wifi, const hw_wifi_network_t *network, const ch
   if (wifi == NULL || network == NULL || network->ssid[0] == '\0') {
     return false;
   }
+  // Open, WPA and WPA2 with a key, or WPA3, or unknown, as for a named network:
+  // not a network which is only WEP, or an enterprise one, which need settings
+  // this doesn't make
+  unsigned supported = hw_wifi_auth_open | hw_wifi_auth_wpa_tkip | hw_wifi_auth_wpa_aes |
+                       hw_wifi_auth_wpa2_tkip | hw_wifi_auth_wpa2_aes | hw_wifi_auth_wpa3_sae;
+  if (network->auth != 0 && !(network->auth & supported)) {
+    return false;
+  }
   char *copy = password == NULL ? NULL : strdup(password);
   if (password != NULL && copy == NULL) {
     return false;
   }
   pthread_mutex_lock(&wifi->lock);
-  bool ok = wifi->active && !wifi->scanning && !wifi->connecting;
+  bool ok = wifi->active && !wifi->stopping && !wifi->scanning && !wifi->connecting;
   if (ok) {
     wifi->connecting = true;
+    wifi->cancel = false;
     wifi->join = *network;
     wifi->password = copy;
     wifi->requests |= REQUEST_CONNECT;
@@ -762,9 +898,11 @@ bool hw_wifi_disconnect(hw_wifi_t *wifi) {
   if (wifi == NULL) {
     return false;
   }
+  // Only joined, or joining, which is then cancelled
   pthread_mutex_lock(&wifi->lock);
-  bool ok = wifi->active;
+  bool ok = wifi->active && !wifi->stopping && (wifi->joined || wifi->connecting);
   if (ok) {
+    wifi->cancel = wifi->connecting;
     wifi->requests |= REQUEST_DISCONNECT;
   }
   pthread_mutex_unlock(&wifi->lock);

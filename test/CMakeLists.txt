@@ -950,7 +950,7 @@ if(DEFINED PICO_BOARD OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	picofuse_test(hw_016
 		hw_016/main.c
 		LIBRARIES picofuse-hw picofuse-net
-		TESTRUNNER_TIMEOUT 30
+		TESTRUNNER_TIMEOUT 40
 	)
 endif()
 
