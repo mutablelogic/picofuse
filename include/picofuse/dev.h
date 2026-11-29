@@ -35,6 +35,7 @@
 #include "dev/drm.h"
 #include "dev/ft6236.h"
 #include "dev/ili9341.h"
+#include "dev/pimoroni/inkypack.h"
 #include "dev/sdl.h"
 #include "dev/st7789.h"
 #include "dev/stmpe610.h"
