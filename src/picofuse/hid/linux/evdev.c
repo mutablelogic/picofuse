@@ -49,6 +49,10 @@ typedef struct {
   int32_t pointer_x, pointer_y; // where its pointer is, within its size, as of
                                 // the last report
   int32_t next_x, next_y;  // and in the report being read
+  int32_t move_x, move_y;  // how far it moved in the report being read
+  uint16_t pointer_rotation; // how its movements are turned, for its picture
+  float pointer_speed;     // and how far it moves for each of them
+  float carry_x, carry_y;  // what's left over of a movement, at a speed
   bool pointer_down;       // its left button's pressed, as of the last report
   bool pointer_pressed;    // and in the report being read
   bool pointer_moved;      // its pointer moved in the report being read
@@ -199,23 +203,58 @@ static uint16_t _hid_evdev_range(int fd, unsigned int axis, int32_t *minimum) {
   return (uint16_t)(info.maximum - info.minimum + 1);
 }
 
-// A mouse's pointer moved, kept within its size, or else from 0
+// A mouse moved, which moves its pointer once the report's read
 static void _hid_evdev_rel(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
   if (code != REL_X && code != REL_Y) {
     return; // a wheel, say
   }
   evdev->relative = true;
-  int32_t *p = code == REL_X ? &evdev->next_x : &evdev->next_y;
-  int32_t max = (code == REL_X ? evdev->width : evdev->height) - 1;
-  int64_t next = (int64_t)*p + value;
-  if (next < 0) {
-    next = 0;
+  if (code == REL_X) {
+    evdev->move_x += value;
+  } else {
+    evdev->move_y += value;
   }
-  if (next > (max >= 0 ? max : INT16_MAX)) {
-    next = max >= 0 ? max : INT16_MAX;
-  }
-  *p = (int32_t)next;
   evdev->pointer_moved = true;
+}
+
+// A position kept within a size, or else from 0
+static int32_t _hid_evdev_clamp(int64_t value, uint16_t size) {
+  int64_t max = size > 0 ? (int64_t)size - 1 : INT16_MAX;
+  return (int32_t)(value < 0 ? 0 : value > max ? max : value);
+}
+
+// Where the pointer moves to, for the report's movement: turned for its picture,
+// so it moves the way it's seen, at its speed, with what's left over of a
+// fraction kept for the next
+static void _hid_evdev_move(_hid_evdev_t *evdev) {
+  int32_t dx = evdev->move_x, dy = evdev->move_y;
+  evdev->move_x = evdev->move_y = 0;
+  int32_t tx, ty;
+  switch (evdev->pointer_rotation) {
+  case 90:
+    tx = dy;
+    ty = -dx;
+    break;
+  case 180:
+    tx = -dx;
+    ty = -dy;
+    break;
+  case 270:
+    tx = -dy;
+    ty = dx;
+    break;
+  default:
+    tx = dx;
+    ty = dy;
+    break;
+  }
+  float fx = (float)tx * evdev->pointer_speed + evdev->carry_x;
+  float fy = (float)ty * evdev->pointer_speed + evdev->carry_y;
+  int32_t ix = (int32_t)fx, iy = (int32_t)fy; // towards zero
+  evdev->carry_x = fx - (float)ix;
+  evdev->carry_y = fy - (float)iy;
+  evdev->next_x = _hid_evdev_clamp((int64_t)evdev->pointer_x + ix, evdev->width);
+  evdev->next_y = _hid_evdev_clamp((int64_t)evdev->pointer_y + iy, evdev->height);
 }
 
 // The left button, at the end of a report: a mouse's presses its pointer,
@@ -241,6 +280,9 @@ static void _hid_evdev_left(_hid_evdev_t *evdev) {
 // A mouse's pointer, at the end of a report: its button pressed or released
 // there, or else it moved, pressed or not, and where it's moved to is where it is
 static void _hid_evdev_pointer(_hid_evdev_t *evdev) {
+  if (evdev->pointer_moved) {
+    _hid_evdev_move(evdev);
+  }
   hid_state_t state;
   if (evdev->pointer_pressed != evdev->pointer_down) {
     state = evdev->pointer_pressed ? hid_state_on : hid_state_off;
@@ -253,8 +295,9 @@ static void _hid_evdev_pointer(_hid_evdev_t *evdev) {
   evdev->pointer_moved = false;
   evdev->pointer_x = evdev->next_x;
   evdev->pointer_y = evdev->next_y;
+  // It's the picture's already, so isn't turned as a touchscreen's points are
   pix_point_t point = {.x = (int16_t)evdev->pointer_x, .y = (int16_t)evdev->pointer_y};
-  _hid_evdev_touch(evdev, state, point, 0);
+  hid_event_queue_touch(evdev->device, state, point, 0, 0);
 }
 
 // The end of a report: each slot's pending contact replaces its last. A different
@@ -301,6 +344,7 @@ static void _hid_evdev_forget(_hid_evdev_t *evdev) {
   evdev->pointer_moved = false;
   evdev->next_x = evdev->pointer_x;
   evdev->next_y = evdev->pointer_y;
+  evdev->move_x = evdev->move_y = 0;
   evdev->left = -1;
 }
 
@@ -414,6 +458,16 @@ hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
   evdev->pointer_x = evdev->next_x = evdev->width / 2;
   evdev->pointer_y = evdev->next_y = evdev->height / 2;
   evdev->left = -1;
+  uint16_t pointer_rotation = config == NULL ? 0 : config->pointer_rotation;
+  if (pointer_rotation != 0 && pointer_rotation != 90 && pointer_rotation != 180 &&
+      pointer_rotation != 270) {
+    close(evdev->fd);
+    sys_free(evdev);
+    return NULL;
+  }
+  evdev->pointer_rotation = pointer_rotation;
+  evdev->pointer_speed =
+      config != NULL && config->pointer_speed > 0 ? config->pointer_speed : 1.0f;
 
   if (rotation != 0 && (evdev->width == 0 || evdev->height == 0)) {
     sys_debugf("hid", "evdev: %s is turned, but has no size", path);

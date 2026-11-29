@@ -398,6 +398,14 @@ typedef struct {
   bool exclusive;    ///< true to have its events to itself, so nothing else,
                      ///< such as the console or a window system, gets them
                      ///< while it's registered
+  uint16_t pointer_rotation; ///< For a mouse: degrees the picture its pointer
+                             ///< moves over is turned clockwise - 0, 90, 180
+                             ///< or 270 - as dev_drm_init() takes it, so it
+                             ///< moves the way it's seen. Its width and
+                             ///< height are the picture's, as turned.
+  float pointer_speed; ///< For a mouse: how far its pointer moves for each
+                       ///< unit the mouse reports, such as 0.5 for half as
+                       ///< far, or 0 for 1
 } hid_evdev_config_t;
 
 /**
@@ -430,7 +438,8 @@ typedef struct {
  *
  * - A mouse's pointer is a touch too, in slot 0: the device keeps where it is,
  *   from the mouse's movements, starting in the middle, within the config's
- *   width and height, or else from 0. Its left button pressed is
+ *   width and height, or else from 0, turned with the config's
+ *   pointer_rotation and at its pointer_speed. Its left button pressed is
  *   `hid_state_on`, released `hid_state_off`, moved while it's pressed
  *   `hid_state_repeat`, and moved while it's not `hid_state_hover`. Its other
  *   buttons are keys.

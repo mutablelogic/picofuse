@@ -334,6 +334,37 @@ test_main_hw(0) {
   test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
   close(fd);
   test_assert(hid_deregister(hid, pointer));
+
+  // A mouse over a picture turned 180 moves its pointer the other way, so it moves the
+  // way it's seen, and one at half speed moves half as far, the halves adding up
+  hid_evdev_config_t turned_pointer = {.width = 100, .height = 50, .pointer_rotation = 45};
+  test_assert(hid_register_evdev(hid, mouse, &turned_pointer, NULL) == NULL);
+  turned_pointer.pointer_rotation = 180;
+  pointer = hid_register_evdev(hid, mouse, &turned_pointer, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_REL, REL_X, 10);
+  _event(EV_REL, REL_Y, 5);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_hover, 40, 20);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+  hid_evdev_config_t slow = {.width = 100, .height = 50, .pointer_speed = 0.5f};
+  pointer = hid_register_evdev(hid, mouse, &slow, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_hover, 50, 25);
+  _touch(queue, 0, hid_state_hover, 51, 25);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
   unlink(mouse);
   test_assert(hid_deregister(hid, device));
   unlink(single);
