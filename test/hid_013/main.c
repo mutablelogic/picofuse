@@ -13,7 +13,9 @@
 // hid_register_evdev(), with Linux's input events written into named pipes, as a
 // device would send them: keys pressed, repeating and released, Caps Lock held,
 // which toggles once, two fingers on a multi-touch device, events the kernel
-// dropped, and one finger on a single-touch device. Elsewhere there's no evdev.
+// dropped, a contact replaced within a report, a single-touch press before a
+// device's first tracking ID, and one finger on a single-touch device. Elsewhere
+// there's no evdev.
 
 #if defined(__linux__)
 static struct input_event _buffer[32];
@@ -74,11 +76,13 @@ test_main_hw(0) {
   test_assert(hid_register_evdev(hid, "/dev/input/event0", NULL) == NULL);
 #else
   test_assert(hid_register_evdev(hid, "/nothing/here", NULL) == NULL);
-  char path[64], single[64];
+  char path[64], single[64], late[64];
   snprintf(path, sizeof(path), "/tmp/picofuse_hid_013_%d", (int)getpid());
   snprintf(single, sizeof(single), "/tmp/picofuse_hid_013_single_%d", (int)getpid());
+  snprintf(late, sizeof(late), "/tmp/picofuse_hid_013_late_%d", (int)getpid());
   _fifo(path);
   _fifo(single);
+  _fifo(late);
   int marker = 0;
   hid_device_t *device = hid_register_evdev(hid, path, &marker);
   test_assert(device != NULL && hid_device_userdata(device) == &marker);
@@ -147,7 +151,67 @@ test_main_hw(0) {
   _send(fd);
   _key(queue, KEYCODE_C, hid_state_on);
   test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+
+  // A contact replaced within a report: the last ends where it was, and the next
+  // begins where it is
+  _event(EV_ABS, ABS_MT_SLOT, 0);
+  _event(EV_ABS, ABS_MT_TRACKING_ID, 8);
+  _event(EV_ABS, ABS_MT_POSITION_X, 1);
+  _event(EV_ABS, ABS_MT_POSITION_Y, 2);
+  _syn();
+  _event(EV_ABS, ABS_MT_TRACKING_ID, -1);
+  _event(EV_ABS, ABS_MT_TRACKING_ID, 9);
+  _event(EV_ABS, ABS_MT_POSITION_X, 3);
+  _event(EV_ABS, ABS_MT_POSITION_Y, 4);
+  _syn();
+  _event(EV_ABS, ABS_MT_TRACKING_ID, -1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_on, 1, 2);
+  _touch(queue, 0, hid_state_off, 1, 2);
+  _touch(queue, 0, hid_state_on, 3, 4);
+  _touch(queue, 0, hid_state_off, 3, 4);
+
+  // A move which is dropped isn't where it's released
+  _event(EV_ABS, ABS_MT_TRACKING_ID, 10);
+  _event(EV_ABS, ABS_MT_POSITION_X, 5);
+  _event(EV_ABS, ABS_MT_POSITION_Y, 5);
+  _syn();
+  _event(EV_ABS, ABS_MT_POSITION_X, 99);
+  _event(EV_SYN, SYN_DROPPED, 0);
+  _syn();
+  _event(EV_ABS, ABS_MT_TRACKING_ID, -1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_on, 5, 5);
+  _touch(queue, 0, hid_state_off, 5, 5);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
   close(fd);
+
+  // A device whose BTN_TOUCH comes before its first tracking ID, which is for slot 1:
+  // it's a multi-touch device, and slot 0 isn't pressed
+  hid_device_t *later = hid_register_evdev(hid, late, NULL);
+  test_assert(later != NULL);
+  fd = open(late, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_TOUCH, 1);
+  _event(EV_ABS, ABS_X, 9);
+  _event(EV_ABS, ABS_Y, 9);
+  _event(EV_ABS, ABS_MT_SLOT, 1);
+  _event(EV_ABS, ABS_MT_TRACKING_ID, 3);
+  _event(EV_ABS, ABS_MT_POSITION_X, 50);
+  _event(EV_ABS, ABS_MT_POSITION_Y, 60);
+  _syn();
+  _event(EV_ABS, ABS_MT_TRACKING_ID, -1);
+  _event(EV_KEY, BTN_TOUCH, 0);
+  _syn();
+  _send(fd);
+  _touch(queue, 1, hid_state_on, 50, 60);
+  _touch(queue, 1, hid_state_off, 50, 60);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+  close(fd);
+  test_assert(hid_deregister(hid, later));
+  unlink(late);
 
   // One finger, as a single-touch device reports it
   hid_device_t *other = hid_register_evdev(hid, single, NULL);
