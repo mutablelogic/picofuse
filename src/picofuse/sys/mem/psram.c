@@ -80,6 +80,7 @@ static void *_sys_mem_psram_region(size_t size) {
 
 static void _sys_mem_psram_region_free(void *ptr) {
   (void)ptr;
+  (void)_sys_mem_psram_taken;
 }
 
 #else
