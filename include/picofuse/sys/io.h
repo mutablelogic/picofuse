@@ -75,7 +75,8 @@ typedef struct sys_iostream_t sys_iostream_t;
  * @ingroup SystemDataStream
  *
  * Values may be combined with bitwise OR when registering interest in
- * multiple events.
+ * multiple events, and they're also how sys_file_open() opens a file: for
+ * reading, writing, or both.
  */
 typedef enum sys_iostream_event_t {
   /** @brief No event. */
@@ -85,16 +86,6 @@ typedef enum sys_iostream_event_t {
   /** @brief The stream can accept output. */
   sys_iostream_event_write = 2u,
 } sys_iostream_event_t;
-
-/**
- * @brief How sys_file_open() opens a file.
- * @ingroup SystemDataStream
- */
-typedef enum sys_file_mode_t {
-  sys_file_read = 1,       ///< For reading
-  sys_file_write = 2,      ///< For writing
-  sys_file_read_write = 3, ///< For both
-} sys_file_mode_t;
 
 /**
  * @brief Callback invoked when a stream becomes ready for I/O.
@@ -115,7 +106,8 @@ typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
  * @brief Open a file, or a device such as `/dev/input/event0`, as a stream.
  * @ingroup SystemDataStream
  * @param path Its path. It has to exist: it isn't made.
- * @param mode Whether it's read, written, or both.
+ * @param mode @ref sys_iostream_event_read, @ref sys_iostream_event_write, or
+ * both, OR'd, for reading, writing, or both.
  * @return The stream, or NULL if it can't be opened, there's no stream left,
  * or it isn't a Mac or Linux.
  *
@@ -124,7 +116,7 @@ typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
  * be read when it's ready, rather than polled. sys_iostream_close() closes the
  * file.
  */
-extern sys_iostream_t *sys_file_open(const char *path, sys_file_mode_t mode);
+extern sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode);
 
 /**
  * @brief Release a stream back to the pool.

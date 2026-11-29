@@ -7,9 +7,10 @@ static void stdin_callback(sys_iostream_t *stream, sys_iostream_event_t events,
     return;
   }
 
+  // All that's waiting, as it isn't called again for what's left
   char buf[32];
-  size_t n = sys_iostream_read(stream, buf, sizeof(buf));
-  if (n > 0) {
+  size_t n;
+  while ((n = sys_iostream_read(stream, buf, sizeof(buf))) > 0) {
     sys_iostream_write(sys_stdout, "echo ", 5);
     sys_iostream_write(sys_stdout, buf, n);
     sys_iostream_write(sys_stdout, "\n", 1);

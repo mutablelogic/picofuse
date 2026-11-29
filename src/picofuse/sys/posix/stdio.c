@@ -63,9 +63,28 @@ static void _sys_stdio_ready(void *context) {
   }
 }
 
-// A readable stream is watched while it has a callback. Removing it waits for
-// its callback, if it's running on the watcher's thread, so it's not called once
-// this returns.
+// Made non-blocking while it's watched, as its callback reads all that's waiting,
+// and put back as it was after, which is stdin's case
+static void _sys_stdio_nonblocking(sys_iostream_t *stream) {
+  int flags = fcntl(stream->backend.fd.value, F_GETFL);
+  if (flags >= 0 && (flags & O_NONBLOCK) == 0 &&
+      fcntl(stream->backend.fd.value, F_SETFL, flags | O_NONBLOCK) == 0) {
+    stream->backend.fd.restore_flags = flags;
+  }
+}
+
+static void _sys_stdio_restore_flags(sys_iostream_t *stream) {
+  if (stream->backend.fd.restore_flags >= 0) {
+    fcntl(stream->backend.fd.value, F_SETFL, stream->backend.fd.restore_flags);
+    stream->backend.fd.restore_flags = -1;
+  }
+}
+
+// A readable stream is watched while it has a callback. It's added under the
+// callback lock, so a callback which runs at once, as it's readable already, sees
+// it watched. Removing it always asks the watcher, outside the lock, which waits
+// for its callback, if it's running, even one which removed itself, so it's not
+// called once this returns.
 static bool _sys_stdio_set_callback(sys_iostream_t *stream,
                                     sys_iostream_callback_t callback,
                                     void *userdata) {
@@ -73,31 +92,31 @@ static bool _sys_stdio_set_callback(sys_iostream_t *stream,
     return false;
   }
   if (callback == NULL) {
-    if (stream->backend.fd.watched) {
-      _sys_watch_remove(stream->backend.fd.value);
-      stream->backend.fd.watched = false;
-    }
+    _sys_watch_remove(stream->backend.fd.value);
     pthread_mutex_lock(&_sys_stdio_callback_lock);
+    stream->backend.fd.watched = false;
     stream->backend.fd.callback = NULL;
     stream->backend.fd.userdata = NULL;
+    _sys_stdio_restore_flags(stream);
     pthread_mutex_unlock(&_sys_stdio_callback_lock);
     return true;
   }
   pthread_mutex_lock(&_sys_stdio_callback_lock);
   stream->backend.fd.callback = callback;
   stream->backend.fd.userdata = userdata;
-  pthread_mutex_unlock(&_sys_stdio_callback_lock);
   if (!stream->backend.fd.watched) {
+    _sys_stdio_nonblocking(stream);
     stream->backend.fd.watched =
         _sys_watch_add(stream->backend.fd.value, _sys_stdio_ready, stream);
+    if (!stream->backend.fd.watched) {
+      stream->backend.fd.callback = NULL;
+      stream->backend.fd.userdata = NULL;
+      _sys_stdio_restore_flags(stream);
+    }
   }
-  if (!stream->backend.fd.watched) {
-    pthread_mutex_lock(&_sys_stdio_callback_lock);
-    stream->backend.fd.callback = NULL;
-    stream->backend.fd.userdata = NULL;
-    pthread_mutex_unlock(&_sys_stdio_callback_lock);
-  }
-  return stream->backend.fd.watched;
+  bool watched = stream->backend.fd.watched;
+  pthread_mutex_unlock(&_sys_stdio_callback_lock);
+  return watched;
 }
 
 // A file's own stream closes its descriptor, once it's not watched
@@ -129,6 +148,7 @@ static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int 
     stream->backend.fd.value = fd;
     stream->backend.fd.readable = readable;
     stream->backend.fd.watched = false;
+    stream->backend.fd.restore_flags = -1;
     stream->backend.fd.callback = NULL;
     stream->backend.fd.userdata = NULL;
   }
@@ -138,19 +158,19 @@ static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int 
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-sys_iostream_t *sys_file_open(const char *path, sys_file_mode_t mode) {
+sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode) {
   if (path == NULL) {
     return NULL;
   }
   int flags;
-  switch (mode) {
-  case sys_file_read:
+  switch ((unsigned)mode) {
+  case sys_iostream_event_read:
     flags = O_RDONLY;
     break;
-  case sys_file_write:
+  case sys_iostream_event_write:
     flags = O_WRONLY;
     break;
-  case sys_file_read_write:
+  case sys_iostream_event_read | sys_iostream_event_write:
     flags = O_RDWR;
     break;
   default:
@@ -164,7 +184,7 @@ sys_iostream_t *sys_file_open(const char *path, sys_file_mode_t mode) {
     return NULL;
   }
   sys_iostream_t *stream =
-      _sys_iostream_fd_open(&_sys_iostream_file_ops, fd, mode != sys_file_write);
+      _sys_iostream_fd_open(&_sys_iostream_file_ops, fd, (mode & sys_iostream_event_read) != 0);
   if (stream == NULL) {
     close(fd);
   }
@@ -207,11 +227,17 @@ void _sys_stdio_module_init(sys_stdio_t type) {
 /** @brief Restores the tty's original settings if _sys_stdio_module_init()
  * put it into raw mode; a no-op otherwise (including when stdio was never
  * initialized - _sys_stdio_termios_saved starts false in static storage).
- * Also called from sys_halt() before abort(): a panicking test/app never
+ * Also puts stdin back to blocking, if a readiness callback made it
+ * non-blocking. Also called from sys_halt() before abort(): a panicking test/app never
  * reaches _sys_stdio_module_exit() via the normal sys_exit() path, and
  * without this the terminal is left echo-less for whatever shell runs
  * next. */
 void _sys_stdio_restore_terminal(void) {
+  // And blocking, if it was made non-blocking to be watched, as the shell shares it
+  if (sys_stdin != NULL && sys_stdin->backend.fd.restore_flags >= 0) {
+    fcntl(STDIN_FILENO, F_SETFL, sys_stdin->backend.fd.restore_flags);
+    sys_stdin->backend.fd.restore_flags = -1;
+  }
   if (_sys_stdio_termios_saved) {
     tcsetattr(STDIN_FILENO, TCSANOW, &_sys_stdio_orig_termios);
     _sys_stdio_termios_saved = false;
