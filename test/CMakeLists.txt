@@ -800,6 +800,13 @@ picofuse_test(pix_002
 	LIBRARIES picofuse-pix
 )
 
+# PIX_FMT_MONO's bits, reading back, fills across bytes and blending - see
+# pix_003/main.c
+picofuse_test(pix_003
+	pix_003/main.c
+	LIBRARIES picofuse-pix
+)
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)
