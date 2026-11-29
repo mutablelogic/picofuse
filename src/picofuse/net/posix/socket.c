@@ -57,6 +57,7 @@ typedef struct {
 // datagrams together - see _net_conn_ops_read()'s own doc.
 typedef struct {
   int fd;
+  int wake[2]; // a pipe, written to on close, so the thread stops at once
   // Clear to ask the background thread to exit - a real sys_atomic_t, not
   // a plain bool, for the same cross-thread-visibility reason
   // hw/posix/uart.c's own _hw_uart_ctx_t.running is.
@@ -135,10 +136,14 @@ void _net_sockaddr_to_addr(const struct sockaddr_storage *sa,
 
 static void _net_conn_rx_thread(void *arg) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)arg;
-  struct pollfd pfd = {.fd = ctx->fd, .events = POLLIN, .revents = 0};
+  struct pollfd pfds[2] = {{.fd = ctx->fd, .events = POLLIN},
+                           {.fd = ctx->wake[0], .events = POLLIN}};
 
   while (sys_atomic_get(&ctx->running) != 0) {
-    int res = poll(&pfd, 1, NET_POLL_TIMEOUT_MS);
+    int res = poll(pfds, 2, NET_POLL_TIMEOUT_MS);
+    if (res > 0 && pfds[1].revents != 0) {
+      break; // closing
+    }
     if (res < 0) {
       if (errno == EINTR) {
         continue;
@@ -386,14 +391,28 @@ static bool _net_conn_ops_set_callback(sys_iostream_t *s,
   return true;
 }
 
+// Its lock, wait group, socket and pipe, and itself
+static void _net_conn_ctx_free(_net_conn_ctx_t *ctx) {
+  sys_mutex_deinit(ctx->lock);
+  sys_waitgroup_deinit(ctx->wg);
+  close(ctx->fd);
+  for (int i = 0; i < 2; i++) {
+    if (ctx->wake[i] >= 0) {
+      close(ctx->wake[i]);
+    }
+  }
+  sys_free(ctx);
+}
+
+// Wakes the thread, rather than waiting for its poll() to time out
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
   sys_atomic_set(&ctx->running, 0);
+  char c = 1;
+  ssize_t n = write(ctx->wake[1], &c, 1);
+  (void)n;
   sys_waitgroup_wait(ctx->wg);
-  sys_waitgroup_deinit(ctx->wg);
-  sys_mutex_deinit(ctx->lock);
-  close(ctx->fd);
-  sys_free(ctx);
+  _net_conn_ctx_free(ctx);
 }
 
 static const sys_iostream_ops_t _net_conn_ops = {
@@ -412,25 +431,24 @@ sys_iostream_t *_net_wrap_connected_fd(int fd, net_proto_t proto) {
     return NULL;
   }
   ctx->fd = fd;
+  ctx->wake[0] = ctx->wake[1] = -1;
   ctx->proto = proto;
   ctx->last_byte = -1;
   ctx->pushback = -1;
   ctx->lock = sys_mutex_init();
   ctx->wg = sys_waitgroup_init();
-  if (ctx->lock == NULL || ctx->wg == NULL) {
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
+  if (ctx->lock == NULL || ctx->wg == NULL || pipe(ctx->wake) != 0) {
+    ctx->wake[0] = ctx->wake[1] = -1;
+    _net_conn_ctx_free(ctx);
     return NULL;
+  }
+  for (int i = 0; i < 2; i++) {
+    fcntl(ctx->wake[i], F_SETFD, FD_CLOEXEC);
   }
 
   sys_iostream_t *stream = _sys_iostream_alloc(&_net_conn_ops);
   if (stream == NULL) {
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
+    _net_conn_ctx_free(ctx);
     return NULL;
   }
 
@@ -443,20 +461,14 @@ sys_iostream_t *_net_wrap_connected_fd(int fd, net_proto_t proto) {
   if (!sys_waitgroup_add(ctx->wg, 1)) {
     stream->in_use = false; // release the pool slot directly - ops.close()
                             // would double-free ctx
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
+    _net_conn_ctx_free(ctx);
     return NULL;
   }
   if (!sys_thread_create(_net_conn_rx_thread, ctx)) {
     sys_waitgroup_done(ctx->wg); // undo the add(1) above - the thread never
                                  // started to do it itself
     stream->in_use = false;
-    sys_mutex_deinit(ctx->lock);
-    sys_waitgroup_deinit(ctx->wg);
-    close(fd);
-    sys_free(ctx);
+    _net_conn_ctx_free(ctx);
     return NULL;
   }
 

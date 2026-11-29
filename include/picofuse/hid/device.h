@@ -525,4 +525,19 @@ void *hid_device_userdata(const hid_device_t *device);
  */
 void *hid_device_handle(const hid_device_t *device);
 
+/**
+ * @brief Return a device's own storage, for a backend registered with
+ * hid_register() outside the HID module, such as the net module's.
+ * @ingroup HID
+ * @param device HID device handle.
+ * @return HID_DEVICE_CONTEXT_SIZE bytes, aligned for any type and zeroed at
+ * registration, or NULL if the handle is invalid.
+ *
+ * It's the backend's, for its state, or a pointer to it, so a backend needs no
+ * globals and keeps userdata for its own caller. Its first pointer is what
+ * hid_device_handle() returns, so a backend which has a single handle keeps it
+ * there. It's usable from the init callback on, and until deinit returns.
+ */
+void *hid_device_context(hid_device_t *device);
+
 /** @} */

@@ -1247,6 +1247,13 @@ picofuse_test(hid_015
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
+# A backend outside the HID module: its device context, and custom events, a
+# value copied in and data freed with the event - see hid_016/main.c
+picofuse_test(hid_016
+	hid_016/main.c
+	LIBRARIES picofuse-hw picofuse-hid
+)
+
 # net_addr_v4()/_v4_any()/_v6()/_v6_any()/_to_string() - pure logic, no
 # sockets, so this runs (and is expected to fully pass) on every platform.
 picofuse_test(net_001
@@ -1540,4 +1547,11 @@ picofuse_test(net_025
 target_compile_definitions(net_025 PRIVATE
 	WIFI_SSID="$ENV{WIFI_SSID}"
 	WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
+)
+
+# NTP never waits: a request to a server which doesn't reply, and its HID
+# source, whose polls return at once - see net_026/main.c
+picofuse_test(net_026
+	net_026/main.c
+	LIBRARIES picofuse-net picofuse-hid
 )

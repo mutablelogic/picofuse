@@ -1,88 +1,76 @@
-#include <picofuse/hid.h>
-#include <picofuse/net.h>
-#include <picofuse/sys.h>
+#include "private.h"
+#include <string.h>
 
-// Steady-state cadence once a sync has actually succeeded at least once -
-// frequent enough to notice clock drift, infrequent enough not to hammer
-// the server. See net_ntp_register_hid()'s own doc.
+// Once a sync succeeds: often enough to notice drift, not to hammer the server
 #ifndef NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS
 #define NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS (60u * 60u * 1000u)
 #endif
 
-// How soon to retry after a *failed* read (no reply, no route yet, ...) -
-// deliberately much shorter than the steady-state interval above. See
-// _net_ntp_hid_read()'s own doc on why this can't just be
-// polling_interval_ms itself.
+// After one fails (no reply, no route yet): much sooner
 #ifndef NET_NTP_HID_RETRY_INTERVAL_MS
 #define NET_NTP_HID_RETRY_INTERVAL_MS (10u * 1000u)
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
-// GLOBALS
-//
-// A singleton, matching net_ntp_t's own reasoning (only one NTP
-// connection - and so only one registration of it - ever exists at a
-// time). This can't live in hid_device_t's own per-device context
-// storage the way hid/adc.c's or hid/wifi.c's backends do: those files
-// are compiled as part of the hid module itself and can see
-// hid_device_t's private layout (src/picofuse/hid/private.h); this file
-// lives in net instead and only has the public picofuse/hid.h API to
-// work with, where the one pointer-sized slot a caller can attach to a
-// device (`userdata`, passed straight through to hid_register() below)
-// is reserved for whatever net_ntp_register_hid()'s own caller wants to
-// retrieve later via hid_device_userdata() - not for this file's own
-// bookkeeping.
-static net_ntp_t *_net_ntp_hid_ntp = NULL;
-static int64_t _net_ntp_hid_last_seconds = 0;
-static uint32_t _net_ntp_hid_interval_ms = 0;
-static uint64_t _net_ntp_hid_next_attempt_ms = 0;
-
-///////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
-// hid_register() below is always given polling_interval_ms=0 ("evaluate
-// on every hid_poll() call" - see hid_register()'s own doc), regardless
-// of what net_ntp_register_hid()'s own caller asked for - the real
-// cadence is self-throttled here via _net_ntp_hid_next_attempt_ms
-// instead. This matters because hid_poll()'s own interval bookkeeping
-// (last_event_ms) advances the moment a read is attempted, whether or
-// not it actually succeeds: with a single, static polling_interval_ms, a
-// a read that fails on its very first attempt (no network route yet, right
-// after Wi-Fi joins, say) would otherwise be locked out for a full
-// interval - up to an hour by default - before trying again, rather than
-// retrying soon after. Splitting the two lets a failed attempt retry
-// quickly (NET_NTP_HID_RETRY_INTERVAL_MS) while a succeeding one settles
-// into the slower, caller-requested steady-state cadence.
-static bool _net_ntp_hid_read(hid_device_t *device, void *userdata) {
-  (void)userdata;
-
-  uint64_t now = sys_timestamp_ms();
-  if (now < _net_ntp_hid_next_attempt_ms) {
-    return false;
+// Its net_ntp_t, which hid_device_handle() also returns, is the first pointer
+// of the device's context
+static net_ntp_t *_net_ntp_hid_ntp(hid_device_t *device) {
+  net_ntp_t *ntp = NULL;
+  void *context = hid_device_context(device);
+  if (context != NULL) {
+    memcpy(&ntp, context, sizeof(ntp));
   }
-
-  sys_date_t date;
-  if (!net_ntp_read(_net_ntp_hid_ntp, &date)) {
-    _net_ntp_hid_next_attempt_ms = now + NET_NTP_HID_RETRY_INTERVAL_MS;
-    sys_debugf("net", "ntp hid: read failed, retrying in %ums",
-              (unsigned)NET_NTP_HID_RETRY_INTERVAL_MS);
-    return false;
-  }
-  _net_ntp_hid_next_attempt_ms = now + _net_ntp_hid_interval_ms;
-
-  if (date.seconds == _net_ntp_hid_last_seconds) {
-    return false;
-  }
-  _net_ntp_hid_last_seconds = date.seconds;
-  return hid_event_queue_time(device, &date);
+  return ntp;
 }
 
-static bool _net_ntp_hid_deinit(hid_device_t *device, void *userdata) {
-  (void)device;
+// On every hid_poll(), and never waits: a request's sent when one's due, and
+// its reply's looked for on later polls. A failed one's retried soon, and a
+// successful one waits the caller's interval.
+static bool _net_ntp_hid_read(hid_device_t *device, void *userdata) {
   (void)userdata;
-  // Doesn't own ntp - net_ntp_deinit() is still the caller's own
-  // responsibility, see net_ntp_register_hid()'s own doc.
-  _net_ntp_hid_ntp = NULL;
+  net_ntp_t *ntp = _net_ntp_hid_ntp(device);
+  if (ntp == NULL) {
+    return false;
+  }
+
+  uint64_t now = sys_timestamp_ms();
+  sys_date_t date;
+  switch (net_ntp_response(ntp, &date)) {
+  case net_ntp_status_pending:
+    return false;
+  case net_ntp_status_failed:
+    ntp->next_ms = now + NET_NTP_HID_RETRY_INTERVAL_MS;
+    sys_debugf("net", "ntp hid: failed, retrying in %ums",
+               (unsigned)NET_NTP_HID_RETRY_INTERVAL_MS);
+    return false;
+  case net_ntp_status_done:
+    ntp->next_ms = now + ntp->interval_ms;
+    if (date.seconds == ntp->last_seconds) {
+      return false;
+    }
+    ntp->last_seconds = date.seconds;
+    return hid_event_queue_custom(device, net_ntp_event_time, &date,
+                                  sizeof(date), NULL, NULL);
+  case net_ntp_status_idle:
+    break;
+  }
+
+  // Not waiting for a reply: send a request, if one's due
+  if (now >= ntp->next_ms && !net_ntp_request(ntp)) {
+    ntp->next_ms = now + NET_NTP_HID_RETRY_INTERVAL_MS;
+  }
+  return false;
+}
+
+// Doesn't own its net_ntp_t, whose net_ntp_deinit() is still the caller's
+static bool _net_ntp_hid_deinit(hid_device_t *device, void *userdata) {
+  (void)userdata;
+  net_ntp_t *ntp = _net_ntp_hid_ntp(device);
+  if (ntp != NULL && ntp->device == device) {
+    ntp->device = NULL;
+  }
   return true;
 }
 
@@ -97,22 +85,40 @@ static const hid_device_callbacks_t _net_ntp_hid_callbacks = {
 hid_device_t *net_ntp_register_hid(hid_t *instance, net_ntp_t *ntp,
                                    uint32_t polling_interval_ms,
                                    void *userdata) {
-  if (ntp == NULL || _net_ntp_hid_ntp != NULL) {
+  if (ntp == NULL || !ntp->active || ntp->device != NULL) {
     return NULL;
   }
 
+  // Polled every time, as it schedules itself
   hid_device_t *device = hid_register(instance, "ntp", 0, hid_type_other,
                                       hid_class_sensor, 0, userdata,
                                       _net_ntp_hid_callbacks);
   if (device == NULL) {
     return NULL;
   }
-
-  _net_ntp_hid_ntp = ntp;
-  _net_ntp_hid_last_seconds = 0;
-  _net_ntp_hid_interval_ms = (polling_interval_ms != 0)
-                                ? polling_interval_ms
-                                : NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS;
-  _net_ntp_hid_next_attempt_ms = 0; // due immediately
+  memcpy(hid_device_context(device), &ntp, sizeof(ntp));
+  ntp->device = device;
+  ntp->last_seconds = 0;
+  ntp->interval_ms = (polling_interval_ms != 0)
+                         ? polling_interval_ms
+                         : NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS;
+  ntp->next_ms = 0; // due now
   return device;
+}
+
+bool net_ntp_event_date(const hid_event_t *event, sys_date_t *date) {
+  if (event == NULL || event->type != hid_event_type_custom ||
+      event->data.custom.kind != net_ntp_event_time ||
+      event->data.custom.size != sizeof(sys_date_t) || !hid_event_current(event)) {
+    return false;
+  }
+  // Its device is the NTP one, whichever backend another kind 1 is from
+  hid_device_t *device = _net_ntp_device();
+  if (device == NULL || device != event->device) {
+    return false;
+  }
+  if (date != NULL) {
+    memcpy(date, event->data.custom.value, sizeof(*date));
+  }
+  return true;
 }

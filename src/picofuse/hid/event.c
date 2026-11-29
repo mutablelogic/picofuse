@@ -2,6 +2,7 @@
 #include <picofuse/hid.h>
 #include <picofuse/sys.h>
 #include <stddef.h>
+#include <string.h>
 
 // Lock keys (CapsLock/NumLock/ScrollLock) toggle their bit on each press
 // rather than tracking held/released like other modifiers; see their
@@ -45,7 +46,9 @@ hid_event_t *_hid_event_retain(hid_device_t *device, hid_event_type_t type) {
   return NULL;
 }
 
-// Release a previously retained event slot back to the pool. Bounds-checks
+// Release a previously retained event slot back to the pool, and a custom
+// event's data, which it frees outside the lock, as free may do anything.
+// Bounds-checks
 // against the singleton directly rather than via event->device->instance -
 // hid_event_free()'s timer auto-deregister case below clears the device
 // slot (including its ->instance field) before this runs, so going through
@@ -61,9 +64,18 @@ static void _hid_event_release(hid_event_t *event) {
     return;
   }
 
+  hid_custom_free_t release = NULL;
+  void *data = NULL;
   _HID_LOCK();
+  if (event->type == hid_event_type_custom) {
+    release = event->data.custom.free;
+    data = event->data.custom.data;
+  }
   *event = (hid_event_t){0};
   _HID_UNLOCK();
+  if (release != NULL) {
+    release(data);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -283,18 +295,33 @@ bool hid_event_queue_iostream(hid_device_t *device,
   return _hid_event_push(event);
 }
 
-bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date) {
-  if (device == NULL || date == NULL) {
-    return false;
+// data is the event's from here: freed with it, or now, if it can't be queued
+bool hid_event_queue_custom(hid_device_t *device, uint32_t kind,
+                            const void *value, size_t size, void *data,
+                            hid_custom_free_t release) {
+  hid_event_t *event = NULL;
+  if (device != NULL && size <= HID_EVENT_CUSTOM_SIZE &&
+      (value != NULL || size == 0)) {
+    event = _hid_event_retain(device, hid_event_type_custom);
   }
-
-  hid_event_t *event = _hid_event_retain(device, hid_event_type_time);
   if (event == NULL) {
+    if (release != NULL) {
+      release(data);
+    }
     return false;
   }
 
   event->device = device;
-  event->data.time.date = *date;
+  event->data.custom.kind = kind;
+  event->data.custom.data = data;
+  event->data.custom.free = release;
+  event->data.custom.size = size;
+  if (size > 0) {
+    memcpy(event->data.custom.value, value, size);
+  }
+  _HID_LOCK();
+  event->data.custom.userdata = device->userdata;
+  _HID_UNLOCK();
   return _hid_event_push(event);
 }
 

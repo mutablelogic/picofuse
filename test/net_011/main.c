@@ -112,11 +112,13 @@ test_main_hw(0) {
     sys_event_t event = sys_event_queue_try_pop(queue);
     if (event != NULL) {
       hid_event_t *hid_event = (hid_event_t *)event;
-      if (hid_event->type == hid_event_type_time) {
-        sys_printf("[net_011] time event: seconds=%lld\n",
-                   (long long)hid_event->data.time.date.seconds);
-        test_assert(hid_event->data.time.date.seconds > 1704067200);
-        test_assert(hid_event->data.time.date.tzoffset == 0);
+      sys_date_t date;
+      if (net_ntp_event_date(hid_event, &date)) {
+        test_assert(hid_event->type == hid_event_type_custom &&
+                    hid_event->data.custom.kind == net_ntp_event_time);
+        sys_printf("[net_011] time event: seconds=%lld\n", (long long)date.seconds);
+        test_assert(date.seconds > 1704067200);
+        test_assert(date.tzoffset == 0);
         got_time_event = true;
       }
       hid_event_free(hid_event);

@@ -141,6 +141,25 @@ void hid_deinit(hid_t *instance) {
       hid_deregister(instance, &instance->devices[i]);
     }
   }
+
+  // Custom events still out have their data freed, outside the lock, as the
+  // pool's cleared under them
+  for (size_t i = 0; i < HID_EVENT_CAPACITY; i++) {
+    hid_custom_free_t release = NULL;
+    void *data = NULL;
+    _HID_LOCK();
+    hid_event_t *event = &instance->events[i];
+    if (event->type == hid_event_type_custom) {
+      release = event->data.custom.free;
+      data = event->data.custom.data;
+      event->data.custom.free = NULL;
+      event->data.custom.data = NULL;
+    }
+    _HID_UNLOCK();
+    if (release != NULL) {
+      release(data);
+    }
+  }
   _hw_hid_instance = (hid_t){0};
 }
 
@@ -291,6 +310,13 @@ void *hid_device_userdata(const hid_device_t *device) {
     return NULL;
   }
   return device->userdata;
+}
+
+void *hid_device_context(hid_device_t *device) {
+  if (!_hid_device_belongs(device) || device->type == hid_type_none) {
+    return NULL;
+  }
+  return device->context;
 }
 
 void *hid_device_handle(const hid_device_t *device) {
