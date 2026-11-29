@@ -16,15 +16,13 @@ test_main_sys(0) {
   test_assert(timer != NULL);
   sys_sleep_ms(100);
 
-  size_t waiting = 0;
-  hid_event_t *event;
-  while ((event = (hid_event_t *)sys_event_queue_try_pop(queue)) != NULL) {
-    test_assert(event->type == hid_event_type_timer && event->device == timer);
-    waiting++;
-    hid_event_free(event);
-  }
-  sys_printf("[hid_015] %u waiting after 100 ms\n", (unsigned)waiting);
-  test_assert(waiting == 1);
+  // One waiting, and while it's held, nothing more, as freeing it lets the
+  // next tick through
+  hid_event_t *event = (hid_event_t *)sys_event_queue_try_pop(queue);
+  test_assert(event != NULL && event->type == hid_event_type_timer && event->device == timer);
+  test_assert(sys_event_queue_try_pop(queue) == NULL);
+  sys_printf("[hid_015] one waiting after 100 ms\n");
+  hid_event_free(event);
 
   // Freed, so it ticks again, and again only once while it waits
   event = (hid_event_t *)sys_event_queue_timed_pop(queue, 500);
