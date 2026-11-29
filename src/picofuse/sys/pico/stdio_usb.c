@@ -21,6 +21,12 @@
 #define SYS_STDIO_USB_TIMEOUT_US 500000
 #endif
 
+// How long starting waits for a terminal to open the port, so what's written first
+// isn't dropped, or 0 not to wait
+#ifndef SYS_STDIO_USB_CONNECT_TIMEOUT_MS
+#define SYS_STDIO_USB_CONNECT_TIMEOUT_MS 5000
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
@@ -88,6 +94,13 @@ static size_t _sys_stdio_usb_write(sys_iostream_t *stream, const char *buf,
   return n;
 }
 
+static bool _sys_stdio_usb_connected(void) {
+  critical_section_enter_blocking(&_sys_stdio_usb_lock);
+  bool connected = tud_cdc_connected();
+  critical_section_exit(&_sys_stdio_usb_lock);
+  return connected;
+}
+
 static ptrdiff_t _sys_stdio_usb_seek(sys_iostream_t *stream, ptrdiff_t offset,
                                      bool abs) {
   (void)stream;
@@ -126,7 +139,47 @@ bool _sys_stdio_usb_init(void) {
   sys_stdout = _sys_iostream_alloc(&_sys_stdio_usb_ops);
   sys_stdin = sys_stdout;
   sys_assert(sys_stdout != NULL);
+
+  // TinyUSB enumerates in its interrupt, while this waits for a terminal
+  uint64_t start = time_us_64();
+  while (!_sys_stdio_usb_connected() &&
+         time_us_64() - start < (uint64_t)SYS_STDIO_USB_CONNECT_TIMEOUT_MS * 1000) {
+    busy_wait_us(1000);
+  }
   return true;
+}
+
+// Waits until what's been written has been taken from TinyUSB's buffer, while a
+// terminal has the port open, and until nothing has been taken for longer than the
+// write timeout. It's from sys_halt(), and the time is the timer's, so it ends when
+// interrupts are off and nothing can be sent.
+void _sys_stdio_usb_flush(void) {
+  if (!_sys_stdio_usb_started) {
+    return;
+  }
+  uint64_t progress = time_us_64();
+  uint32_t waiting = UINT32_MAX;
+  for (;;) {
+    critical_section_enter_blocking(&_sys_stdio_usb_lock);
+    bool connected = tud_cdc_connected();
+    uint32_t room = connected ? tud_cdc_write_available() : 0;
+    if (connected) {
+      tud_cdc_write_flush();
+    }
+    critical_section_exit(&_sys_stdio_usb_lock);
+    if (!connected || room >= CFG_TUD_CDC_TX_BUFSIZE) {
+      return;
+    }
+    uint64_t now = time_us_64();
+    if (room != waiting) {
+      waiting = room;
+      progress = now;
+    } else if (now - progress > SYS_STDIO_USB_TIMEOUT_US) {
+      return;
+    }
+    irq_set_pending(_sys_stdio_usb_irq);
+    busy_wait_us(100);
+  }
 }
 
 // TinyUSB keeps running, so the port stays, and stdio can be set up again
@@ -141,5 +194,7 @@ void _sys_stdio_usb_exit(void) {
 bool _sys_stdio_usb_init(void) { return false; }
 
 void _sys_stdio_usb_exit(void) {}
+
+void _sys_stdio_usb_flush(void) {}
 
 #endif

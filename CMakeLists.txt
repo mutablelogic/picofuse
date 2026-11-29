@@ -30,6 +30,8 @@ project(picofuse C CXX ASM)
 option(PICOFUSE_WIFI "Enable real Wi-Fi networking backends" OFF)
 option(PICOFUSE_USB "Enable USB support" OFF)
 option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, without PICOFUSE_USB" ON)
+set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 5000 CACHE STRING
+    "How long standard input and output over USB waits for a terminal when it starts, or 0")
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 
 if(APPLE AND PICOFUSE_WIFI)
@@ -100,7 +102,8 @@ if(DEFINED PICO_BOARD)
     # be turned off.
     if(PICOFUSE_STDIO_USB AND NOT PICOFUSE_USB)
         list(APPEND _picosdk_targets tinyusb_device_unmarked pico_unique_id)
-        add_compile_definitions(PICOFUSE_STDIO_USB=1 PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=0)
+        add_compile_definitions(PICOFUSE_STDIO_USB=1 PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=0
+            SYS_STDIO_USB_CONNECT_TIMEOUT_MS=${PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS})
     endif()
 
     if(PICOFUSE_USB)

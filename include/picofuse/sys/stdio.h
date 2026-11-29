@@ -24,8 +24,11 @@ typedef enum sys_stdio_t {
   sys_stdio_uart,
   /** @brief USB standard input/output backend: on a Pico, a CDC serial port,
    * unless it's built with PICOFUSE_USB, which has the USB controller for a
-   * host, or without PICOFUSE_STDIO_USB, when it's the UART. Output is dropped
-   * while nothing has the port open. */
+   * host, or without PICOFUSE_STDIO_USB, when it's the UART. Starting waits
+   * for a terminal to open the port, for up to
+   * PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS (5s by default, set when picofuse is
+   * built), and output is dropped while nothing has it open. sys_halt() sends
+   * what's been written before it halts. */
   sys_stdio_usb,
   /** @brief SEGGER RTT standard input/output backend. */
   sys_stdio_rtt,
