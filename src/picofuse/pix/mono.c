@@ -8,7 +8,7 @@
 
 static inline bool _pix_mono_white(pix_color_t color) {
   uint32_t luma = 2u * pix_color_r(color) + 7u * pix_color_g(color) + 1u * pix_color_b(color);
-  return luma >= 10u * 128u;
+  return 2u * luma >= 10u * 255u; // half of white's, 2550
 }
 
 static inline uint8_t *_pix_mono_byte(const pix_bitmap_t *bitmap, int x, int y) {

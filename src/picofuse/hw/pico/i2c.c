@@ -2,6 +2,8 @@
 #include "../deviceio/private.h"
 #include <assert.h>
 #include <hardware/i2c.h>
+#include <hardware/irq.h>
+#include <hardware/sync.h>
 #include <pico/mutex.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
@@ -17,15 +19,39 @@ typedef struct hw_i2c_bus_t {
   i2c_inst_t *instance;
   hw_gpio_t *sda_pin;
   hw_gpio_t *scl_pin;
-  mutex_t lock;
+  mutex_t lock; // takes turns at starting blocking transfers
   size_t refcount;
   bool owns_pins;
+
+  // The bus, while a transfer is using it, which is claimed and released under
+  // the shared critical section, as a transfer in the background releases it
+  // from its interrupt
+  volatile bool busy;
+
+  // The transfer in the background, which the interrupt feeds and drains
+  hw_deviceio_t *volatile device; // whose it is, or NULL
+  uint8_t *data;
+  size_t tx;
+  size_t rx;
+  size_t sent;     // commands written to the transmit FIFO, of tx + rx
+  size_t received; // bytes read from the receive FIFO, of rx
+  volatile bool failed;
+  hw_deviceio_callback_t callback;
+  void *userdata;
 } hw_i2c_bus_t;
 
 // Per-device context
 typedef struct hw_i2c_ctx_t {
   hw_i2c_bus_t *bus;
   uint8_t addr;
+
+  // Set once it's being deinitialized, when no transfer can start; while it
+  // has the bus, from a transfer's claim to its release, which is set and
+  // cleared under the same lock as the claim; and while its transfer's
+  // callback runs. Deinitializing waits for neither to be set.
+  volatile bool closing;
+  volatile bool active;
+  volatile bool calling;
 } hw_i2c_ctx_t;
 
 static_assert(sizeof(hw_i2c_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
@@ -35,6 +61,12 @@ static_assert(sizeof(hw_i2c_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
 // GLOBALS
 
 static hw_i2c_bus_t _hw_i2c_bus[NUM_I2CS] = {0};
+
+// Each block's interrupt, once its handler's installed, and the core it's
+// enabled on, which outlives the bus: a bus deinitialized on the other core
+// can't disable it, so leaves it for the bus to use again
+static bool _hw_i2c_irq_installed[NUM_I2CS] = {false};
+static uint _hw_i2c_irq_core[NUM_I2CS] = {0};
 
 ///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
@@ -83,6 +115,169 @@ static inline int _hw_i2c_read(i2c_inst_t *instance, uint8_t addr,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - THE BUS
+
+// The depth of the transmit and receive FIFOs
+#define HW_I2C_FIFO_DEPTH 16u
+
+// Claims the bus for a device, or returns false if a transfer is using it, or
+// the device is closing. Safe in an interrupt, and across cores.
+static bool _hw_i2c_claim(hw_i2c_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  bool claimed = !ctx->bus->busy && !ctx->closing;
+  if (claimed) {
+    ctx->bus->busy = true;
+    ctx->active = true;
+  }
+  _sys_sync_pool_unlock();
+  return claimed;
+}
+
+static void _hw_i2c_release(hw_i2c_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  ctx->bus->busy = false;
+  ctx->active = false;
+  _sys_sync_pool_unlock();
+}
+
+// Waits until the bus is claimed, for blocking transfers, which take turns
+// with each other on the bus's lock, and wait here for one in the background.
+// False if the device is closing.
+static bool _hw_i2c_claim_blocking(hw_i2c_ctx_t *ctx) {
+  mutex_enter_blocking(&ctx->bus->lock);
+  while (!_hw_i2c_claim(ctx)) {
+    if (ctx->closing) {
+      mutex_exit(&ctx->bus->lock);
+      return false;
+    }
+    tight_loop_contents();
+  }
+  return true;
+}
+
+static void _hw_i2c_release_blocking(hw_i2c_ctx_t *ctx) {
+  _hw_i2c_release(ctx);
+  mutex_exit(&ctx->bus->lock);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - IN THE BACKGROUND
+
+// Writes commands to the transmit FIFO while there's room: a byte to write, or
+// a read, with a restart before the first read after a write, and a stop after
+// the last. Reads waiting are kept to what the receive FIFO can hold. The
+// transmit interrupt is on only while there's more to write and room for it.
+static void _hw_i2c_feed(hw_i2c_bus_t *bus) {
+  i2c_hw_t *hw = i2c_get_hw(bus->instance);
+  size_t total = bus->tx + bus->rx;
+  bool blocked = false;
+  while (bus->sent < total && hw->txflr < HW_I2C_FIFO_DEPTH) {
+    uint32_t cmd;
+    if (bus->sent < bus->tx) {
+      cmd = bus->data[bus->sent];
+    } else {
+      if (bus->sent - bus->tx - bus->received >= HW_I2C_FIFO_DEPTH) {
+        blocked = true;
+        break;
+      }
+      cmd = I2C_IC_DATA_CMD_CMD_BITS;
+      if (bus->sent == bus->tx && bus->tx > 0) {
+        cmd |= I2C_IC_DATA_CMD_RESTART_BITS;
+      }
+    }
+    if (bus->sent == total - 1) {
+      cmd |= I2C_IC_DATA_CMD_STOP_BITS;
+    }
+    hw->data_cmd = cmd;
+    bus->sent++;
+  }
+  if (bus->sent < total && !blocked) {
+    hw_set_bits(&hw->intr_mask, I2C_IC_INTR_MASK_M_TX_EMPTY_BITS);
+  } else {
+    hw_clear_bits(&hw->intr_mask, I2C_IC_INTR_MASK_M_TX_EMPTY_BITS);
+  }
+}
+
+// Feeds and drains the FIFOs, and finishes the transfer at its stop, which
+// follows an abort too, when nothing answered, or the bus was lost
+static void _hw_i2c_irq(hw_i2c_bus_t *bus) {
+  i2c_hw_t *hw = i2c_get_hw(bus->instance);
+
+  // Without a transfer, nothing should interrupt: the mask resets with most
+  // interrupts on, which would otherwise fire forever
+  hw_deviceio_t *device = bus->device;
+  if (device == NULL) {
+    hw->intr_mask = 0;
+    return;
+  }
+  uint32_t stat = hw->intr_stat;
+  if (stat & I2C_IC_INTR_STAT_R_TX_ABRT_BITS) {
+    (void)hw->clr_tx_abrt;
+    bus->failed = true;
+  }
+  while (hw->rxflr > 0) {
+    uint8_t byte = (uint8_t)hw->data_cmd;
+    if (bus->received < bus->rx) {
+      bus->data[bus->tx + bus->received++] = byte;
+    }
+  }
+  if (bus->failed) {
+    hw_clear_bits(&hw->intr_mask, I2C_IC_INTR_MASK_M_TX_EMPTY_BITS);
+  } else {
+    _hw_i2c_feed(bus);
+  }
+  if ((stat & I2C_IC_INTR_STAT_R_STOP_DET_BITS) == 0) {
+    return;
+  }
+  (void)hw->clr_stop_det;
+
+  hw->intr_mask = 0;
+  hw_i2c_ctx_t *ctx = _hw_deviceio_context(device);
+  size_t transferred =
+      !bus->failed && bus->received == bus->rx ? bus->tx + bus->rx : 0;
+  hw_deviceio_callback_t callback = bus->callback;
+  void *userdata = bus->userdata;
+
+  // Its callback's running before it's released, so deinitializing, which
+  // waits for either, can't miss both
+  ctx->calling = true;
+  bus->device = NULL;
+  _hw_i2c_release(ctx);
+
+  // The bus can be used again from here, unless the device is closing
+  callback(device, transferred, userdata);
+  ctx->calling = false;
+}
+
+static void _hw_i2c0_irq(void) { _hw_i2c_irq(&_hw_i2c_bus[0]); }
+#if NUM_I2CS > 1
+static void _hw_i2c1_irq(void) { _hw_i2c_irq(&_hw_i2c_bus[1]); }
+#endif
+
+// The interrupt's handler for a block
+static irq_handler_t _hw_i2c_irq_handler(uint index) {
+#if NUM_I2CS > 1
+  return index == 0 ? _hw_i2c0_irq : _hw_i2c1_irq;
+#else
+  (void)index;
+  return _hw_i2c0_irq;
+#endif
+}
+
+// Stops transfers starting on the device, and waits for its transfer, blocking
+// or in the background, and its callback, to finish, before it's
+// deinitialized. Its claim is read before its callback, which is set before
+// the claim's released.
+static void _hw_i2c_quiesce(hw_i2c_ctx_t *ctx) {
+  _sys_sync_pool_lock();
+  ctx->closing = true;
+  _sys_sync_pool_unlock();
+  while (ctx->active || ctx->calling) {
+    tight_loop_contents();
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - OPS
 
 static size_t _hw_i2c_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
@@ -95,13 +290,15 @@ static size_t _hw_i2c_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
   uint8_t *bytes = data;
   size_t transferred = 0;
 
-  mutex_enter_blocking(&ctx->bus->lock);
+  if (!_hw_i2c_claim_blocking(ctx)) {
+    return 0;
+  }
 
   if (tx > 0) {
     int ret = _hw_i2c_write(ctx->bus->instance, ctx->addr, bytes, tx, rx > 0,
                             timeout_ms);
     if (ret != (int)tx) {
-      mutex_exit(&ctx->bus->lock);
+      _hw_i2c_release_blocking(ctx);
       return 0;
     }
     transferred += tx;
@@ -111,13 +308,13 @@ static size_t _hw_i2c_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
     int ret = _hw_i2c_read(ctx->bus->instance, ctx->addr, bytes + tx, rx, false,
                            timeout_ms);
     if (ret != (int)rx) {
-      mutex_exit(&ctx->bus->lock);
+      _hw_i2c_release_blocking(ctx);
       return 0;
     }
     transferred += rx;
   }
 
-  mutex_exit(&ctx->bus->lock);
+  _hw_i2c_release_blocking(ctx);
   return transferred;
 }
 
@@ -130,7 +327,9 @@ static size_t _hw_i2c_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   }
 
   size_t result = 0;
-  mutex_enter_blocking(&ctx->bus->lock);
+  if (!_hw_i2c_claim_blocking(ctx)) {
+    return 0;
+  }
 
   if (_hw_i2c_write(ctx->bus->instance, ctx->addr, &reg, sizeof(reg), true,
                     timeout_ms) == (int)sizeof(reg) &&
@@ -139,7 +338,7 @@ static size_t _hw_i2c_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
     result = len;
   }
 
-  mutex_exit(&ctx->bus->lock);
+  _hw_i2c_release_blocking(ctx);
   return result;
 }
 
@@ -169,10 +368,12 @@ static size_t _hw_i2c_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
     memcpy(buffer + 1, data, len);
   }
 
-  mutex_enter_blocking(&ctx->bus->lock);
-  int ret = _hw_i2c_write(ctx->bus->instance, ctx->addr, buffer, total_len,
-                          false, timeout_ms);
-  mutex_exit(&ctx->bus->lock);
+  int ret = -1;
+  if (_hw_i2c_claim_blocking(ctx)) {
+    ret = _hw_i2c_write(ctx->bus->instance, ctx->addr, buffer, total_len, false,
+                        timeout_ms);
+    _hw_i2c_release_blocking(ctx);
+  }
 
   if (use_heap) {
     sys_free(buffer);
@@ -185,6 +386,9 @@ static void _hw_i2c_ops_deinit(hw_deviceio_t *device) {
   hw_i2c_ctx_t *ctx = _hw_deviceio_context(device);
   hw_i2c_bus_t *bus = ctx->bus;
 
+  // Its transfer, and its callback, finish first, and none can start
+  _hw_i2c_quiesce(ctx);
+
   _sys_sync_pool_lock();
 
   if (--bus->refcount > 0) {
@@ -192,6 +396,15 @@ static void _hw_i2c_ops_deinit(hw_deviceio_t *device) {
     return;
   }
 
+  // Its interrupt off, which i2c_deinit() leaves, where it can be: on the core
+  // it's enabled on
+  uint index = i2c_get_index(bus->instance);
+  i2c_get_hw(bus->instance)->intr_mask = 0;
+  if (_hw_i2c_irq_installed[index] && _hw_i2c_irq_core[index] == get_core_num()) {
+    irq_set_enabled(I2C0_IRQ + index, false);
+    irq_remove_handler(I2C0_IRQ + index, _hw_i2c_irq_handler(index));
+    _hw_i2c_irq_installed[index] = false;
+  }
   i2c_deinit(bus->instance);
   bool owns_pins = bus->owns_pins;
   hw_gpio_t *sda_pin = bus->sda_pin;
@@ -205,11 +418,72 @@ static void _hw_i2c_ops_deinit(hw_deviceio_t *device) {
   }
 }
 
+// In the background, by interrupt, if the bus isn't in use. Safe from a
+// callback, so a transfer can start the next. There's no timeout: a target
+// holding the bus keeps it busy.
+static bool _hw_i2c_ops_xfr_async(hw_deviceio_t *device, void *data, size_t tx,
+                                  size_t rx, hw_deviceio_callback_t callback,
+                                  void *userdata) {
+  hw_i2c_ctx_t *ctx = _hw_deviceio_context(device);
+  hw_i2c_bus_t *bus = ctx->bus;
+  if (!_hw_i2c_claim(ctx)) {
+    return false;
+  }
+  uint index = i2c_get_index(bus->instance);
+  // The block's own interrupt, which nothing else uses, so it's exclusive, as
+  // the SDK has few slots for shared handlers, and panics without one. If
+  // something else has it, as the SDK's I2C target mode does, it's refused.
+  // It's installed once, and stays while the bus does, or after, if it was
+  // deinitialized on the other core.
+  _sys_sync_pool_lock();
+  bool installed = _hw_i2c_irq_installed[index];
+  _sys_sync_pool_unlock();
+  if (!installed) {
+    uint irq = I2C0_IRQ + index;
+    if (irq_get_exclusive_handler(irq) != NULL || irq_has_shared_handler(irq)) {
+      _hw_i2c_release(ctx);
+      return false;
+    }
+    i2c_get_hw(bus->instance)->intr_mask = 0;
+    irq_set_exclusive_handler(irq, _hw_i2c_irq_handler(index));
+    irq_set_enabled(irq, true);
+    _sys_sync_pool_lock();
+    _hw_i2c_irq_core[index] = get_core_num();
+    _hw_i2c_irq_installed[index] = true;
+    _sys_sync_pool_unlock();
+  }
+
+  bus->data = data;
+  bus->tx = tx;
+  bus->rx = rx;
+  bus->sent = 0;
+  bus->received = 0;
+  bus->failed = false;
+  bus->callback = callback;
+  bus->userdata = userdata;
+  bus->device = device;
+
+  // The target, as the SDK's blocking calls set it, then the interrupts:
+  // feeding the transmit FIFO, draining the receive FIFO from one byte, an
+  // abort, and the stop which ends it
+  i2c_hw_t *hw = i2c_get_hw(bus->instance);
+  hw->enable = 0;
+  hw->tar = ctx->addr;
+  hw->enable = 1;
+  (void)hw->clr_intr;
+  hw->rx_tl = 0;
+
+  hw->intr_mask = I2C_IC_INTR_MASK_M_TX_EMPTY_BITS | I2C_IC_INTR_MASK_M_RX_FULL_BITS |
+                  I2C_IC_INTR_MASK_M_TX_ABRT_BITS | I2C_IC_INTR_MASK_M_STOP_DET_BITS;
+  return true;
+}
+
 static const hw_deviceio_ops_t _hw_i2c_ops = {
     .xfr = _hw_i2c_ops_xfr,
     .read_reg = _hw_i2c_ops_read_reg,
     .write_reg = _hw_i2c_ops_write_reg,
     .deinit = _hw_i2c_ops_deinit,
+    .xfr_async = _hw_i2c_ops_xfr_async,
 };
 
 /** @brief True if `device` was constructed by one of hw_i2c_init*() -
@@ -357,19 +631,18 @@ bool hw_i2c_detect(hw_deviceio_t *device, uint8_t addr) {
   hw_i2c_ctx_t *ctx = _hw_deviceio_context(device);
   hw_i2c_bus_t *bus = ctx->bus;
 
-  mutex_enter_blocking(&bus->lock);
+  if (!_hw_i2c_claim_blocking(ctx)) {
+    return false;
+  }
 
   // Some devices only ACK a read, others only a write, during scan-style
   // probing with no register address involved - try both.
   uint8_t probe = 0;
-  if (_hw_i2c_read(bus->instance, addr, &probe, 1, false, 100) == 1) {
-    mutex_exit(&bus->lock);
-    return true;
+  bool detected = _hw_i2c_read(bus->instance, addr, &probe, 1, false, 100) == 1;
+  if (!detected) {
+    probe = 0;
+    detected = _hw_i2c_write(bus->instance, addr, &probe, 1, false, 100) == 1;
   }
-
-  probe = 0;
-  bool detected =
-      _hw_i2c_write(bus->instance, addr, &probe, 1, false, 100) == 1;
-  mutex_exit(&bus->lock);
+  _hw_i2c_release_blocking(ctx);
   return detected;
 }
