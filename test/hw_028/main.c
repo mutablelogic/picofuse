@@ -91,7 +91,7 @@ static void on_event(sys_event_t event) {
   // own attempts are no-ops today - see this function's own doc), so this
   // read-after-write is reliable without any extra locking.
   //
-  // core 1: today's known limitation (see TODO.md) - erase/write fail
+  // core 1: today's known limitation (see issue #113) - erase/write fail
   // outright; read is unaffected.
   bool expected = core == 0u ? (erase_ok && write_ok && read_ok && data_ok)
                              : (!erase_ok && !write_ok && read_ok);
