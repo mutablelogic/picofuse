@@ -85,19 +85,28 @@ test_main_hw(0) {
   pix_display_set_callback(display, _draw, NULL);
 
   // One redraw, which is the whole panel, and which isn't redrawn until the
-  // panel's refreshed
+  // panel's refreshed. BUSY can go high between its check and the poll's, when
+  // the poll redraws it, and that's the second refresh, which is waited for too.
   start = sys_timestamp_ms();
   test_assert(pix_poll() && _draws == 1);
   bool refreshing = dev_uc8151_busy(uc8151);
   pix_display_invalidate_all(display);
+  bool redrawn = false;
   while (dev_uc8151_busy(uc8151) && sys_timestamp_ms() - start < 10000) {
-    test_assert(!pix_poll());
+    if (pix_poll()) {
+      redrawn = true;
+      break;
+    }
     sys_sleep_ms(10);
   }
   uint32_t refresh_ms = (uint32_t)(sys_timestamp_ms() - start);
   sys_printf("[dev_uc8151] %ux%u refreshed in %ums%s\n", panel.w, panel.h, (unsigned)refresh_ms,
              refreshing ? "" : ", so there's no Inky Pack attached");
-  test_assert(!dev_uc8151_busy(uc8151) && _draws == 1);
+  uint64_t second = sys_timestamp_ms();
+  while (redrawn && dev_uc8151_busy(uc8151) && sys_timestamp_ms() - second < 10000) {
+    sys_sleep_ms(10);
+  }
+  test_assert(!dev_uc8151_busy(uc8151) && _draws == (redrawn ? 2 : 1));
 
   pix_display_deinit(display);
   dev_uc8151_deinit(uc8151);
