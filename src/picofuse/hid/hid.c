@@ -293,6 +293,13 @@ void *hid_device_userdata(const hid_device_t *device) {
   return device->userdata;
 }
 
+void *hid_device_context(hid_device_t *device) {
+  if (!_hid_device_belongs(device) || device->type == hid_type_none) {
+    return NULL;
+  }
+  return device->context;
+}
+
 void *hid_device_handle(const hid_device_t *device) {
   if (!_hid_device_belongs(device) || device->type == hid_type_none) {
     return NULL;

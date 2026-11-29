@@ -32,6 +32,8 @@
 #include <picofuse/sys/date.h>
 #include <picofuse/sys/io.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /**
  * @brief Maximum number of in-flight HID events tracked by one HID
@@ -45,6 +47,17 @@
  */
 #ifndef HID_EVENT_CAPACITY
 #define HID_EVENT_CAPACITY 16u
+#endif
+
+/**
+ * @brief Bytes of value a custom event carries in place, without allocating.
+ * @ingroup HIDEvents
+ *
+ * Larger payloads go in its data, which it frees - see hid_custom_t.
+ * Override at compile time, for example: `-DHID_EVENT_CUSTOM_SIZE=96`.
+ */
+#ifndef HID_EVENT_CUSTOM_SIZE
+#define HID_EVENT_CUSTOM_SIZE 64u
 #endif
 
 /**
@@ -62,6 +75,7 @@ typedef enum {
   hid_event_type_iostream = 7,
   hid_event_type_time = 8,
   hid_event_type_usb = 9,
+  hid_event_type_custom = 10,
 } hid_event_type_t;
 
 /**
@@ -177,6 +191,31 @@ typedef struct {
 } hid_time_t;
 
 /**
+ * @brief Frees a custom event's data, as the event's freed.
+ * @ingroup HIDEvents
+ */
+typedef void (*hid_custom_free_t)(void *data);
+
+/**
+ * @brief A custom event's payload: one from a backend outside the HID module,
+ * such as the net module's, registered with hid_register().
+ * @ingroup HIDEvents
+ *
+ * Its kind is the backend's own, and means something for that backend's
+ * devices only: a consumer tells backends apart by the event's device. A small
+ * value is copied in place; anything larger, or which can't be copied, goes in
+ * data, which free releases as the event's freed, or if it can't be queued.
+ */
+typedef struct {
+  uint32_t kind;          ///< What happened, in the backend's own terms.
+  void *userdata;         ///< The device's userdata when the event was queued.
+  void *data;             ///< The backend's, or NULL; freed with the event.
+  hid_custom_free_t free; ///< Frees data, or NULL if there's nothing to free.
+  size_t size;            ///< The bytes of value used.
+  uint8_t value[HID_EVENT_CUSTOM_SIZE]; ///< Copied in; copy out with memcpy().
+} hid_custom_t;
+
+/**
  * @brief Represents a single HID input event.
  * @ingroup HIDEvents
  */
@@ -195,6 +234,7 @@ typedef struct {
     hid_iostream_t iostream;
     hid_time_t time;
     hid_usb_t usb;
+    hid_custom_t custom;
   } data; ///< Payload selected by type.
 } hid_event_t;
 
@@ -310,6 +350,25 @@ bool hid_event_queue_iostream(hid_device_t *device,
 bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date);
 
 /**
+ * @brief Queue a custom HID event, from a backend outside the HID module.
+ * @ingroup HIDEvents
+ * @param device HID device associated with the event, from hid_register().
+ * @param kind What happened, in the backend's own terms.
+ * @param value Bytes copied into the event, or NULL for none.
+ * @param size How many, up to HID_EVENT_CUSTOM_SIZE.
+ * @param data The backend's, carried with the event, or NULL.
+ * @param free Frees data, or NULL.
+ * @retval true Event queued successfully: data is freed with the event.
+ * @retval false Queueing failed, or size is too big: data's freed already.
+ *
+ * data is the event's from this call, whether it's queued or not, so a
+ * backend never frees it itself.
+ */
+bool hid_event_queue_custom(hid_device_t *device, uint32_t kind,
+                            const void *value, size_t size, void *data,
+                            hid_custom_free_t free);
+
+/**
  * @brief Free a HID event allocated internally by HID queue helpers.
  * @ingroup HIDEvents
  * @param event Event pointer to release.
@@ -321,6 +380,8 @@ bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date);
  * `device` field must stay valid until the consumer is done with the
  * event. No separate hid_deregister() call is needed for a one-shot
  * timer; the device is already gone once this returns.
+ *
+ * A custom event's data is freed with its own free function.
  */
 void hid_event_free(hid_event_t *event);
 
