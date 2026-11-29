@@ -33,38 +33,27 @@ test_main_hw(0) {
   test_assert(sda != NULL);
   test_assert(scl != NULL);
 
-  // A board header could declare
-  // PRESTO_TOUCH_I2C_ADDR as 0x48, but dev_ft6236.h documents
-  // 0x38 as the only address a real FT6236 ever responds at (no
-  // address-select pin) - probe both on the real bus rather than assume
-  // either is right for whatever chip is actually wired up here.
+  // The Presto's controller answers at 0x48, as Pimoroni's own driver has
+  // it, not the FT6236's usual 0x38, and the SDK's board header doesn't say
+  // - probe both on the real bus rather than assume either.
   hw_deviceio_t *probe = hw_i2c_init(PRESTO_TOUCH_I2C,
                                      DEV_FT6236_I2C_ADDR_DEFAULT, sda, scl);
   test_assert(probe != NULL);
 
   bool ack_default = hw_i2c_detect(probe, DEV_FT6236_I2C_ADDR_DEFAULT);
-#if defined(PRESTO_TOUCH_I2C_ADDR)
-  bool ack_board = hw_i2c_detect(probe, PRESTO_TOUCH_I2C_ADDR);
-#else
-  bool ack_board = false;
+#ifndef PRESTO_TOUCH_I2C_ADDR
+#define PRESTO_TOUCH_I2C_ADDR 0x48u
 #endif
+  bool ack_board = hw_i2c_detect(probe, PRESTO_TOUCH_I2C_ADDR);
   sys_printf("[dev_ft6236] I2C%u ack: 0x%02X(FT6236 default)=%d",
              PRESTO_TOUCH_I2C, DEV_FT6236_I2C_ADDR_DEFAULT,
              ack_default);
-#if defined(PRESTO_TOUCH_I2C_ADDR)
   sys_printf(" 0x%02X(board)=%d", PRESTO_TOUCH_I2C_ADDR, ack_board);
-#endif
   sys_printf("\n");
 
   hw_deviceio_deinit(probe);
 
-  uint8_t addr = ack_board
-#if defined(PRESTO_TOUCH_I2C_ADDR)
-                     ? PRESTO_TOUCH_I2C_ADDR
-#else
-                     ? DEV_FT6236_I2C_ADDR_DEFAULT
-#endif
-                     : DEV_FT6236_I2C_ADDR_DEFAULT;
+  uint8_t addr = ack_board ? PRESTO_TOUCH_I2C_ADDR : DEV_FT6236_I2C_ADDR_DEFAULT;
 
   hw_deviceio_t *device =
       hw_i2c_init(PRESTO_TOUCH_I2C, addr, sda, scl);

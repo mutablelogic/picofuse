@@ -810,8 +810,8 @@ endif()
 if(PICO_BOARD STREQUAL "pimoroni_presto")
 	picofuse_test(dev_presto
 		dev_presto/main.c
-		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
-		TESTRUNNER_TIMEOUT 40
+		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 60
 	)
 	target_link_libraries(dev_presto PRIVATE hardware_clocks_headers)
 endif()

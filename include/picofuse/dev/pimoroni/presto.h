@@ -1,6 +1,6 @@
 /**
  * @file presto.h
- * @brief Pimoroni Presto: its display and backlight.
+ * @brief Pimoroni Presto: its display, backlight and touchscreen.
  * @defgroup Presto Presto
  * @ingroup Display
  *
@@ -38,6 +38,7 @@
  */
 #pragma once
 
+#include <picofuse/hid.h>
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <stdint.h>
@@ -136,5 +137,23 @@ pix_display_t *dev_presto_display(dev_presto_t *presto);
  * @p presto is `NULL`.
  */
 hw_led_t *dev_presto_backlight(dev_presto_t *presto);
+
+/**
+ * @brief Register the touchscreen as a HID touch source.
+ * @ingroup Presto
+ * @param presto The Presto.
+ * @param instance HID instance that owns the registration.
+ * @param userdata Opaque user data retrievable via hid_device_userdata().
+ * @return The HID device, or `NULL` if @p presto or @p instance is `NULL`,
+ * it's already registered, or the touch controller doesn't answer.
+ *
+ * The touchscreen's FT6236 controller, on I2C1 at 0x48 with its interrupt on
+ * GP32, is set up the first time this is called. Touches are
+ * hid_event_type_touch events, in the display's pixels - halved at 240x240,
+ * and turned at 180 - for up to two fingers, in slots 0 and 1. A lift is at
+ * the point it was last touched. hid_deregister() stops them, and
+ * dev_presto_deinit() deregisters it, if it's still registered.
+ */
+hid_device_t *dev_presto_register_hid(dev_presto_t *presto, hid_t *instance, void *userdata);
 
 /** @} */

@@ -1,4 +1,5 @@
 #include <picofuse/dev/pimoroni/presto.h>
+#include <picofuse/hid.h>
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
@@ -109,6 +110,56 @@ static void _move(dev_presto_t *presto, const char *name) {
   }
 }
 
+// The square where the screen's touched, for TOUCH_MS, with each touch printed
+#define TOUCH_MS 6000
+static void _touch(dev_presto_t *presto, const char *name) {
+  pix_display_t *display = dev_presto_display(presto);
+  pix_size_t size = pix_display_size(display);
+  sys_event_queue_t *queue = sys_event_queue_init(16);
+  test_assert(queue != NULL);
+  hid_t *hid = hid_init(queue);
+  test_assert(hid != NULL);
+  test_assert(dev_presto_register_hid(NULL, hid, NULL) == NULL);
+  hid_device_t *device = dev_presto_register_hid(presto, hid, NULL);
+  test_assert(device != NULL);
+  test_assert(dev_presto_register_hid(presto, hid, NULL) == NULL); // it's registered
+
+  _pattern = 1;
+  pix_display_invalidate_all(display);
+  sys_printf("[dev_presto] %s: touch the screen\n", name);
+  uint64_t start = sys_timestamp_ms();
+  while (sys_timestamp_ms() - start < TOUCH_MS) {
+    hid_poll(hid);
+    pix_poll();
+    sys_event_t event = sys_event_queue_timed_pop(queue, 5);
+    if (event == NULL || !hid_event_owned(hid, event)) {
+      continue;
+    }
+    hid_event_t *e = (hid_event_t *)event;
+    if (e->type == hid_event_type_touch) {
+      hid_touch_t *t = &e->data.touch;
+      test_assert(t->point.x >= 0 && t->point.x < size.w && t->point.y >= 0 && t->point.y < size.h);
+      sys_printf("[dev_presto] slot %u %s at %d,%d\n", t->slot,
+                 (t->state & hid_state_off) ? "up" : (t->state & hid_state_repeat) ? "moved" : "down",
+                 t->point.x, t->point.y);
+      if (t->slot == 0) {
+        pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
+        _pattern = 2;
+        _square.x = (int16_t)(t->point.x - SQUARE / 2);
+        _square.y = (int16_t)(t->point.y - SQUARE / 2);
+        pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
+      }
+    }
+    hid_event_free(e);
+  }
+
+  // Deregistered here, and again by dev_presto_deinit(), which is then a no-op
+  hid_deregister(hid, device);
+  test_assert(dev_presto_register_hid(presto, hid, NULL) != NULL);
+  hid_deinit(hid);
+  sys_event_queue_deinit(queue);
+}
+
 test_main_hw(0) {
   dev_presto_config_t bad[] = {{.rotation = 90}, {.size = 7}, {.clock = 9}};
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -133,6 +184,14 @@ test_main_hw(0) {
   dev_presto_deinit(presto);
 
   // Upside down, and the backlight dimmed and back
+  presto = _start(dev_presto_size_240, 0, dev_presto_clock_keep);
+  _touch(presto, "touch, 240");
+  dev_presto_deinit(presto);
+  presto = _start(dev_presto_size_480, 180, dev_presto_clock_keep);
+  _touch(presto, "touch, 480 upside down");
+  dev_presto_deinit(presto);
+  _square = (pix_point_t){0, 200};
+
   presto = _start(dev_presto_size_240, 180, dev_presto_clock_keep);
   _show(presto, 0, "corners, upside down");
   hw_led_t *backlight = dev_presto_backlight(presto);
