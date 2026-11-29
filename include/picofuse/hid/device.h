@@ -382,6 +382,34 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
                                     void *userdata);
 
 /**
+ * @brief Register a Linux input device, through evdev, such as a keyboard or a
+ * touchscreen, as HID input.
+ * @ingroup HID
+ * @param instance HID instance that owns the registration.
+ * @param path The device, such as `/dev/input/event0`, or one of its names in
+ * `/dev/input/by-id/` or `/dev/input/by-path/`, which don't change between
+ * boots as event numbers can. It's opened for reading, which needs root, or
+ * membership of the `input` group.
+ * @param userdata Opaque user data retrievable via hid_device_userdata().
+ * @return Registered HID device descriptor, or NULL if it can't be opened, or it
+ * isn't Linux.
+ *
+ * It's read when it's readable, on a thread of picofuse's, rather than polled:
+ *
+ * - A key is a keycode event, as picofuse's keycodes are Linux's: pressed is
+ *   `hid_state_on`, released `hid_state_off`, and repeating adds
+ *   `hid_state_repeat`, except for Caps Lock, Num Lock and Scroll Lock.
+ * - A touchscreen's fingers are touch events, each in a slot of its own, from 0,
+ *   at the device's own coordinates: pressed is `hid_state_on`, moved
+ *   `hid_state_repeat`, and released `hid_state_off`. A device which follows one
+ *   finger is slot 0.
+ *
+ * A mouse which moves relatively isn't reported yet. hid_deregister() closes the
+ * device.
+ */
+hid_device_t *hid_register_evdev(hid_t *instance, const char *path, void *userdata);
+
+/**
  * @brief Deregister and remove a HID device.
  * @ingroup HID
  * @param instance HID instance that owns the device.

@@ -1209,6 +1209,12 @@ picofuse_test(hid_012
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
+# hid_register_evdev(): Linux input events through named pipes - see hid_013/main.c
+picofuse_test(hid_013
+	hid_013/main.c
+	LIBRARIES picofuse-hw picofuse-hid
+)
+
 # net_addr_v4()/_v4_any()/_v6()/_v6_any()/_to_string() - pure logic, no
 # sockets, so this runs (and is expected to fully pass) on every platform.
 picofuse_test(net_001

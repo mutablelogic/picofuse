@@ -1,0 +1,273 @@
+#include "../../sys/posix/watch.h"
+#include "../private.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <picofuse/hid.h>
+#include <picofuse/sys.h>
+#include <string.h>
+#include <unistd.h>
+
+// A Linux input device, through evdev, as a HID device: read on the watcher's
+// thread when it's readable (see sys/posix/watch.h), never polled. Keys are
+// picofuse's keycodes, which are Linux's, and touches are touch events, from a
+// multi-touch device's slots, or a single-touch device's BTN_TOUCH and position,
+// reported when the device ends a report with SYN_REPORT.
+
+///////////////////////////////////////////////////////////////////////////////
+// CONSTANTS
+
+// The fingers a multi-touch device is followed for
+#define HID_EVDEV_SLOTS 10
+
+// Lock keys, which a repeat mustn't toggle again
+#define HID_EVDEV_LOCK(code) ((code) == KEY_CAPSLOCK || (code) == KEY_NUMLOCK || (code) == KEY_SCROLLLOCK)
+
+///////////////////////////////////////////////////////////////////////////////
+// TYPES
+
+// A slot's contact as of the last report, and what's pending in the report being
+// read, which replaces it at SYN_REPORT, or is forgotten after SYN_DROPPED. A
+// tracking ID of -1 is no contact.
+typedef struct {
+  int32_t id;
+  pix_point_t point;
+  bool changed; // there's something pending
+  int32_t next_id;
+  pix_point_t next_point;
+} _hid_evdev_slot_t;
+
+typedef struct {
+  hid_device_t *device;
+  int fd;
+  bool multitouch; // it's sent a slot's tracking ID, so its slots are used
+  bool single;     // what's pending in slot 0 is a single-touch device's
+  int slot;        // the slot being reported
+  bool dropped;    // the kernel dropped events, so what's read until the next
+                   // report is ignored
+  _hid_evdev_slot_t slots[HID_EVDEV_SLOTS];
+} _hid_evdev_t;
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+static _hid_evdev_t *_hid_evdev_get(hid_device_t *device) {
+  _hid_evdev_t *evdev;
+  memcpy(&evdev, device->context, sizeof(evdev));
+  return evdev;
+}
+
+// A slot's pending contact, which starts as its last
+static _hid_evdev_slot_t *_hid_evdev_pending(_hid_evdev_t *evdev, int index) {
+  if (index < 0 || index >= HID_EVDEV_SLOTS) {
+    return NULL;
+  }
+  _hid_evdev_slot_t *slot = &evdev->slots[index];
+  if (!slot->changed) {
+    slot->changed = true;
+    slot->next_id = slot->id;
+    slot->next_point = slot->point;
+  }
+  return slot;
+}
+
+// What's pending is forgotten, as it was
+static void _hid_evdev_discard(_hid_evdev_slot_t *slot) { slot->changed = false; }
+
+// A key pressed, repeating or released, unless it's a lock repeating, or one of a
+// touchscreen's own buttons, which are touches
+static void _hid_evdev_key(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
+  if (code == BTN_TOUCH) {
+    if (!evdev->multitouch) {
+      _hid_evdev_pending(evdev, 0)->next_id = value != 0 ? 0 : -1;
+      evdev->single = true;
+    }
+    return;
+  }
+  if ((code >= BTN_TOOL_PEN && code <= BTN_TOOL_QUADTAP) ||
+      (value == 2 && HID_EVDEV_LOCK(code))) {
+    return;
+  }
+  hid_state_t state = value == 0   ? hid_state_off
+                      : value == 2 ? (hid_state_on | hid_state_repeat)
+                                   : hid_state_on;
+  hid_event_queue_keycode(evdev->device, state, code);
+}
+
+static void _hid_evdev_abs(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
+  _hid_evdev_slot_t *slot;
+  switch (code) {
+  case ABS_MT_SLOT:
+    evdev->slot = value;
+    break;
+  case ABS_MT_TRACKING_ID:
+    // The first makes it a multi-touch device, so a single-touch press of slot 0's
+    // which is pending isn't one
+    if (!evdev->multitouch) {
+      evdev->multitouch = true;
+      if (evdev->single) {
+        _hid_evdev_discard(&evdev->slots[0]);
+        evdev->single = false;
+      }
+    }
+    if ((slot = _hid_evdev_pending(evdev, evdev->slot)) != NULL) {
+      slot->next_id = value < 0 ? -1 : value;
+    }
+    break;
+  case ABS_MT_POSITION_X:
+  case ABS_MT_POSITION_Y:
+    if ((slot = _hid_evdev_pending(evdev, evdev->slot)) != NULL) {
+      if (code == ABS_MT_POSITION_X) {
+        slot->next_point.x = (int16_t)value;
+      } else {
+        slot->next_point.y = (int16_t)value;
+      }
+    }
+    break;
+  case ABS_X:
+  case ABS_Y:
+    if (!evdev->multitouch) {
+      slot = _hid_evdev_pending(evdev, 0);
+      if (code == ABS_X) {
+        slot->next_point.x = (int16_t)value;
+      } else {
+        slot->next_point.y = (int16_t)value;
+      }
+      evdev->single = true;
+    }
+    break;
+  default:
+    break;
+  }
+}
+
+// The end of a report: each slot's pending contact replaces its last. A different
+// tracking ID ends the last at its point and begins the next, and the same one
+// which has moved is a move.
+static void _hid_evdev_report(_hid_evdev_t *evdev) {
+  for (uint8_t i = 0; i < HID_EVDEV_SLOTS; i++) {
+    _hid_evdev_slot_t *slot = &evdev->slots[i];
+    if (!slot->changed) {
+      continue;
+    }
+    slot->changed = false;
+    bool moved = slot->next_point.x != slot->point.x || slot->next_point.y != slot->point.y;
+    if (slot->id >= 0 && slot->next_id == slot->id) {
+      if (moved) {
+        hid_event_queue_touch(evdev->device, hid_state_repeat, slot->next_point, i, 0);
+      }
+    } else {
+      if (slot->id >= 0) {
+        hid_event_queue_touch(evdev->device, hid_state_off, slot->point, i, 0);
+      }
+      if (slot->next_id >= 0) {
+        hid_event_queue_touch(evdev->device, hid_state_on, slot->next_point, i, 0);
+      }
+    }
+    slot->id = slot->next_id;
+    slot->point = slot->next_point;
+  }
+  evdev->single = false;
+}
+
+// After dropped events, what's pending is forgotten, so it starts again from the
+// last report
+static void _hid_evdev_forget(_hid_evdev_t *evdev) {
+  for (int i = 0; i < HID_EVDEV_SLOTS; i++) {
+    _hid_evdev_discard(&evdev->slots[i]);
+  }
+  evdev->single = false;
+}
+
+// On the watcher's thread, each time it's readable: everything that's waiting
+static void _hid_evdev_ready(void *context) {
+  _hid_evdev_t *evdev = context;
+  struct input_event events[32];
+  for (;;) {
+    ssize_t n = read(evdev->fd, events, sizeof(events));
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      break; // nothing more, or it's gone
+    }
+    for (size_t i = 0; i < (size_t)n / sizeof(events[0]); i++) {
+      const struct input_event *e = &events[i];
+      if (e->type == EV_SYN && e->code == SYN_DROPPED) {
+        evdev->dropped = true;
+        _hid_evdev_forget(evdev);
+      } else if (e->type == EV_SYN && e->code == SYN_REPORT) {
+        if (evdev->dropped) {
+          evdev->dropped = false;
+          _hid_evdev_forget(evdev);
+        } else {
+          _hid_evdev_report(evdev);
+        }
+      } else if (evdev->dropped) {
+        continue;
+      } else if (e->type == EV_KEY) {
+        _hid_evdev_key(evdev, e->code, e->value);
+      } else if (e->type == EV_ABS) {
+        _hid_evdev_abs(evdev, e->code, e->value);
+      }
+    }
+  }
+}
+
+static bool _hid_evdev_deinit(hid_device_t *device, void *userdata) {
+  (void)userdata;
+  _hid_evdev_t *evdev = _hid_evdev_get(device);
+  if (evdev != NULL) {
+    _sys_watch_remove(evdev->fd);
+    close(evdev->fd);
+    sys_free(evdev);
+  }
+  return true;
+}
+
+static const hid_device_callbacks_t _hid_evdev_callbacks = {
+    .deinit = _hid_evdev_deinit,
+};
+
+///////////////////////////////////////////////////////////////////////////////
+// METHODS
+
+hid_device_t *hid_register_evdev(hid_t *instance, const char *path, void *userdata) {
+  if (instance == NULL || path == NULL) {
+    return NULL;
+  }
+  _hid_evdev_t *evdev = sys_calloc(1, sizeof(*evdev));
+  if (evdev == NULL) {
+    return NULL;
+  }
+  do {
+    evdev->fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  } while (evdev->fd < 0 && errno == EINTR);
+  if (evdev->fd < 0) {
+    sys_debugf("hid", "evdev: can't open %s: %s", path, strerror(errno));
+    sys_free(evdev);
+    return NULL;
+  }
+  hid_device_t *device = hid_register(instance, "evdev", 0, hid_type_evdev, hid_class_unknown,
+                                      0, userdata, _hid_evdev_callbacks);
+  if (device == NULL) {
+    close(evdev->fd);
+    sys_free(evdev);
+    return NULL;
+  }
+  evdev->device = device;
+  for (int i = 0; i < HID_EVDEV_SLOTS; i++) {
+    evdev->slots[i].id = -1;
+  }
+  _HID_LOCK();
+  memcpy(device->context, &evdev, sizeof(evdev));
+  _HID_UNLOCK();
+
+  // Read whenever it's readable, only on the watcher's thread: epoll reports
+  // what's waiting already as soon as it's added
+  if (!_sys_watch_add(evdev->fd, _hid_evdev_ready, evdev)) {
+    hid_deregister(instance, device);
+    return NULL;
+  }
+  return device;
+}
