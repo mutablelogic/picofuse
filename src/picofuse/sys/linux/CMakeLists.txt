@@ -17,7 +17,8 @@ picofuse_library(
         ../posix/init.c
         ../posix/puts.c
         ../posix/stdio.c
-        stdio.c
+        ../posix/watch.c
+        watch.c
         ${_PICOFUSE_RANDOM_SOURCE}
         ../posix/sleep.c
         ../posix/timestamp.c

@@ -415,6 +415,11 @@ else()
 	)
 endif()
 
+# sys_file_open() and readiness callbacks on a named pipe - see sys_124/main.c
+picofuse_test(sys_124
+	sys_124/main.c
+)
+
 # sys_string_open
 picofuse_test(sys_078
 	sys_078/main.c

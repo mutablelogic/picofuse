@@ -1,16 +1,13 @@
 #include <picofuse/sys.h>
 
 #include "../iostream/iostream.h"
+#include "watch.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <termios.h>
 #include <unistd.h>
-
-extern bool _sys_stdio_platform_init(void);
-extern void _sys_stdio_platform_exit(void);
-extern bool _sys_stdio_platform_set_callback(sys_iostream_t *stream,
-                                             sys_iostream_callback_t callback,
-                                             void *userdata);
 
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
@@ -22,6 +19,10 @@ sys_iostream_t *sys_stdin = NULL;
 // captured, so _sys_stdio_module_exit() knows whether to restore them.
 static struct termios _sys_stdio_orig_termios;
 static bool _sys_stdio_termios_saved = false;
+
+// Guards file descriptor streams' readiness callbacks, which the watcher's
+// thread reads
+static pthread_mutex_t _sys_stdio_callback_lock = PTHREAD_MUTEX_INITIALIZER;
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -50,10 +51,59 @@ static ptrdiff_t _sys_stdio_seek(sys_iostream_t *stream, ptrdiff_t offset,
   return position < 0 ? -1 : (ptrdiff_t)position;
 }
 
+// On the watcher's thread, when the descriptor's become readable
+static void _sys_stdio_ready(void *context) {
+  sys_iostream_t *stream = context;
+  pthread_mutex_lock(&_sys_stdio_callback_lock);
+  sys_iostream_callback_t callback = stream->backend.fd.callback;
+  void *userdata = stream->backend.fd.userdata;
+  pthread_mutex_unlock(&_sys_stdio_callback_lock);
+  if (callback != NULL) {
+    callback(stream, sys_iostream_event_read, userdata);
+  }
+}
+
+// A readable stream is watched while it has a callback. Removing it waits for
+// its callback, if it's running on the watcher's thread, so it's not called once
+// this returns.
 static bool _sys_stdio_set_callback(sys_iostream_t *stream,
                                     sys_iostream_callback_t callback,
                                     void *userdata) {
-  return _sys_stdio_platform_set_callback(stream, callback, userdata);
+  if (!stream->backend.fd.readable) {
+    return false;
+  }
+  if (callback == NULL) {
+    if (stream->backend.fd.watched) {
+      _sys_watch_remove(stream->backend.fd.value);
+      stream->backend.fd.watched = false;
+    }
+    pthread_mutex_lock(&_sys_stdio_callback_lock);
+    stream->backend.fd.callback = NULL;
+    stream->backend.fd.userdata = NULL;
+    pthread_mutex_unlock(&_sys_stdio_callback_lock);
+    return true;
+  }
+  pthread_mutex_lock(&_sys_stdio_callback_lock);
+  stream->backend.fd.callback = callback;
+  stream->backend.fd.userdata = userdata;
+  pthread_mutex_unlock(&_sys_stdio_callback_lock);
+  if (!stream->backend.fd.watched) {
+    stream->backend.fd.watched =
+        _sys_watch_add(stream->backend.fd.value, _sys_stdio_ready, stream);
+  }
+  if (!stream->backend.fd.watched) {
+    pthread_mutex_lock(&_sys_stdio_callback_lock);
+    stream->backend.fd.callback = NULL;
+    stream->backend.fd.userdata = NULL;
+    pthread_mutex_unlock(&_sys_stdio_callback_lock);
+  }
+  return stream->backend.fd.watched;
+}
+
+// A file's own stream closes its descriptor, once it's not watched
+static void _sys_stdio_file_close(sys_iostream_t *stream) {
+  _sys_stdio_set_callback(stream, NULL, NULL);
+  close(stream->backend.fd.value);
 }
 
 static const sys_iostream_ops_t _sys_iostream_fd_ops = {
@@ -64,10 +114,59 @@ static const sys_iostream_ops_t _sys_iostream_fd_ops = {
     .close = NULL,
 };
 
-static sys_iostream_t *_sys_iostream_fd_open(int fd) {
-  sys_iostream_t *stream = _sys_iostream_alloc(&_sys_iostream_fd_ops);
+static const sys_iostream_ops_t _sys_iostream_file_ops = {
+    .read = _sys_stdio_read,
+    .write = _sys_stdio_write,
+    .seek = _sys_stdio_seek,
+    .set_callback = _sys_stdio_set_callback,
+    .close = _sys_stdio_file_close,
+};
+
+static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int fd,
+                                             bool readable) {
+  sys_iostream_t *stream = _sys_iostream_alloc(ops);
   if (stream != NULL) {
     stream->backend.fd.value = fd;
+    stream->backend.fd.readable = readable;
+    stream->backend.fd.watched = false;
+    stream->backend.fd.callback = NULL;
+    stream->backend.fd.userdata = NULL;
+  }
+  return stream;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// METHODS
+
+sys_iostream_t *sys_file_open(const char *path, sys_file_mode_t mode) {
+  if (path == NULL) {
+    return NULL;
+  }
+  int flags;
+  switch (mode) {
+  case sys_file_read:
+    flags = O_RDONLY;
+    break;
+  case sys_file_write:
+    flags = O_WRONLY;
+    break;
+  case sys_file_read_write:
+    flags = O_RDWR;
+    break;
+  default:
+    return NULL;
+  }
+  int fd;
+  do {
+    fd = open(path, flags | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+  } while (fd < 0 && errno == EINTR);
+  if (fd < 0) {
+    return NULL;
+  }
+  sys_iostream_t *stream =
+      _sys_iostream_fd_open(&_sys_iostream_file_ops, fd, mode != sys_file_write);
+  if (stream == NULL) {
+    close(fd);
   }
   return stream;
 }
@@ -77,8 +176,8 @@ static sys_iostream_t *_sys_iostream_fd_open(int fd) {
 
 void _sys_stdio_module_init(sys_stdio_t type) {
   (void)type; // sys_stdio_none selects the POSIX file descriptor default.
-  sys_stdout = _sys_iostream_fd_open(STDOUT_FILENO);
-  sys_stdin = _sys_iostream_fd_open(STDIN_FILENO);
+  sys_stdout = _sys_iostream_fd_open(&_sys_iostream_fd_ops, STDOUT_FILENO, false);
+  sys_stdin = _sys_iostream_fd_open(&_sys_iostream_fd_ops, STDIN_FILENO, true);
 
   // When stdin is an interactive tty, take it out of canonical mode and
   // disable local echo: on Pico, sys_stdin is a raw byte stream with no
@@ -101,7 +200,8 @@ void _sys_stdio_module_init(sys_stdio_t type) {
     }
   }
 
-  _sys_stdio_platform_init();
+  // The watcher, for readiness callbacks
+  _sys_watch_init();
 }
 
 /** @brief Restores the tty's original settings if _sys_stdio_module_init()
@@ -119,7 +219,10 @@ void _sys_stdio_restore_terminal(void) {
 }
 
 void _sys_stdio_module_exit(void) {
-  _sys_stdio_platform_exit();
+  if (sys_stdin != NULL) {
+    _sys_stdio_set_callback(sys_stdin, NULL, NULL);
+  }
+  _sys_watch_exit();
   sys_iostream_close(sys_stdout);
   sys_iostream_close(sys_stdin);
   sys_stdout = NULL;

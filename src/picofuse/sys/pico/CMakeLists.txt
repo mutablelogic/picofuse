@@ -34,6 +34,7 @@ picofuse_library(
         ../event/size.c
         ../event/runloop.c
         ../stub/signal.c
+        ../stub/file.c
         ../stub/arg.c
         ../string/rune.c
         ../string/count.c
