@@ -68,8 +68,10 @@ static inline uint16_t _hw_pwm_duty_to_level(float duty_percent,
   if (duty_percent <= 0.0f) {
     return 0;
   }
+  // A level above the wrap holds it high for the whole period, where the wrap itself
+  // is low for its last count
   if (duty_percent >= 100.0f) {
-    return wrap;
+    return wrap < UINT16_MAX ? (uint16_t)(wrap + 1) : wrap;
   }
   uint64_t scaled = (uint64_t)(wrap + 1) * (uint64_t)(duty_percent * 10000.0f);
   return (uint16_t)(scaled / (100u * 10000u));

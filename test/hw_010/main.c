@@ -79,11 +79,9 @@ test_main_hw(0) {
                actual_duty <= duty_points[i] + 1.0f);
   }
 
-  // Out-of-range duty is clamped, not rejected. The 100% clamp reads back
-  // as level/(wrap+1) - a hair under 100.0 for any finite wrap, since the
-  // counter-compare level ranges over wrap+1 discrete values - so this
-  // needs the same tolerance as the representative points above, not
-  // exact equality.
+  // Out-of-range duty is clamped, not rejected. The 100% clamp is a level
+  // above the wrap, so it's high for the whole period and reads back as
+  // 100.0, except at the largest wrap, which can't go above it.
   test_assert(hw_pwm_set_duty_percent(pwm, -10.0f));
   test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
   test_assert(hw_pwm_set_duty_percent(pwm, 150.0f));

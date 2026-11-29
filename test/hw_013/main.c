@@ -35,8 +35,9 @@ test_main_hw(0) {
   test_assert(hw_pwm_get_enabled(pwm) == true);
   test_assert(hw_pwm_get_duty_percent(pwm) > 99.0f);
 
+  // Off is zero, still enabled, which holds the pin low
   test_assert(hw_led_set(led, 0, false));
-  test_assert(hw_pwm_get_enabled(pwm) == false);
+  test_assert(hw_pwm_get_enabled(pwm) == true);
   test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
 
   // Brightness sweep, checked against the underlying PWM channel's own
@@ -54,10 +55,11 @@ test_main_hw(0) {
   }
 
   test_assert(hw_led_set_brightness(led, 0, 0.0f));
-  test_assert(hw_pwm_get_enabled(pwm) == false);
+  test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
 
+  test_assert(hw_led_set_brightness(led, 0, 100.0f));
   test_assert(hw_led_clear(led));
-  test_assert(hw_pwm_get_enabled(pwm) == false);
+  test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
 
   hw_led_deinit(led);
 
