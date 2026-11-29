@@ -289,6 +289,51 @@ test_main_hw(0) {
   _key(queue, BTN_RIGHT, hid_state_on);
   close(fd);
   test_assert(hid_deregister(hid, pointer));
+
+  // A new mouse, as a pipe can't say it's one: pressed in the same report as its
+  // first movement, which is the pointer's, then moved, dropped, and moved again,
+  // which is from where it was before what was dropped
+  pointer = hid_register_evdev(hid, mouse, &sized, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_LEFT, 1);
+  _event(EV_REL, REL_X, 10);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 0);
+  _syn();
+  _event(EV_REL, REL_X, 20);
+  _event(EV_SYN, SYN_DROPPED, 0);
+  _syn();
+  _event(EV_REL, REL_X, 1);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_on, 60, 25);
+  _touch(queue, 0, hid_state_off, 60, 25);
+  _touch(queue, 0, hid_state_hover, 61, 25);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
+
+  // And one pressed before it's known to be a mouse, which is a key, and released
+  // as one
+  pointer = hid_register_evdev(hid, mouse, &sized, NULL);
+  test_assert(pointer != NULL);
+  fd = open(mouse, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_LEFT, 1);
+  _syn();
+  _event(EV_REL, REL_X, 5);
+  _syn();
+  _event(EV_KEY, BTN_LEFT, 0);
+  _syn();
+  _send(fd);
+  _key(queue, BTN_LEFT, hid_state_on);
+  _touch(queue, 0, hid_state_hover, 55, 25);
+  _key(queue, BTN_LEFT, hid_state_off);
+  test_assert(sys_event_queue_timed_pop(queue, 100) == NULL);
+  close(fd);
+  test_assert(hid_deregister(hid, pointer));
   unlink(mouse);
   test_assert(hid_deregister(hid, device));
   unlink(single);
