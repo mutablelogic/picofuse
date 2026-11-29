@@ -6,7 +6,11 @@
 #include <hardware/dma.h>
 #include <hardware/irq.h>
 #include <hardware/pio.h>
+#include <hardware/structs/xip.h>
+#include <hardware/structs/xip_aux.h>
+#include <hardware/xip_cache.h>
 #include <pico/time.h>
+#include <string.h>
 
 #include "st7701_parallel.pio.h"
 #include "st7701_timing.pio.h"
@@ -28,10 +32,13 @@
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
 
-#define ST7701_PANEL_HEIGHT 480u
+#define ST7701_PANEL_HEIGHT ST7701_PANEL_SIZE
 #define ST7701_DATA_PINS 18u // of which the 16 nearest d0 are used
 #define ST7701_SYNC_PINS 4u  // HSYNC, VSYNC, DE and the dot clock
 #define ST7701_PIO_MAX_HZ 34000000u
+#define ST7701_LINES 4u        // the ring of row buffers, at 480
+#define ST7701_LINES_AHEAD 2u  // how far ahead of the row being sent they're filled
+#define ST7701_PSRAM_MIN_DIV 8u // at 480, so the panel takes less than 60% of PSRAM
 #define ST7701_IRQ_PRIORITY 0x40u
 
 // Timing, in rows and dot clocks
@@ -96,12 +103,23 @@ struct _dev_st7701_t {
   int timing_sm, parallel_sm;
   int timing_offset, parallel_offset;
   int dma, dma_chain;
+  int dma_fill; // at 480, copies rows from PSRAM into the ring
   bool irqs;
   uint core; // whose interrupts run it, which only it can disable
 
   uint16_t width, height;
   uint8_t row_shift; // rows are each sent 1 << row_shift times
-  uint16_t *framebuffer;
+  uint32_t div;      // the timing state machine's clock divider
+
+  // At 240, the one framebuffer, in SRAM, and at 480, two in PSRAM, and the
+  // ring of rows copied from them, in SRAM
+  uint16_t *framebuffer[2];
+  uint16_t *lines;
+
+  // At 480: the framebuffer shown in this frame and the one chosen for the
+  // next, and one waiting to be shown, or -1
+  volatile uint8_t frame, next;
+  volatile int8_t pending;
 
   // Read by the chained DMA channel, and written from the interrupts
   uint16_t *volatile next_line;
@@ -160,16 +178,53 @@ static void __not_in_flash_func(_dev_st7701_timing_isr)(void) {
   }
 }
 
+// Copies a row of a framebuffer in PSRAM into its place in the ring, after the
+// last, which has almost always finished: streamed from PSRAM in its idle
+// cycles into the XIP stream FIFO, which a channel empties into the ring, so no
+// DMA read ever waits for PSRAM. The stream reads PSRAM itself, not the cache,
+// so what's drawn is cleaned from the cache before it's shown - see
+// _dev_st7701_swap().
+static void __not_in_flash_func(_dev_st7701_fill)(_dev_st7701_t *st, uint8_t fb, uint32_t row) {
+  uint channel = (uint)st->dma_fill;
+  while (dma_channel_is_busy(channel)) {
+    tight_loop_contents();
+  }
+  dma_channel_set_write_addr(channel, st->lines + (row % ST7701_LINES) * st->width, true);
+  xip_ctrl_hw->stream_addr = (uint32_t)(uintptr_t)(st->framebuffer[fb] + row * st->width);
+  xip_ctrl_hw->stream_ctr = st->width / 2u;
+}
+
+// At 480, the row ST7701_LINES_AHEAD after the next: of this frame, or of the
+// next, for which a framebuffer waiting to be shown is chosen at its first row
+static void __not_in_flash_func(_dev_st7701_fill_ahead)(_dev_st7701_t *st, uint32_t row) {
+  if (row < ST7701_PANEL_HEIGHT) {
+    _dev_st7701_fill(st, st->frame, row);
+    return;
+  }
+  row -= ST7701_PANEL_HEIGHT;
+  if (row >= ST7701_LINES_AHEAD) {
+    return;
+  }
+  if (row == 0 && st->pending >= 0) {
+    st->next = (uint8_t)st->pending;
+    st->pending = -1;
+  }
+  _dev_st7701_fill(st, st->next, row);
+}
+
 // The row after the one being sent, which the chained channel loads once it's
 // sent, or NULL at the end, which stops it
 static void __not_in_flash_func(_dev_st7701_line)(_dev_st7701_t *st) {
   pio_interrupt_clear(st->pio, 0);
-  st->display_row++;
-  if (st->display_row >= ST7701_PANEL_HEIGHT) {
-    st->next_line = NULL;
-  } else {
-    st->next_line = st->framebuffer + (size_t)st->width * (st->display_row >> st->row_shift);
+  uint32_t row = ++st->display_row;
+  if (st->lines == NULL) {
+    st->next_line = row >= ST7701_PANEL_HEIGHT
+                        ? NULL
+                        : st->framebuffer[0] + (size_t)st->width * (row >> st->row_shift);
+    return;
   }
+  st->next_line = row >= ST7701_PANEL_HEIGHT ? NULL : st->lines + (row % ST7701_LINES) * st->width;
+  _dev_st7701_fill_ahead(st, row + ST7701_LINES_AHEAD);
 }
 
 // The frame again: the parallel state machine restarted, at its start with an
@@ -187,8 +242,16 @@ static void __not_in_flash_func(_dev_st7701_frame)(_dev_st7701_t *st) {
   pio_sm_exec(st->pio, sm, pio_encode_jmp((uint)st->parallel_offset));
   pio_sm_set_enabled(st->pio, sm, true);
   st->display_row = 0;
-  st->next_line = st->framebuffer;
-  dma_channel_set_read_addr((uint)st->dma, st->framebuffer, true);
+  uint16_t *first = st->framebuffer[0];
+  if (st->lines != NULL) {
+    // Its first rows were filled at the end of the last, from the framebuffer
+    // chosen then, and the next is filled now
+    st->frame = st->next;
+    first = st->lines;
+    _dev_st7701_fill_ahead(st, ST7701_LINES_AHEAD);
+  }
+  st->next_line = first;
+  dma_channel_set_read_addr((uint)st->dma, first, true);
 }
 
 static void __not_in_flash_func(_dev_st7701_line_isr)(void) {
@@ -336,12 +399,11 @@ static bool _dev_st7701_claim_pio(_dev_st7701_t *st) {
   return false;
 }
 
-// Both state machines, at a clock of no more than ST7701_PIO_MAX_HZ, and at
-// the same clock, a pixel takes two dot clocks
+// Both state machines, the timing one at the system clock over `div`, and the
+// parallel one at the same clock, for a pixel each two dot clocks, or twice it
 static void _dev_st7701_start_pio(_dev_st7701_t *st, uint8_t d0, uint8_t hsync) {
   PIO pio = st->pio;
-  uint32_t sys_hz = clock_get_hz(clk_sys);
-  uint32_t div = (sys_hz + ST7701_PIO_MAX_HZ - 1u) / ST7701_PIO_MAX_HZ;
+  uint32_t div = st->div;
 
   for (uint i = 0; i < 16; i++) {
     pio_gpio_init(pio, d0 + i);
@@ -361,13 +423,14 @@ static void _dev_st7701_start_pio(_dev_st7701_t *st, uint8_t d0, uint8_t hsync) 
   sm_config_set_out_pins(&c, d0, 16);
   sm_config_set_sideset_pins(&c, hsync + 2u); // DE
   sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
-  sm_config_set_out_shift(&c, true, true, 32);
-  sm_config_set_in_shift(&c, false, false, 32);
-  sm_config_set_clkdiv_int_frac8(&c, div, 0);
+  sm_config_set_out_shift(&c, true, false, 32);
+  sm_config_set_in_shift(&c, true, false, 32);
+  // At 480, at twice the timing state machine's clock, for a pixel a dot clock
+  sm_config_set_clkdiv_int_frac8(&c, st->row_shift == 0 ? div / 2u : div, 0);
   pio_sm_init(pio, sm, (uint)st->parallel_offset, &c);
-  pio_sm_put(pio, sm, (uint32_t)st->width - 1u);
-  pio_sm_exec(pio, sm, pio_encode_out(pio_y, 32));
-  pio_sm_set_enabled(pio, sm, true);
+  pio_sm_put(pio, sm, (uint32_t)st->width / 2u - 1u);
+  pio_sm_exec(pio, sm, pio_encode_pull(false, true));
+  pio_sm_exec(pio, sm, pio_encode_mov(pio_y, pio_osr));
 
   // Which stalls with its FIFO empty until its interrupt is enabled
   sm = (uint)st->timing_sm;
@@ -378,27 +441,49 @@ static void _dev_st7701_start_pio(_dev_st7701_t *st, uint8_t d0, uint8_t hsync) 
   sm_config_set_out_shift(&c, false, true, 32);
   sm_config_set_clkdiv_int_frac8(&c, div, 0);
   pio_sm_init(pio, sm, (uint)st->timing_offset, &c);
-  pio_sm_set_enabled(pio, sm, true);
+
+  // Both clocks from the same cycle, so a pixel always changes at the same
+  // point in a dot clock
+  uint32_t mask = (1u << st->timing_sm) | (1u << st->parallel_sm);
+  pio_clkdiv_restart_sm_mask(pio, mask);
+  pio_enable_sm_mask_in_sync(pio, mask);
 }
 
-// A row a transfer, a pixel at a time, each chained to one which loads the
-// next row's address. A 16-bit write to the FIFO fills both its halves.
+// A row a transfer, two pixels at a time, each chained to one which loads the
+// next row's address
 static bool _dev_st7701_start_dma(_dev_st7701_t *st) {
   st->dma = dma_claim_unused_channel(false);
   st->dma_chain = st->dma < 0 ? -1 : dma_claim_unused_channel(false);
   if (st->dma_chain < 0) {
     return false;
   }
+  if (st->lines != NULL) {
+    st->dma_fill = dma_claim_unused_channel(false);
+    if (st->dma_fill < 0) {
+      return false;
+    }
+    dma_channel_config c = dma_channel_get_default_config((uint)st->dma_fill);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, false);
+    channel_config_set_write_increment(&c, true);
+    channel_config_set_dreq(&c, DREQ_XIP_STREAM);
+    dma_channel_configure((uint)st->dma_fill, &c, st->lines, &xip_aux_hw->stream,
+                          st->width / 2u, false);
+  }
   uint sm = (uint)st->parallel_sm;
   dma_channel_config c = dma_channel_get_default_config((uint)st->dma);
-  channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
+  channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
   channel_config_set_dreq(&c, pio_get_dreq(st->pio, sm, true));
   channel_config_set_chain_to(&c, (uint)st->dma_chain);
-  dma_channel_configure((uint)st->dma, &c, &st->pio->txf[sm], NULL, st->width, false);
+  // Before the channel filling rows from PSRAM, whose reads can wait, so the
+  // FIFO, of only a few pixels, never runs dry
+  channel_config_set_high_priority(&c, true);
+  dma_channel_configure((uint)st->dma, &c, &st->pio->txf[sm], NULL, st->width / 2u, false);
 
   c = dma_channel_get_default_config((uint)st->dma_chain);
   channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
   channel_config_set_read_increment(&c, false);
+  channel_config_set_high_priority(&c, true);
   dma_channel_configure((uint)st->dma_chain, &c, &dma_hw->ch[st->dma].al3_read_addr_trig,
                         (const void *)&st->next_line, 1, false);
   return true;
@@ -427,6 +512,40 @@ static void _dev_st7701_start_irqs(_dev_st7701_t *st) {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// The timing state machine's divider, the least which keeps its clock to
+// ST7701_PIO_MAX_HZ, and at 480, even and at least ST7701_PSRAM_MIN_DIV. A
+// frame is ST7701_FRAME_DOTS dot clocks, of two cycles each.
+static void _dev_st7701_clock(_dev_st7701_t *st) {
+  uint32_t sys_hz = clock_get_hz(clk_sys);
+  uint32_t div = (sys_hz + ST7701_PIO_MAX_HZ - 1u) / ST7701_PIO_MAX_HZ;
+  if (st->row_shift == 0) {
+    div = div < ST7701_PSRAM_MIN_DIV ? ST7701_PSRAM_MIN_DIV : div + (div & 1u);
+  }
+  st->div = div;
+}
+
+// At 240, one framebuffer in SRAM; at 480, two in PSRAM and the ring of rows
+static bool _dev_st7701_alloc(_dev_st7701_t *st) {
+  size_t pixels = (size_t)st->width * st->height;
+  if (st->row_shift != 0) {
+    st->framebuffer[0] = st->framebuffer[1] = sys_calloc(pixels, sizeof(uint16_t));
+    return st->framebuffer[0] != NULL;
+  }
+  sys_mem_arena_t *psram = sys_mem_psram();
+  if (psram == NULL) {
+    return false;
+  }
+  st->lines = sys_calloc((size_t)ST7701_LINES * st->width, sizeof(uint16_t));
+  st->framebuffer[0] = sys_mem_arena_alloc(psram, pixels * sizeof(uint16_t));
+  st->framebuffer[1] = sys_mem_arena_alloc(psram, pixels * sizeof(uint16_t));
+  if (st->lines == NULL || st->framebuffer[0] == NULL || st->framebuffer[1] == NULL) {
+    return false;
+  }
+  memset(st->framebuffer[0], 0, pixels * sizeof(uint16_t));
+  memset(st->framebuffer[1], 0, pixels * sizeof(uint16_t));
+  return true;
+}
+
 static void _dev_st7701_free(_dev_st7701_t *st) {
   if (st->irqs) {
     uint timing_irq = PIO_IRQ_NUM(st->pio, 1);
@@ -453,8 +572,16 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
 
   // Their interrupts, which they raise as they finish, though they're not
   // enabled, cleared, so the next to claim them doesn't see one at once
-  for (int i = 0; i < 2; i++) {
-    int channel = i == 0 ? st->dma : st->dma_chain;
+  if (st->dma_fill >= 0) {
+    // The stream stopped, its channel too, and what it fetched emptied
+    xip_ctrl_hw->stream_ctr = 0;
+    dma_channel_abort((uint)st->dma_fill);
+    while (!(xip_ctrl_hw->stat & XIP_STAT_FIFO_EMPTY_BITS)) {
+      (void)xip_aux_hw->stream;
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    int channel = i == 0 ? st->dma : i == 1 ? st->dma_chain : st->dma_fill;
     if (channel >= 0) {
       dma_hw->intr = 1u << channel;
       dma_channel_unclaim((uint)channel);
@@ -480,7 +607,13 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
   hw_gpio_deinit(st->cs);
   hw_gpio_deinit(st->sda);
   hw_gpio_deinit(st->sck);
-  sys_free(st->framebuffer);
+  if (st->lines != NULL) {
+    sys_free(st->lines);
+    sys_mem_arena_free(sys_mem_psram(), st->framebuffer[1]);
+    sys_mem_arena_free(sys_mem_psram(), st->framebuffer[0]);
+  } else {
+    sys_free(st->framebuffer[0]);
+  }
   sys_free(st);
 }
 
@@ -488,7 +621,7 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
 // LIFECYCLE
 
 _dev_st7701_t *_dev_st7701_init(const _dev_st7701_config_t *config) {
-  if (config == NULL || config->width != 240 || config->height != 240 ||
+  if (config == NULL || (config->size != 240 && config->size != ST7701_PANEL_SIZE) ||
       (config->rotation != 0 && config->rotation != 180)) {
     return NULL;
   }
@@ -496,10 +629,11 @@ _dev_st7701_t *_dev_st7701_init(const _dev_st7701_config_t *config) {
   if (st == NULL) {
     return NULL;
   }
-  st->dma = st->dma_chain = -1;
-  st->width = config->width;
-  st->height = config->height;
-  st->row_shift = 1;
+  st->dma = st->dma_chain = st->dma_fill = -1;
+  st->width = st->height = config->size;
+  st->row_shift = config->size == ST7701_PANEL_SIZE ? 0 : 1;
+  st->pending = -1;
+  _dev_st7701_clock(st);
 
   // The pins, the serial bus's idle, with its chip select high
   bool ok = _dev_st7701 == NULL;
@@ -520,8 +654,7 @@ _dev_st7701_t *_dev_st7701_init(const _dev_st7701_config_t *config) {
   if (ok) {
     hw_gpio_set(st->cs, true);
     hw_gpio_set(st->sck, false);
-    st->framebuffer = sys_calloc((size_t)st->width * st->height, sizeof(uint16_t));
-    ok = st->framebuffer != NULL && _dev_st7701_claim_pio(st);
+    ok = _dev_st7701_alloc(st) && _dev_st7701_claim_pio(st);
   }
   if (ok) {
     ok = _dev_st7701_start_dma(st);
@@ -558,6 +691,32 @@ void _dev_st7701_deinit(_dev_st7701_t *st) {
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-uint16_t *_dev_st7701_framebuffer(_dev_st7701_t *st) {
-  return st == NULL ? NULL : st->framebuffer;
+uint16_t *_dev_st7701_back(_dev_st7701_t *st) {
+  if (st == NULL) {
+    return NULL;
+  }
+  return st->lines == NULL ? st->framebuffer[0] : st->framebuffer[st->frame ^ 1u];
 }
+
+uint16_t *_dev_st7701_front(_dev_st7701_t *st) {
+  return st == NULL ? NULL : st->framebuffer[st->frame];
+}
+
+void _dev_st7701_swap(_dev_st7701_t *st, uint16_t y, uint16_t rows) {
+  if (st == NULL || st->lines == NULL) {
+    return;
+  }
+  // What was drawn, written from the cache to PSRAM, where the stream reads it
+  uint16_t *back = st->framebuffer[st->frame ^ 1u];
+  if (rows > 0 && y < st->height) {
+    rows = (uint16_t)(y + rows > st->height ? st->height - y : rows);
+    uintptr_t offset = (uintptr_t)(back + (size_t)y * st->width) - XIP_BASE;
+    xip_cache_clean_range(offset, (size_t)rows * st->width * sizeof(uint16_t));
+  }
+  st->pending = (int8_t)(st->frame ^ 1u);
+}
+
+bool _dev_st7701_ready(_dev_st7701_t *st) {
+  return st != NULL && st->pending < 0 && st->next == st->frame;
+}
+

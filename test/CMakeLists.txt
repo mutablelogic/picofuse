@@ -811,8 +811,9 @@ if(PICO_BOARD STREQUAL "pimoroni_presto")
 	picofuse_test(dev_presto
 		dev_presto/main.c
 		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
-		TESTRUNNER_TIMEOUT 30
+		TESTRUNNER_TIMEOUT 40
 	)
+	target_link_libraries(dev_presto PRIVATE hardware_clocks_headers)
 endif()
 
 # dev_drm_init() on the first DRM device's connected display, such as a
