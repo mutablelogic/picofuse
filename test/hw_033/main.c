@@ -31,7 +31,13 @@ static size_t _xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
   return tx + rx;
 }
 
-static const hw_deviceio_ops_t _ops = {.xfr = _xfr};
+static size_t _read_reg(hw_deviceio_t *device, uint8_t reg, void *data, size_t len,
+                        uint32_t timeout_ms) {
+  (void)reg;
+  return _xfr(device, data, 0, len, timeout_ms);
+}
+
+static const hw_deviceio_ops_t _ops = {.xfr = _xfr, .read_reg = _read_reg};
 
 static pthread_mutex_t _lock = PTHREAD_MUTEX_INITIALIZER;
 static int _callbacks = 0;
@@ -43,19 +49,41 @@ static uint8_t _buf[64];
 
 static void _on_done(hw_deviceio_t *device, size_t transferred, void *userdata) {
   (void)userdata;
-  pthread_mutex_lock(&_lock);
-  _callbacks++;
-  _transferred = transferred;
-  _elsewhere = !pthread_equal(pthread_self(), _main);
-  bool again = _chained > 0;
-  pthread_mutex_unlock(&_lock);
 
-  // The next, unless the device is closing, when it's refused
-  if (again && hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL)) {
-    pthread_mutex_lock(&_lock);
+  // The next is reserved before it's started, so the next callback, which can
+  // start before this returns, sees the count it leaves, and given back if it's
+  // refused, as it is once the device is closing
+  pthread_mutex_lock(&_lock);
+  bool again = _chained > 0;
+  if (again) {
     _chained--;
+  }
+  pthread_mutex_unlock(&_lock);
+  if (again && !hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL)) {
+    pthread_mutex_lock(&_lock);
+    _chained++;
     pthread_mutex_unlock(&_lock);
   }
+
+  // Counted once its bookkeeping is done
+  pthread_mutex_lock(&_lock);
+  _transferred = transferred;
+  _elsewhere = !pthread_equal(pthread_self(), _main);
+  _callbacks++;
+  pthread_mutex_unlock(&_lock);
+}
+
+static int _chain_left(void) {
+  pthread_mutex_lock(&_lock);
+  int n = _chained;
+  pthread_mutex_unlock(&_lock);
+  return n;
+}
+
+static void _chain(int n) {
+  pthread_mutex_lock(&_lock);
+  _chained = n;
+  pthread_mutex_unlock(&_lock);
 }
 
 static int _count(void) {
@@ -99,23 +127,35 @@ test_main_hw(0) {
   test_assert(_wait(2));
 
   // Started from the callback, one after another
-  _chained = 3;
+  _chain(3);
   test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
-  test_assert(_wait(6) && _chained == 0 && _transferred == 8);
+  test_assert(_wait(6) && _chain_left() == 0 && _transferred == 8);
+
+  // Blocking transfers and register reads on this thread, while transfers chain
+  // from the callback on others, never overlap
+  int before_chain = _count();
+  _chain(5);
+  test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
+  for (int i = 0; i < 4; i++) {
+    uint8_t reg[4];
+    test_assert(hw_deviceio_xfr(device, _buf, 4, 0, 0) == 4);
+    test_assert(hw_deviceio_read_reg(device, 0x10, reg, sizeof(reg), 0) == sizeof(reg));
+  }
+  test_assert(_wait(before_chain + 6) && !_overlapped);
 
   // Deinitialized while transfers chain from the callback: the one running
   // finishes, and its callback, before it returns, and no more start
   int xfrs = _xfrs;
   int before = _count();
-  _chained = 100;
+  _chain(100);
   test_assert(hw_deviceio_xfr_async(device, _buf, 8, 0, _on_done, NULL));
   hw_deviceio_deinit(device);
   int after = _count();
   test_assert(after > before && _xfrs == xfrs + (after - before));
   sys_sleep_ms(2 * SLOW_MS);
   test_assert(_count() == after && _xfrs == xfrs + (after - before));
-  test_assert(!_overlapped);
-  _chained = 0;
+  test_assert(!_overlapped && _chain_left() > 0);
+  _chain(0);
 
   // SPI and I2C, where there are, with whatever they return
   if (access("/dev/spidev0.0", R_OK | W_OK) == 0) {
