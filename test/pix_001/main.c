@@ -11,6 +11,7 @@
 #define HEIGHT 32
 
 static bool _ready = true; // what the backend's poll reports
+static bool _fail_lock = false; // whether the backend can't be locked
 static int _locks = 0;
 static int _draws = 0;
 static pix_point_t _origin; // the area the last draw was given
@@ -22,6 +23,9 @@ static uint32_t _pixels[WIDTH * HEIGHT];
 
 static pix_bitmap_t *_lock(pix_display_t *display) {
   _locks++;
+  if (_fail_lock) {
+    return NULL;
+  }
   display->bitmap.data = _pixels;
   display->bitmap.stride = WIDTH * 4;
   return &display->bitmap;
@@ -160,4 +164,23 @@ test_main_sys(0) {
 
   pix_display_deinit(display);
   test_assert(!pix_display_dirty(display, NULL, NULL));
+
+  // A first draw whose backend can't be locked isn't a draw: it's still
+  // changed, and drawn next time, without waiting for its interval
+  display =
+      _pix_display_alloc(&_ops, (pix_size_t){.w = WIDTH, .h = HEIGHT}, PIX_FMT_RGBA32);
+  test_assert(display != NULL);
+  pix_display_set_callback(display, _draw, &_draws);
+  pix_display_set_interval(display, 10000);
+  int draws = _draws;
+  _fail_lock = true;
+  test_assert(!pix_poll() && _draws == draws);
+  test_assert(pix_display_dirty(display, &origin, &size));
+  test_assert(_rect(origin, size, 0, 0, WIDTH, HEIGHT));
+  _fail_lock = false;
+  test_assert(pix_poll() && _draws == draws + 1);
+  test_assert(_rect(_origin, _size, 0, 0, WIDTH, HEIGHT));
+  pix_display_invalidate_all(display);
+  test_assert(!pix_poll()); // now it's drawn, its interval holds
+  pix_display_deinit(display);
 }

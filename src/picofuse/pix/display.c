@@ -85,7 +85,7 @@ bool _pix_display_due(pix_display_t *display, uint64_t now) {
   return due;
 }
 
-void _pix_display_draw(pix_display_t *display) {
+bool _pix_display_draw(pix_display_t *display) {
   // Snapshot together, under the same lock pix_display_set_callback() uses
   // to write them - otherwise a concurrent call to it could change `draw`
   // (or clear it to NULL) between the check below and the call further
@@ -105,14 +105,14 @@ void _pix_display_draw(pix_display_t *display) {
   }
   _PIX_DISPLAY_UNLOCK();
   if (!can) {
-    return;
+    return false;
   }
 
   // Dirty again, if the backend can't be locked, so it's drawn next time
   pix_bitmap_t *bitmap = display->ops->lock(display);
   if (bitmap == NULL) {
     pix_display_invalidate(display, display->drawn_origin, display->drawn_size);
-    return;
+    return false;
   }
 
   // Draw and then unlock
@@ -124,6 +124,7 @@ void _pix_display_draw(pix_display_t *display) {
   display->drawing = false;
   _PIX_DISPLAY_UNLOCK();
   display->ops->unlock(display);
+  return true;
 }
 
 // The smallest rectangle which covers both, where an empty one covers nothing

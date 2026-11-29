@@ -124,9 +124,11 @@ void pix_display_invalidate_all(pix_display_t *display);
  * @return `true` if an area has changed, or `false` if none has, or the
  * display is invalid, when @p origin and @p size are zero.
  *
- * In a draw callback, it's the area being drawn, which the callback only
- * has to redraw, though it can redraw more. Otherwise, it's the area
- * waiting to be.
+ * In a draw callback, it's the area being drawn, which is all the callback
+ * has to redraw, and all a backend has to send to the screen: what's drawn
+ * outside it may not be shown, so a callback should mark what it changes with
+ * pix_display_invalidate() before it's drawn. Otherwise, it's the area waiting
+ * to be.
  */
 bool pix_display_dirty(pix_display_t *display, pix_point_t *origin,
                        pix_size_t *size);
@@ -149,7 +151,7 @@ void pix_display_deinit(pix_display_t *display);
 /**
  * @brief Service whichever allocated display needs updating.
  * @ingroup Pixel
- * @return `true` if a display is found and polled.
+ * @return `true` if a display was redrawn.
  *
  * Call this from the application's own main loop. It polls every display's
  * backend, and redraws the next display which has changed (see
