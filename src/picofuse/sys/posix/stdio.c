@@ -80,11 +80,12 @@ static void _sys_stdio_restore_flags(sys_iostream_t *stream) {
   }
 }
 
-// A readable stream is watched while it has a callback. It's added under the
-// callback lock, so a callback which runs at once, as it's readable already, sees
-// it watched. Removing it always asks the watcher, outside the lock, which waits
-// for its callback, if it's running, even one which removed itself, so it's not
-// called once this returns.
+// A readable stream is watched while it has a callback. The watch and the
+// callback change together, under the callback lock, so a callback which runs at
+// once, as it's readable already, sees it watched, and a removal and an addition
+// at the same time can't leave them apart. Removing it then always waits, outside
+// the lock, which the callback takes, for its callback, if it's running, even one
+// which removed itself, so it's not called once this returns.
 static bool _sys_stdio_set_callback(sys_iostream_t *stream,
                                     sys_iostream_callback_t callback,
                                     void *userdata) {
@@ -92,12 +93,22 @@ static bool _sys_stdio_set_callback(sys_iostream_t *stream,
     return false;
   }
   if (callback == NULL) {
-    _sys_watch_remove(stream->backend.fd.value);
     pthread_mutex_lock(&_sys_stdio_callback_lock);
-    stream->backend.fd.watched = false;
+    if (stream->backend.fd.watched) {
+      _sys_watch_cancel(stream->backend.fd.value);
+      stream->backend.fd.watched = false;
+    }
     stream->backend.fd.callback = NULL;
     stream->backend.fd.userdata = NULL;
-    _sys_stdio_restore_flags(stream);
+    pthread_mutex_unlock(&_sys_stdio_callback_lock);
+    _sys_watch_wait(stream->backend.fd.value);
+
+    // Blocking again, once a callback which was reading has finished, unless
+    // it's watched again since
+    pthread_mutex_lock(&_sys_stdio_callback_lock);
+    if (!stream->backend.fd.watched) {
+      _sys_stdio_restore_flags(stream);
+    }
     pthread_mutex_unlock(&_sys_stdio_callback_lock);
     return true;
   }

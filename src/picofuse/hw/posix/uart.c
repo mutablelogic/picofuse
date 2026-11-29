@@ -256,9 +256,11 @@ static ptrdiff_t _hw_uart_ops_seek(sys_iostream_t *s, ptrdiff_t offset,
   return ok ? 0 : -1;
 }
 
-// Watched while there's a callback, added under the lock, so a callback which
-// runs at once, as there's data already, sees it set. Removing it waits for a
-// callback which is running. A byte which was peeked at isn't the device's any
+// Watched while there's a callback. The watch and the callback change together,
+// under the lock, so a callback which runs at once, as there's data already, sees
+// it set, and a removal and an addition at the same time can't leave them
+// apart. Removing it then waits, outside the lock, which the callback takes, for
+// a callback which is running. A byte which was peeked at isn't the device's any
 // more, so the watcher won't report it: the callback's told about it here,
 // before this returns.
 static bool _hw_uart_ops_set_callback(sys_iostream_t *s,
@@ -266,12 +268,15 @@ static bool _hw_uart_ops_set_callback(sys_iostream_t *s,
                                       void *userdata) {
   _hw_uart_ctx_t *ctx = (_hw_uart_ctx_t *)s->backend.uart.instance;
   if (callback == NULL) {
-    _sys_watch_remove(ctx->fd);
     sys_mutex_lock(ctx->lock);
-    ctx->watched = false;
+    if (ctx->watched) {
+      _sys_watch_cancel(ctx->fd);
+      ctx->watched = false;
+    }
     s->backend.uart.callback = NULL;
     s->backend.uart.userdata = NULL;
     sys_mutex_unlock(ctx->lock);
+    _sys_watch_wait(ctx->fd);
     return true;
   }
   sys_mutex_lock(ctx->lock);

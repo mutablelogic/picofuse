@@ -134,25 +134,37 @@ bool _sys_watch_add(int fd, _sys_watch_func_t func, void *context) {
   return added;
 }
 
-// Every slot of the descriptor's, watched or retiring: a watched one stops being
-// watched, and retires if its function's running, and any whose function is
-// running is waited for, unless it's that function removing it, so a second
-// remover, or one after its function removed itself, waits too
-void _sys_watch_remove(int fd) {
+// The descriptor's watched slot stops being watched, and retires if its
+// function's running, without waiting for it
+void _sys_watch_cancel(int fd) {
+  pthread_mutex_lock(&_sys_watch_lock);
+  for (size_t i = 0; i < SYS_WATCH_CAPACITY; i++) {
+    _sys_watch_t *watch = &_sys_watch[i];
+    if (watch->state == _SYS_WATCH_USED && watch->fd == fd) {
+      _sys_watch_os_remove(fd);
+      watch->state = _sys_watch_calling == watch ? _SYS_WATCH_RETIRING : _SYS_WATCH_FREE;
+    }
+  }
+  pthread_mutex_unlock(&_sys_watch_lock);
+}
+
+// Any slot of the descriptor's whose function is running is waited for, unless
+// it's that function waiting, so a second remover, or one after its function
+// removed itself, waits too
+void _sys_watch_wait(int fd) {
   bool self = _sys_watch_started && pthread_equal(pthread_self(), _sys_watch_thread);
   pthread_mutex_lock(&_sys_watch_lock);
   for (size_t i = 0; i < SYS_WATCH_CAPACITY; i++) {
     _sys_watch_t *watch = &_sys_watch[i];
-    if (watch->state == _SYS_WATCH_FREE || watch->fd != fd) {
-      continue;
-    }
-    if (watch->state == _SYS_WATCH_USED) {
-      _sys_watch_os_remove(fd);
-      watch->state = _sys_watch_calling == watch ? _SYS_WATCH_RETIRING : _SYS_WATCH_FREE;
-    }
-    while (!self && _sys_watch_calling == watch) {
+    while (!self && watch->state != _SYS_WATCH_FREE && watch->fd == fd &&
+           _sys_watch_calling == watch) {
       pthread_cond_wait(&_sys_watch_idle, &_sys_watch_lock);
     }
   }
   pthread_mutex_unlock(&_sys_watch_lock);
+}
+
+void _sys_watch_remove(int fd) {
+  _sys_watch_cancel(fd);
+  _sys_watch_wait(fd);
 }
