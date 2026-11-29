@@ -23,7 +23,14 @@ static bool _dev_dbi_send(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, siz
     return true;
   }
   hw_gpio_set(dbi->dc_pin, true);
-  return hw_deviceio_xfr(dbi->device, (void *)args, argc, 0, 0) == argc;
+  for (size_t sent = 0; sent < argc;) {
+    size_t n = argc - sent < DEV_DBI_CHUNK_BYTES ? argc - sent : DEV_DBI_CHUNK_BYTES;
+    if (hw_deviceio_xfr(dbi->device, (void *)(args + sent), n, 0, 0) != n) {
+      return false;
+    }
+    sent += n;
+  }
+  return true;
 }
 
 bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t argc) {

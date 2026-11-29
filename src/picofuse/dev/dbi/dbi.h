@@ -27,7 +27,8 @@ typedef struct {
   uint16_t y_offset;  // rotation, for a panel smaller than the controller's
 } _dev_dbi_t;
 
-// Writes a command, and its arguments if there are any
+// Writes a command, and its arguments if there are any, in pieces Linux's
+// spidev takes, within the one chip select if it's the driver's
 bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t argc);
 
 // Sets the window which the pixels written next fill, at the panel's offset,

@@ -768,6 +768,14 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_uc8151_display() on a Pimoroni Pico Inky Pack - see dev_uc8151/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_uc8151
+		dev_uc8151/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+	)
+endif()
+
 # dev_drm_init() on the first DRM device's connected display, such as a
 # Raspberry Pi's DSI display - skips without one, see dev_drm/main.c
 if(NOT DEFINED PICO_BOARD)

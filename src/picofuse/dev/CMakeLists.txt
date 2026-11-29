@@ -42,6 +42,7 @@ picofuse_library(
         dbi/dbi.c
         dbi/display.c
         st7789/st7789.c
+        uc8151/uc8151.c
         stmpe610/stmpe610.c
         stmpe610/hid.c
         ${_sdl_src}

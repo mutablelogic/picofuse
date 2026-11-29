@@ -11,6 +11,7 @@
  * - Linux DRM/KMS: `dev_drm_init()`
  * - ILI9341, over SPI: `dev_ili9341_display()`
  * - ST7789, over SPI: `dev_st7789_display()`
+ * - UC8151 e-ink, over SPI: `dev_uc8151_display()`
  *
  * A display is usually backed by a bitmap buffer of a specific pixel
  * format, but how that's implemented is up to the backend.
