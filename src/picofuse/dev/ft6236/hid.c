@@ -10,12 +10,9 @@
 // default is 60 frames/second (~16.7ms, section 2.3 "Operation Modes") -
 // INT there is a per-frame "data ready" pulse, not a level held for the
 // duration of a touch, so polling faster than the chip's own scan
-// cadence risks reading its 15-byte register burst mid-update (observed
-// on real hardware: a torn read misreported as a lift - state
-// alternating on/off/repeat every poll, with the "off" always at a
-// suspicious x=0/y=0). 20ms, comfortably above the 16.7ms Active Mode
-// frame period, not the datasheet's own faster-sounding 10ms headline
-// figure.
+// cadence risks reading its 15-byte register burst mid-update. 20ms,
+// comfortably above the 16.7ms Active Mode frame period, not the
+// datasheet's own faster-sounding 10ms headline figure.
 #define FT6236_HID_MIN_POLLING_INTERVAL_MS 20u
 
 ///////////////////////////////////////////////////////////////////////////////

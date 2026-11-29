@@ -1,5 +1,7 @@
+#include "../../hid/private.h"
 #include "../../pix/private.h"
 #include "../st7701/st7701.h"
+#include <picofuse/dev/ft6236.h>
 #include <picofuse/dev/pimoroni/presto.h>
 #include <picofuse/sys.h>
 #include <hardware/clocks.h>
@@ -20,6 +22,8 @@
 // CONSTANTS
 
 #define PRESTO_PWM_PERIOD_NS 40000u // 25 kHz, which can't be heard
+#define PRESTO_TOUCH_ADDR 0x48u     // not the FT6236's usual 0x38
+#define PRESTO_TOUCH_POLL_MS 20u    // see FT6236_HID_MIN_POLLING_INTERVAL_MS
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -30,6 +34,15 @@ struct dev_presto_t {
   hw_gpio_t *backlight_pin;
   hw_pwm_t *backlight_pwm;
   hw_led_t *backlight;
+  uint16_t size, rotation;
+
+  // The touchscreen, from the first dev_presto_register_hid(), and its HID
+  // device, while it's registered
+  hw_gpio_t *touch_sda, *touch_scl, *touch_int;
+  hw_deviceio_t *touch_i2c;
+  dev_ft6236_t *ft6236;
+  hid_t *hid;
+  hid_device_t *touch;
 };
 
 typedef struct {
@@ -139,7 +152,93 @@ static bool _dev_presto_clock(uint32_t hz) {
           psram_reinitialize() == PICO_OK);
 }
 
+// A touch, from the panel's 480x480 to the display's pixels and rotation
+static void _dev_presto_touch(dev_ft6236_t *ft6236, const hid_touch_t *touch, void *userdata) {
+  (void)ft6236;
+  hid_device_t *device = userdata;
+  dev_presto_t *presto;
+  memcpy(&presto, device->context, sizeof(presto));
+  int32_t max = ST7701_PANEL_SIZE - 1;
+  int32_t x = touch->point.x < 0 ? 0 : touch->point.x > max ? max : touch->point.x;
+  int32_t y = touch->point.y < 0 ? 0 : touch->point.y > max ? max : touch->point.y;
+  if (presto->rotation == 180) {
+    x = max - x;
+    y = max - y;
+  }
+  x = x * presto->size / ST7701_PANEL_SIZE;
+  y = y * presto->size / ST7701_PANEL_SIZE;
+  hid_event_queue_touch(device, touch->state, (pix_point_t){(int16_t)x, (int16_t)y}, touch->slot,
+                        touch->pressure);
+}
+
+static bool _dev_presto_touch_read(hid_device_t *device, void *userdata) {
+  (void)userdata;
+  dev_presto_t *presto;
+  memcpy(&presto, device->context, sizeof(presto));
+  dev_ft6236_poll(presto->ft6236);
+  return true;
+}
+
+// From hid_deregister(), or dev_presto_deinit()
+static bool _dev_presto_touch_deinit(hid_device_t *device, void *userdata) {
+  (void)userdata;
+  dev_presto_t *presto;
+  memcpy(&presto, device->context, sizeof(presto));
+  dev_ft6236_set_callback(presto->ft6236, NULL, NULL);
+  presto->touch = NULL;
+  presto->hid = NULL;
+  return true;
+}
+
+static const hid_device_callbacks_t _dev_presto_touch_callbacks = {
+    .read = _dev_presto_touch_read,
+    .deinit = _dev_presto_touch_deinit,
+};
+
+// The touch controller, on its own I2C bus, which isn't reset, as Pimoroni's
+// own driver doesn't
+// A fresh FT6236 handle for each registration, so the first touch a new one
+// sees is a press, even if a finger was down as the last was deregistered; its
+// bus and pins are set up the first time
+static bool _dev_presto_touch_init(dev_presto_t *presto) {
+  if (presto->touch_i2c == NULL) {
+    presto->touch_sda = hw_gpio_init(0, PRESTO_TOUCH_SDA_PIN, hw_gpio_i2c);
+    presto->touch_scl = hw_gpio_init(0, PRESTO_TOUCH_SCL_PIN, hw_gpio_i2c);
+    presto->touch_int = hw_gpio_init(0, PRESTO_TOUCH_INT_PIN, hw_gpio_pullup);
+    if (presto->touch_sda == NULL || presto->touch_scl == NULL || presto->touch_int == NULL) {
+      return false;
+    }
+    presto->touch_i2c =
+        hw_i2c_init(PRESTO_TOUCH_I2C, PRESTO_TOUCH_ADDR, presto->touch_sda, presto->touch_scl);
+    if (presto->touch_i2c == NULL) {
+      return false;
+    }
+  }
+  dev_ft6236_deinit(presto->ft6236);
+  presto->ft6236 = NULL;
+  dev_ft6236_config_t config;
+  dev_ft6236_default_config(&config);
+  config.int_pin = presto->touch_int;
+  presto->ft6236 = dev_ft6236_init(presto->touch_i2c, &config);
+  return presto->ft6236 != NULL;
+}
+
+static void _dev_presto_touch_free(dev_presto_t *presto) {
+  if (presto->touch != NULL) {
+    hid_deregister(presto->hid, presto->touch);
+  }
+  dev_ft6236_deinit(presto->ft6236);
+  hw_deviceio_deinit(presto->touch_i2c);
+  hw_gpio_deinit(presto->touch_int);
+  hw_gpio_deinit(presto->touch_scl);
+  hw_gpio_deinit(presto->touch_sda);
+  presto->ft6236 = NULL;
+  presto->touch_i2c = NULL;
+  presto->touch_int = presto->touch_scl = presto->touch_sda = NULL;
+}
+
 static void _dev_presto_free(dev_presto_t *presto) {
+  _dev_presto_touch_free(presto);
   hw_led_clear(presto->backlight);
   hw_led_deinit(presto->backlight);
   hw_pwm_deinit(presto->backlight_pwm);
@@ -163,7 +262,7 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
       (unsigned)config->clock >= sizeof(clocks) / sizeof(clocks[0])) {
     return NULL;
   }
-  uint16_t size = config->size == dev_presto_size_480 ? 480 : 240;
+  uint16_t size = config->size == dev_presto_size_480 ? ST7701_PANEL_SIZE : 240;
 
   // Not a second, and then the system clock, as the panel's timing and the
   // backlight follow it, which is put back if it doesn't start
@@ -180,6 +279,8 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
     _dev_presto_clock(previous_hz);
     return NULL;
   }
+  presto->size = size;
+  presto->rotation = config->rotation;
 
   // The backlight first, off, so the panel isn't seen starting
   presto->backlight_pin = hw_gpio_init(0, PRESTO_BACKLIGHT_PIN, hw_gpio_pwm);
@@ -247,4 +348,25 @@ pix_display_t *dev_presto_display(dev_presto_t *presto) {
 
 hw_led_t *dev_presto_backlight(dev_presto_t *presto) {
   return presto == NULL ? NULL : presto->backlight;
+}
+
+hid_device_t *dev_presto_register_hid(dev_presto_t *presto, hid_t *instance, void *userdata) {
+  if (presto == NULL || instance == NULL || presto->touch != NULL) {
+    return NULL;
+  }
+  if (!_dev_presto_touch_init(presto)) {
+    _dev_presto_touch_free(presto);
+    return NULL;
+  }
+  hid_device_t *device =
+      hid_register(instance, "touch", 0, hid_type_other, hid_class_touchscreen,
+                   PRESTO_TOUCH_POLL_MS, userdata, _dev_presto_touch_callbacks);
+  if (device == NULL) {
+    return NULL;
+  }
+  memcpy(device->context, &presto, sizeof(presto));
+  presto->hid = instance;
+  presto->touch = device;
+  dev_ft6236_set_callback(presto->ft6236, _dev_presto_touch, device);
+  return device;
 }

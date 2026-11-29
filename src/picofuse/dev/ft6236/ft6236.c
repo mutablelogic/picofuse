@@ -127,9 +127,14 @@ _dev_ft6236_parse_frame(dev_ft6236_t *ft6236, const uint8_t *buffer,
     }
   }
 
+  // A slot not in this frame is lifted, where it last was, rather than at
+  // (0,0), so a lift is reported where the contact was, and once: a slot
+  // already lifted, as the frame before reported it up, is unchanged
   for (uint8_t i = 0; i < DEV_FT6236_MAX_POINTS; i++) {
     if (!slot_seen[i]) {
       ft6236->slot_track_id[i] = FT6236_TRACK_ID_NONE;
+      memcpy(&touches[i], &ft6236->last_touches[i], sizeof(touches[i]));
+      touches[i].state = hid_state_off;
     }
   }
 }
@@ -284,6 +289,14 @@ void dev_ft6236_poll(dev_ft6236_t *ft6236) {
       // Consumers can then always treat "repeat" as "this slot is
       // already known to be down", never a state they have to infer.
       bool was_off = ft6236->last_touches[i].state == hid_state_off;
+      // A contact still reported down after the frame it began in is a
+      // move, not another press
+      if (!was_off && touches[i].state == hid_state_on) {
+        touches[i].state = hid_state_repeat;
+        if (memcmp(&touches[i], &ft6236->last_touches[i], sizeof(touches[i])) == 0) {
+          continue;
+        }
+      }
       hid_touch_t touch = touches[i];
       ft6236->last_touches[i] = touch;
       if (ft6236->callback != NULL) {
