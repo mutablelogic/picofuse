@@ -13,6 +13,7 @@
 // thread when it's readable (see sys/posix/watch.h), never polled. Keys are
 // picofuse's keycodes, which are Linux's, and touches are touch events, from a
 // multi-touch device's slots, or a single-touch device's BTN_TOUCH and position,
+// or a mouse's pointer, which it moves and whose left button presses it,
 // reported when the device ends a report with SYN_REPORT.
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -44,6 +45,11 @@ typedef struct {
   uint16_t rotation;       // its points are turned, for a display which is
   uint16_t width, height;  // its size, in its own points
   int32_t min_x, min_y;    // where its axes start, which turned points are from
+  bool relative;           // it's a mouse, which moves its pointer
+  int32_t pointer_x, pointer_y; // where its pointer is, within its size
+  bool pointer_down;       // its left button's pressed, as of the last report
+  bool pointer_pressed;    // and in the report being read
+  bool pointer_moved;      // its pointer moved in the report being read
   bool multitouch; // it's sent a slot's tracking ID, so its slots are used
   bool single;     // what's pending in slot 0 is a single-touch device's
   int slot;        // the slot being reported
@@ -81,6 +87,10 @@ static void _hid_evdev_discard(_hid_evdev_slot_t *slot) { slot->changed = false;
 // A key pressed, repeating or released, unless it's a lock repeating, or one of a
 // touchscreen's own buttons, which are touches
 static void _hid_evdev_key(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
+  if (code == BTN_LEFT && evdev->relative) {
+    evdev->pointer_pressed = value != 0; // a mouse's, which presses its pointer
+    return;
+  }
   if (code == BTN_TOUCH) {
     if (!evdev->multitouch) {
       _hid_evdev_pending(evdev, 0)->next_id = value != 0 ? 0 : -1;
@@ -182,6 +192,42 @@ static uint16_t _hid_evdev_range(int fd, unsigned int axis, int32_t *minimum) {
   return (uint16_t)(info.maximum - info.minimum + 1);
 }
 
+// A mouse's pointer moved, kept within its size, or else from 0
+static void _hid_evdev_rel(_hid_evdev_t *evdev, uint16_t code, int32_t value) {
+  if (code != REL_X && code != REL_Y) {
+    return; // a wheel, say
+  }
+  evdev->relative = true;
+  int32_t *p = code == REL_X ? &evdev->pointer_x : &evdev->pointer_y;
+  int32_t max = (code == REL_X ? evdev->width : evdev->height) - 1;
+  int64_t next = (int64_t)*p + value;
+  if (next < 0) {
+    next = 0;
+  }
+  if (next > (max >= 0 ? max : INT16_MAX)) {
+    next = max >= 0 ? max : INT16_MAX;
+  }
+  *p = (int32_t)next;
+  evdev->pointer_moved = true;
+}
+
+// A mouse's pointer, at the end of a report: its button pressed or released
+// there, or else it moved, pressed or not
+static void _hid_evdev_pointer(_hid_evdev_t *evdev) {
+  hid_state_t state;
+  if (evdev->pointer_pressed != evdev->pointer_down) {
+    state = evdev->pointer_pressed ? hid_state_on : hid_state_off;
+  } else if (evdev->pointer_moved) {
+    state = evdev->pointer_down ? hid_state_repeat : hid_state_hover;
+  } else {
+    return;
+  }
+  evdev->pointer_down = evdev->pointer_pressed;
+  evdev->pointer_moved = false;
+  pix_point_t point = {.x = (int16_t)evdev->pointer_x, .y = (int16_t)evdev->pointer_y};
+  _hid_evdev_touch(evdev, state, point, 0);
+}
+
 // The end of a report: each slot's pending contact replaces its last. A different
 // tracking ID ends the last at its point and begins the next, and the same one
 // which has moved is a move.
@@ -209,6 +255,9 @@ static void _hid_evdev_report(_hid_evdev_t *evdev) {
     slot->point = slot->next_point;
   }
   evdev->single = false;
+  if (evdev->relative) {
+    _hid_evdev_pointer(evdev);
+  }
 }
 
 // After dropped events, what's pending is forgotten, so it starts again from the
@@ -218,6 +267,8 @@ static void _hid_evdev_forget(_hid_evdev_t *evdev) {
     _hid_evdev_discard(&evdev->slots[i]);
   }
   evdev->single = false;
+  evdev->pointer_pressed = evdev->pointer_down;
+  evdev->pointer_moved = false;
 }
 
 // On the watcher's thread, each time it's readable: everything that's waiting
@@ -250,6 +301,8 @@ static void _hid_evdev_ready(void *context) {
         _hid_evdev_key(evdev, e->code, e->value);
       } else if (e->type == EV_ABS) {
         _hid_evdev_abs(evdev, e->code, e->value);
+      } else if (e->type == EV_REL) {
+        _hid_evdev_rel(evdev, e->code, e->value);
       }
     }
   }
@@ -310,6 +363,16 @@ hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
       evdev->height = _hid_evdev_range(evdev->fd, ABS_Y, &evdev->min_y);
     }
   }
+  // A mouse, which reports moving relatively, whose pointer starts in the middle
+  unsigned long rel[(REL_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))] = {0};
+  if (ioctl(evdev->fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0) {
+    size_t bits = 8 * sizeof(unsigned long);
+    evdev->relative = ((rel[REL_X / bits] >> (REL_X % bits)) & 1) != 0 ||
+                      ((rel[REL_Y / bits] >> (REL_Y % bits)) & 1) != 0;
+  }
+  evdev->pointer_x = evdev->width / 2;
+  evdev->pointer_y = evdev->height / 2;
+
   if (rotation != 0 && (evdev->width == 0 || evdev->height == 0)) {
     sys_debugf("hid", "evdev: %s is turned, but has no size", path);
     close(evdev->fd);

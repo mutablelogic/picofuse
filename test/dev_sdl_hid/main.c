@@ -8,7 +8,7 @@
 
 // dev_sdl_register_hid(): SDL's events, pushed onto its queue as if they'd
 // come from a hidden window, as HID events - Shift and A, A repeating, the
-// left mouse button pressed, dragged and released, moving without it, and
+// left mouse button pressed, dragged and released, moving without it, a hover, and
 // quitting. Then more keys than HID has room for at once, which all arrive,
 // Caps Lock held, which toggles once, and windows closed, which quit once the
 // display's is. Skips without a display to open a window on.
@@ -122,15 +122,15 @@ test_main_hw(0) {
   _button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 10, 12);
   _motion(SDL_BUTTON_LMASK, 11, 13);
   _button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 11, 13);
-  _motion(0, 20, 20);                                  // no button, so nothing
+  _motion(0, 20, 20);                                  // no button, so a hover
   _button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 1, 1); // nor the right
   SDL_Event quit = {.type = SDL_QUIT};
   _push(quit);
 
   // Read when HID polls it, or the display does
-  _collect(hid, queue, 9);
+  _collect(hid, queue, 10);
   sys_printf("[dev_sdl_hid] %d events\n", _count);
-  test_assert(_count == 9);
+  test_assert(_count == 10);
 
   // Shift, then A with Shift held, repeating, and both released
   test_assert(_keycode(0).keycode == KEYCODE_LEFTSHIFT && (_keycode(0).state & hid_state_on));
@@ -149,10 +149,14 @@ test_main_hw(0) {
   test_assert(_touch(6).point.x == 11 && _touch(6).point.y == 13);
   test_assert((_touch(7).state & hid_state_off) != 0);
 
+  // Moved with nothing pressed, a hover
+  test_assert(_touch(8).state == hid_state_hover);
+  test_assert(_touch(8).point.x == 20 && _touch(8).point.y == 20);
+
   // Quitting
-  test_assert(_events[8]->type == hid_event_type_signal);
-  test_assert(_events[8]->data.signal.signal == sys_env_signal_quit);
-  test_assert(_events[8]->device == device);
+  test_assert(_events[9]->type == hid_event_type_signal);
+  test_assert(_events[9]->data.signal.signal == sys_env_signal_quit);
+  test_assert(_events[9]->device == device);
 
   _free_events();
 

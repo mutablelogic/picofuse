@@ -425,8 +425,14 @@ typedef struct {
  *   high is the picture's (y, W-1-x) at 90, (W-1-x, H-1-y) at 180, and
  *   (H-1-y, x) at 270, the reverse of dev_drm_init()'s.
  *
- * A mouse which moves relatively isn't reported yet. hid_deregister() closes the
- * device.
+ * - A mouse's pointer is a touch too, in slot 0: the device keeps where it is,
+ *   from the mouse's movements, starting in the middle, within the config's
+ *   width and height, or else from 0. Its left button pressed is
+ *   `hid_state_on`, released `hid_state_off`, moved while it's pressed
+ *   `hid_state_repeat`, and moved while it's not `hid_state_hover`. Its other
+ *   buttons are keys.
+ *
+ * hid_deregister() closes the device.
  */
 hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
                                 const hid_evdev_config_t *config, void *userdata);

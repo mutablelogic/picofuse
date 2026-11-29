@@ -81,7 +81,8 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
  *   Shift and the other modifiers in its state.
  * - The left mouse button is a touch, in slot 0, at the pointer's place in the
  *   window, as on a touchscreen: pressed is `hid_state_on`, moved while it's
- *   pressed `hid_state_repeat`, and released `hid_state_off`.
+ *   pressed `hid_state_repeat`, and released `hid_state_off`. The mouse moving
+ *   while it's not pressed is `hid_state_hover`.
  * - Quitting, by closing the last window, or with Cmd-Q on a Mac, is a signal
  *   event of `sys_env_signal_quit`.
  *
