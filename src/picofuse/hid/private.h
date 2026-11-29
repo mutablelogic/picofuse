@@ -11,6 +11,8 @@ struct hid_device_t {
   hid_t *instance;
   const char *name;
   uint32_t id;
+  uint32_t generation; // this registration's, which its events carry, as a
+                       // slot's reused - see hid_event_current()
   hid_class_t hid_class;
   hid_device_callbacks_t callbacks;
 
@@ -52,6 +54,7 @@ struct hid_device_t {
 /** @brief Internal representation of a HID instance. */
 struct hid_t {
   sys_event_queue_t *queue;
+  uint32_t generations; // the last registration's generation, from 1
   hid_event_t events[HID_EVENT_CAPACITY];
   hid_device_t devices[HID_DEVICE_CAPACITY];
 };

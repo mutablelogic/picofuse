@@ -78,6 +78,9 @@ bool _hid_event_push(hid_event_t *event) {
     _hid_event_release(event);
     return false;
   }
+  _HID_LOCK();
+  event->generation = event->device->generation;
+  _HID_UNLOCK();
 
   if (!sys_event_queue_try_push(event->device->instance->queue,
                                 (sys_event_t)event)) {
@@ -290,6 +293,17 @@ bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date) {
   event->device = device;
   event->data.time.date = *date;
   return _hid_event_push(event);
+}
+
+bool hid_event_current(const hid_event_t *event) {
+  if (event == NULL || event->device == NULL) {
+    return false;
+  }
+  _HID_LOCK();
+  bool current = event->device->type != hid_type_none &&
+                 event->device->generation == event->generation;
+  _HID_UNLOCK();
+  return current;
 }
 
 bool hid_event_owned(const hid_t *instance, sys_event_t event) {
