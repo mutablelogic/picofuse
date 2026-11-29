@@ -382,6 +382,19 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
                                     void *userdata);
 
 /**
+ * @brief How hid_register_evdev() turns a touchscreen's points.
+ * @ingroup HID
+ */
+typedef struct {
+  uint16_t rotation; ///< Degrees its display's picture is turned clockwise - 0,
+                     ///< 90, 180 or 270 - as dev_drm_init() takes it, so
+                     ///< points are the picture's
+  uint16_t width;    ///< The touchscreen's width, in its own points, or 0 for
+                     ///< what the device reports
+  uint16_t height;   ///< Its height, or 0 for what the device reports
+} hid_evdev_config_t;
+
+/**
  * @brief Register a Linux input device, through evdev, such as a keyboard or a
  * touchscreen, as HID input.
  * @ingroup HID
@@ -390,8 +403,11 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
  * `/dev/input/by-id/` or `/dev/input/by-path/`, which don't change between
  * boots as event numbers can. It's opened for reading, which needs root, or
  * membership of the `input` group.
+ * @param config How its touches are turned, to match a display which is, or
+ * NULL for as they are.
  * @param userdata Opaque user data retrievable via hid_device_userdata().
- * @return Registered HID device descriptor, or NULL if it can't be opened, or it
+ * @return Registered HID device descriptor, or NULL if it can't be opened, the
+ * rotation's another, it's turned without a size it reports or is given, or it
  * isn't Linux.
  *
  * It's read when it's readable, on a thread of picofuse's, rather than polled:
@@ -402,12 +418,15 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
  * - A touchscreen's fingers are touch events, each in a slot of its own, from 0,
  *   at the device's own coordinates: pressed is `hid_state_on`, moved
  *   `hid_state_repeat`, and released `hid_state_off`. A device which follows one
- *   finger is slot 0.
+ *   finger is slot 0. Turned, a point (x, y) of a touchscreen W wide and H
+ *   high is the picture's (y, W-1-x) at 90, (W-1-x, H-1-y) at 180, and
+ *   (H-1-y, x) at 270, the reverse of dev_drm_init()'s.
  *
  * A mouse which moves relatively isn't reported yet. hid_deregister() closes the
  * device.
  */
-hid_device_t *hid_register_evdev(hid_t *instance, const char *path, void *userdata);
+hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
+                                const hid_evdev_config_t *config, void *userdata);
 
 /**
  * @brief Deregister and remove a HID device.

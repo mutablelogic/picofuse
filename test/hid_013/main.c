@@ -14,8 +14,8 @@
 // device would send them: keys pressed, repeating and released, Caps Lock held,
 // which toggles once, two fingers on a multi-touch device, events the kernel
 // dropped, a contact replaced within a report, a single-touch press before a
-// device's first tracking ID, and one finger on a single-touch device. Elsewhere
-// there's no evdev.
+// device's first tracking ID, one finger on a single-touch device, and one on a
+// device which is turned a quarter. Elsewhere there's no evdev.
 
 #if defined(__linux__)
 static struct input_event _buffer[32];
@@ -71,11 +71,11 @@ test_main_hw(0) {
   sys_event_queue_t *queue = sys_event_queue_init(32);
   hid_t *hid = hid_init(queue);
   test_assert(queue != NULL && hid != NULL);
-  test_assert(hid_register_evdev(hid, NULL, NULL) == NULL);
+  test_assert(hid_register_evdev(hid, NULL, NULL, NULL) == NULL);
 #if !defined(__linux__)
-  test_assert(hid_register_evdev(hid, "/dev/input/event0", NULL) == NULL);
+  test_assert(hid_register_evdev(hid, "/dev/input/event0", NULL, NULL) == NULL);
 #else
-  test_assert(hid_register_evdev(hid, "/nothing/here", NULL) == NULL);
+  test_assert(hid_register_evdev(hid, "/nothing/here", NULL, NULL) == NULL);
   char path[64], single[64], late[64];
   snprintf(path, sizeof(path), "/tmp/picofuse_hid_013_%d", (int)getpid());
   snprintf(single, sizeof(single), "/tmp/picofuse_hid_013_single_%d", (int)getpid());
@@ -84,7 +84,7 @@ test_main_hw(0) {
   _fifo(single);
   _fifo(late);
   int marker = 0;
-  hid_device_t *device = hid_register_evdev(hid, path, &marker);
+  hid_device_t *device = hid_register_evdev(hid, path, NULL, &marker);
   test_assert(device != NULL && hid_device_userdata(device) == &marker);
   int fd = open(path, O_WRONLY | O_NONBLOCK);
   test_assert(fd >= 0);
@@ -190,7 +190,7 @@ test_main_hw(0) {
 
   // A device whose BTN_TOUCH comes before its first tracking ID, which is for slot 1:
   // it's a multi-touch device, and slot 0 isn't pressed
-  hid_device_t *later = hid_register_evdev(hid, late, NULL);
+  hid_device_t *later = hid_register_evdev(hid, late, NULL, NULL);
   test_assert(later != NULL);
   fd = open(late, O_WRONLY | O_NONBLOCK);
   test_assert(fd >= 0);
@@ -214,7 +214,7 @@ test_main_hw(0) {
   unlink(late);
 
   // One finger, as a single-touch device reports it
-  hid_device_t *other = hid_register_evdev(hid, single, NULL);
+  hid_device_t *other = hid_register_evdev(hid, single, NULL, NULL);
   test_assert(other != NULL);
   fd = open(single, O_WRONLY | O_NONBLOCK);
   test_assert(fd >= 0);
@@ -232,6 +232,29 @@ test_main_hw(0) {
   _touch(queue, 0, hid_state_off, 7, 6);
   close(fd);
 
+  test_assert(hid_deregister(hid, other));
+
+  // Turned: another rotation, or one without a size, which a pipe doesn't report,
+  // can't be, and an 800x480 touchscreen turned a quarter has its points turned
+  hid_evdev_config_t turned = {.rotation = 45, .width = 800, .height = 480};
+  test_assert(hid_register_evdev(hid, single, &turned, NULL) == NULL);
+  turned = (hid_evdev_config_t){.rotation = 90};
+  test_assert(hid_register_evdev(hid, single, &turned, NULL) == NULL);
+  turned = (hid_evdev_config_t){.rotation = 90, .width = 800, .height = 480};
+  other = hid_register_evdev(hid, single, &turned, NULL);
+  test_assert(other != NULL);
+  fd = open(single, O_WRONLY | O_NONBLOCK);
+  test_assert(fd >= 0);
+  _event(EV_KEY, BTN_TOUCH, 1);
+  _event(EV_ABS, ABS_X, 100);
+  _event(EV_ABS, ABS_Y, 200);
+  _syn();
+  _event(EV_KEY, BTN_TOUCH, 0);
+  _syn();
+  _send(fd);
+  _touch(queue, 0, hid_state_on, 200, 699);
+  _touch(queue, 0, hid_state_off, 200, 699);
+  close(fd);
   test_assert(hid_deregister(hid, other));
   test_assert(hid_deregister(hid, device));
   unlink(single);

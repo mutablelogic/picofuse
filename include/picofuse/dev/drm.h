@@ -34,10 +34,15 @@
  * @brief Initialize a display on a DRM device.
  * @ingroup DRM
  * @param device The device, or `NULL` for "/dev/dri/card0".
+ * @param rotation Degrees the picture's turned clockwise on the screen - 0, 90,
+ * 180 or 270 - such as for a screen which is mounted upside down. 90 and 270
+ * swap its width and height. A touchscreen on it is turned the same way with
+ * hid_register_evdev()'s config.
  * @return A display handle for the device's first connected display, at its
- * preferred mode, whose size is the bitmap's in a draw callback. `NULL` if
- * there's none, it can't be opened or used, or it isn't Linux.
+ * preferred mode, whose size, turned, is the bitmap's in a draw callback.
+ * `NULL` if there's none, it can't be opened or used, the rotation's another,
+ * or it isn't Linux.
  */
-pix_display_t *dev_drm_init(const char *device);
+pix_display_t *dev_drm_init(const char *device, uint16_t rotation);
 
 /** @} */
