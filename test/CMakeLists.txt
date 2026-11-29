@@ -750,6 +750,38 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_drm_init() on the first DRM device's connected display, such as a
+# Raspberry Pi's DSI display - skips without one, see dev_drm/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(dev_drm
+		dev_drm/main.c
+		LIBRARIES picofuse-dev picofuse-pix
+	)
+endif()
+
+# dev_sdl_init() in a window, where SDL2 is installed - skips without it, see
+# dev_sdl/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(dev_sdl
+		dev_sdl/main.c
+		LIBRARIES picofuse-dev picofuse-pix
+	)
+endif()
+
+# pix_poll() redraws a display only when it's changed, its interval has
+# passed and its backend is ready, with the area which changed - see
+# pix_001/main.c
+picofuse_test(pix_001
+	pix_001/main.c
+	LIBRARIES picofuse-pix
+)
+
+# PIX_FMT_XRGB8888's bytes, reading back, fills and blending - see pix_002/main.c
+picofuse_test(pix_002
+	pix_002/main.c
+	LIBRARIES picofuse-pix
+)
+
 # hw_led_* against the board's default on-board LED (GPIO/PWM/Wi-Fi/
 # NeoPixel, or a Linux LED-class device, whichever it resolves to) - exits
 # cleanly if none is available, as on a Mac, or on Linux without root, see
