@@ -121,6 +121,18 @@ test_main_hw(0) {
   test_assert(_wait() && _callbacks == 1 && _transferred == 0);
   test_assert(!hw_deviceio_xfr_async(absent, _buf, 2, 0, NULL, NULL)); // no callback
 
+  // The bus closed, with its interrupt, and opened again, which can transfer
+  // in the background again
+  hw_deviceio_deinit(absent);
+  hw_deviceio_deinit(i2c);
+  i2c = hw_i2c_init(0, TARGET, sda, scl);
+  absent = hw_i2c_init(0, ABSENT, NULL, NULL);
+  test_assert(i2c != NULL && absent != NULL);
+  _callbacks = 0;
+  _running = true;
+  test_assert(hw_deviceio_xfr_async(absent, _buf, 2, 0, _on_done, &_tag));
+  test_assert(_wait() && _callbacks == 1 && _transferred == 0);
+
   if (!hw_i2c_detect(i2c, TARGET)) {
     sys_printf("[hw_034] GP12-GP14 and GP13-GP15 aren't wired, skipping the rest\n");
     hw_deviceio_deinit(absent);
