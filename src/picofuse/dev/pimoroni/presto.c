@@ -197,21 +197,25 @@ static const hid_device_callbacks_t _dev_presto_touch_callbacks = {
 
 // The touch controller, on its own I2C bus, which isn't reset, as Pimoroni's
 // own driver doesn't
+// A fresh FT6236 handle for each registration, so the first touch a new one
+// sees is a press, even if a finger was down as the last was deregistered; its
+// bus and pins are set up the first time
 static bool _dev_presto_touch_init(dev_presto_t *presto) {
-  if (presto->ft6236 != NULL) {
-    return true;
-  }
-  presto->touch_sda = hw_gpio_init(0, PRESTO_TOUCH_SDA_PIN, hw_gpio_i2c);
-  presto->touch_scl = hw_gpio_init(0, PRESTO_TOUCH_SCL_PIN, hw_gpio_i2c);
-  presto->touch_int = hw_gpio_init(0, PRESTO_TOUCH_INT_PIN, hw_gpio_pullup);
-  if (presto->touch_sda == NULL || presto->touch_scl == NULL || presto->touch_int == NULL) {
-    return false;
-  }
-  presto->touch_i2c =
-      hw_i2c_init(PRESTO_TOUCH_I2C, PRESTO_TOUCH_ADDR, presto->touch_sda, presto->touch_scl);
   if (presto->touch_i2c == NULL) {
-    return false;
+    presto->touch_sda = hw_gpio_init(0, PRESTO_TOUCH_SDA_PIN, hw_gpio_i2c);
+    presto->touch_scl = hw_gpio_init(0, PRESTO_TOUCH_SCL_PIN, hw_gpio_i2c);
+    presto->touch_int = hw_gpio_init(0, PRESTO_TOUCH_INT_PIN, hw_gpio_pullup);
+    if (presto->touch_sda == NULL || presto->touch_scl == NULL || presto->touch_int == NULL) {
+      return false;
+    }
+    presto->touch_i2c =
+        hw_i2c_init(PRESTO_TOUCH_I2C, PRESTO_TOUCH_ADDR, presto->touch_sda, presto->touch_scl);
+    if (presto->touch_i2c == NULL) {
+      return false;
+    }
   }
+  dev_ft6236_deinit(presto->ft6236);
+  presto->ft6236 = NULL;
   dev_ft6236_config_t config;
   dev_ft6236_default_config(&config);
   config.int_pin = presto->touch_int;
