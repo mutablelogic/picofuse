@@ -10,7 +10,7 @@
 // At 240x240, one framebuffer in SRAM is shown as it's drawn, each pixel
 // doubled across and down. At 480x480, two framebuffers in PSRAM take turns:
 // one is shown while the other is drawn, and they swap at the end of a frame.
-// Each row is streamed from PSRAM into a ring of row buffers in SRAM, two rows
+// Each row is streamed from PSRAM into a ring of row buffers in SRAM, 30 rows
 // ahead of the one being sent, so the panel never waits for PSRAM.
 
 ///////////////////////////////////////////////////////////////////////////////
