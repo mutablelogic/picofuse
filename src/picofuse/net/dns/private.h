@@ -57,7 +57,8 @@ typedef struct {
   unsigned tries;
   uint16_t xid;
   sys_iostream_t *conn;
-  uint64_t sent_ms;
+  uint64_t deadline_ms; // when the lookup times out
+  uint64_t try_ms;      // when this try does
   net_dns_result_t result;
 } _net_dns_lookup_t;
 

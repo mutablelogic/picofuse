@@ -3,6 +3,7 @@
 
 #define DNS_HEADER_SIZE 12
 #define DNS_FLAG_QR 0x8000u
+#define DNS_FLAG_TC 0x0200u
 #define DNS_FLAG_RD 0x0100u
 #define DNS_OPCODE_MASK 0x7800u
 #define DNS_RCODE_MASK 0x000Fu
@@ -126,6 +127,12 @@ static bool _read_name(const uint8_t *msg, size_t len, size_t offset, char *out,
     if (offset + 1 + b > len || n + b + 2 > cap) {
       return false;
     }
+    // A host name's labels have no dots or NULs, which would make another name
+    // of it as text
+    if (memchr(&msg[offset + 1], '.', b) != NULL ||
+        memchr(&msg[offset + 1], '\0', b) != NULL) {
+      return false;
+    }
     if (n > 0) {
       out[n++] = '.';
     }
@@ -160,6 +167,11 @@ _net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
   }
   at += 4;
 
+  // Truncated, it's not the whole answer, and this resolver has no TCP to ask
+  // for it
+  if (flags & DNS_FLAG_TC) {
+    return _net_dns_reply_failed;
+  }
   uint16_t rcode = flags & DNS_RCODE_MASK;
   if (rcode == DNS_RCODE_NXDOMAIN) {
     return _net_dns_reply_notfound;
@@ -194,8 +206,11 @@ _net_dns_reply_t _net_dns_parse(const uint8_t *msg, size_t len, uint16_t xid,
         continue;
       }
       if (type == DNS_TYPE_CNAME && !followed) {
+        // Its target is all of its data, though it may point elsewhere
         char alias[NET_DNS_MAX_NAME + 2];
-        if (!_read_name(msg, len, rdata, alias, sizeof(alias), NULL)) {
+        size_t end = 0;
+        if (!_read_name(msg, len, rdata, alias, sizeof(alias), &end) ||
+            end != rdata + rdlen) {
           return _net_dns_reply_failed;
         }
         memcpy(target, alias, sizeof(target));

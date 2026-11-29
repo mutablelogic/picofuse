@@ -4,9 +4,6 @@
 // How long a lookup waits, across its tries, when net_dns_init() is given 0
 #define NET_DNS_DEFAULT_TIMEOUT_MS 3000
 
-// The shortest a try waits
-#define NET_DNS_MIN_TRY_MS 200
-
 // How often net_dns_resolve() checks
 #define NET_DNS_POLL_MS 10
 
@@ -112,10 +109,16 @@ static void _net_dns_cache(net_dns_t *dns, const _net_dns_lookup_t *lookup,
   entry->expires_ms = sys_timestamp_ms() + (uint64_t)ttl * 1000u;
 }
 
-// The next try, to the next server, with a new id and port
+// The next try, to the next server, with a new id and port: it waits its share
+// of what's left of the lookup's time
 static void _net_dns_send(net_dns_t *dns, _net_dns_lookup_t *lookup) {
   _net_dns_close(lookup);
   while (lookup->tries < NET_DNS_TRIES) {
+    uint64_t now = sys_timestamp_ms();
+    if (now >= lookup->deadline_ms) {
+      _net_dns_end(lookup, net_dns_status_timeout);
+      return;
+    }
     const net_addr_t *server = &lookup->servers[lookup->tries % lookup->nservers];
     lookup->tries++;
     lookup->xid = (uint16_t)sys_random_uint32();
@@ -125,7 +128,9 @@ static void _net_dns_send(net_dns_t *dns, _net_dns_lookup_t *lookup) {
     lookup->conn = net_open(net_proto_udp, server, NET_DNS_PORT, dns->timeout_ms);
     if (lookup->conn != NULL &&
         sys_iostream_write(lookup->conn, (char *)_net_dns_message, size) == size) {
-      lookup->sent_ms = sys_timestamp_ms();
+      uint64_t left = lookup->deadline_ms - now;
+      unsigned tries_left = NET_DNS_TRIES - lookup->tries + 1;
+      lookup->try_ms = now + left / tries_left;
       return;
     }
     sys_debugf("net", "dns: couldn't send to a server");
@@ -167,12 +172,6 @@ static void _net_dns_receive(net_dns_t *dns, _net_dns_lookup_t *lookup) {
   }
 }
 
-// Each try waits its share of the timeout
-static uint32_t _net_dns_try_ms(const net_dns_t *dns) {
-  uint32_t ms = dns->timeout_ms / NET_DNS_TRIES;
-  return ms > NET_DNS_MIN_TRY_MS ? ms : NET_DNS_MIN_TRY_MS;
-}
-
 void _net_dns_poll(net_dns_t *dns) {
   if (!_net_dns_valid(dns)) {
     return;
@@ -183,9 +182,9 @@ void _net_dns_poll(net_dns_t *dns) {
       continue;
     }
     _net_dns_receive(dns, lookup);
-    if (lookup->status == net_dns_status_pending &&
-        sys_timestamp_ms() - lookup->sent_ms >= _net_dns_try_ms(dns)) {
-      if (lookup->tries < NET_DNS_TRIES) {
+    uint64_t now = sys_timestamp_ms();
+    if (lookup->status == net_dns_status_pending && now >= lookup->try_ms) {
+      if (lookup->tries < NET_DNS_TRIES && now < lookup->deadline_ms) {
         _net_dns_send(dns, lookup);
       } else {
         _net_dns_end(lookup, net_dns_status_timeout);
@@ -202,10 +201,13 @@ net_dns_t *net_dns_init(uint32_t timeout_ms) {
   if (dns->active) {
     return NULL;
   }
-  // A HID device still registered for the last stays this one's
+  // A HID device still registered for the last stays this one's, and ids carry
+  // on, so an event still queued from before isn't taken for a new lookup's
   hid_device_t *device = dns->device;
+  uint32_t ids = dns->ids;
   *dns = (struct net_dns_t){0};
   dns->device = device;
+  dns->ids = ids;
   dns->timeout_ms = timeout_ms != 0 ? timeout_ms : NET_DNS_DEFAULT_TIMEOUT_MS;
   dns->active = true;
   return dns;
@@ -259,9 +261,14 @@ size_t net_dns_servers(net_dns_t *dns, net_addr_t *addrs, size_t count) {
 
 uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
                         net_addr_family_t family) {
-  if (!_net_dns_valid(dns) || name == NULL || name[0] == '\0' ||
-      strlen(name) > NET_DNS_MAX_NAME + 1 ||
+  if (!_net_dns_valid(dns) || name == NULL ||
       (family != net_addr_family_v4 && family != net_addr_family_v6)) {
+    return 0;
+  }
+  // Its length without a final dot, as the root's implied
+  size_t len = strlen(name);
+  len -= (len > 0 && name[len - 1] == '.');
+  if (len == 0 || len > NET_DNS_MAX_NAME) {
     return 0;
   }
   _net_dns_lookup_t *lookup = NULL;
@@ -275,11 +282,8 @@ uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
   }
 
   *lookup = (_net_dns_lookup_t){0};
-  strcpy(lookup->name, name);
-  size_t len = strlen(lookup->name);
-  if (lookup->name[len - 1] == '.') {
-    lookup->name[len - 1] = '\0'; // the root's implied
-  }
+  memcpy(lookup->name, name, len);
+  lookup->name[len] = '\0';
   lookup->family = family;
   dns->ids = dns->ids == UINT32_MAX ? 1 : dns->ids + 1;
   lookup->id = dns->ids;
@@ -314,6 +318,7 @@ uint32_t net_dns_lookup(net_dns_t *dns, const char *name,
     lookup->id = 0;
     return 0;
   }
+  lookup->deadline_ms = sys_timestamp_ms() + dns->timeout_ms;
   lookup->nservers = net_dns_servers(dns, lookup->servers, NET_DNS_MAX_SERVERS);
   if (lookup->nservers == 0) {
     sys_debugf("net", "dns: no servers");

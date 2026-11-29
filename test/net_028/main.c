@@ -32,8 +32,14 @@ test_main_sys(0) {
   net_dns_t *dns = net_dns_init(0);
   test_assert(dns != NULL);
   test_assert(net_dns_init(0) == NULL); // a singleton
+  uint32_t before = net_dns_lookup(dns, "10.0.0.1", net_addr_family_v4);
+  test_assert(before != 0);
   net_dns_deinit(dns);
   dns = net_dns_init(NET_028_TIMEOUT_MS);
+  test_assert(dns != NULL);
+  uint32_t after = net_dns_lookup(dns, "10.0.0.1", net_addr_family_v4);
+  test_assert(after > before); // ids carry on
+  test_assert(net_dns_response(dns, after, NULL) == net_dns_status_done);
   test_assert(dns != NULL);
   test_assert(net_dns_lookup(NULL, "example.com", net_addr_family_v4) == 0);
   test_assert(net_dns_response(NULL, 1, NULL) == net_dns_status_idle);
@@ -43,6 +49,19 @@ test_main_sys(0) {
   test_assert(net_dns_lookup(dns, NULL, net_addr_family_v4) == 0);
   test_assert(net_dns_lookup(dns, "", net_addr_family_v4) == 0);
   test_assert(net_dns_lookup(dns, "a..b", net_addr_family_v4) == 0);
+
+  // NET_DNS_MAX_NAME, with or without a final dot, and no longer
+  char name[NET_DNS_MAX_NAME + 3];
+  for (size_t i = 0; i < NET_DNS_MAX_NAME; i++) {
+    name[i] = (i % 2 == 0) ? 'a' : '.';
+  }
+  name[NET_DNS_MAX_NAME] = '.';
+  name[NET_DNS_MAX_NAME + 1] = '\0';
+  uint32_t longest = net_dns_lookup(dns, name, net_addr_family_v4);
+  test_assert(longest != 0);
+  net_dns_cancel(dns, longest);
+  name[NET_DNS_MAX_NAME] = 'a';
+  test_assert(net_dns_lookup(dns, name, net_addr_family_v4) == 0);
 
   // Addresses, and localhost, at once
   uint64_t slowest = 0;
@@ -83,6 +102,7 @@ test_main_sys(0) {
   }
   test_assert(status == net_dns_status_timeout && result.count == 0);
   test_assert(elapsed >= NET_028_TIMEOUT_MS - NET_028_POLL_MS);
+  test_assert(elapsed < NET_028_TIMEOUT_MS + NET_028_SLOW_MS); // its deadline
   test_assert(slowest < NET_028_SLOW_MS);
 
   // Only so many at once, and one cancelled is gone, and makes room

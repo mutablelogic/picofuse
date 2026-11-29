@@ -73,7 +73,16 @@
 struct pbuf;
 extern void _net_dhcp_parse_option(uint8_t option, uint8_t len, struct pbuf *p,
                                    uint16_t offset) __attribute__((weak));
+extern void _net_dhcp_send(uint8_t state, uint8_t msg_type) __attribute__((weak));
 #endif
+// As DHCP sends: a new lease, or one released, clears the last one's servers
+#define LWIP_HOOK_DHCP_APPEND_OPTIONS(netif, dhcp, state, msg, msg_type,        \
+                                      options_len_ptr)                          \
+  do {                                                                          \
+    if (_net_dhcp_send != NULL) {                                               \
+      _net_dhcp_send(state, msg_type);                                          \
+    }                                                                           \
+  } while (0)
 #define LWIP_HOOK_DHCP_PARSE_OPTION(netif, dhcp, state, msg, msg_type, option,  \
                                     len, pbuf, offset)                          \
   do {                                                                          \

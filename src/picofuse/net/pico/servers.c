@@ -1,5 +1,7 @@
 #include "../dns/private.h"
+#include "lwip/dhcp.h"
 #include "lwip/pbuf.h"
+#include "lwip/prot/dhcp.h"
 #include "pico/cyw43_arch.h"
 #include <string.h>
 
@@ -28,10 +30,27 @@ void _net_dhcp_parse_option(uint8_t option, uint8_t len, struct pbuf *p,
   _net_dhcp_nservers = n;
 }
 
-// Under lwIP's lock, as DHCP may be writing them
+// From inside lwIP's DHCP, as it sends: a new lease, or one released, has none
+// of the last one's servers. Renewing and rebinding keep them.
+void _net_dhcp_send(uint8_t state, uint8_t msg_type) {
+  if (state == DHCP_STATE_SELECTING || state == DHCP_STATE_REBOOTING ||
+      msg_type == DHCP_RELEASE) {
+    _net_dhcp_nservers = 0;
+  }
+}
+
+// Under lwIP's lock, as DHCP may be writing them, and only while the station
+// has a lease, as they're its
 size_t _net_dns_system_servers(net_addr_t *addrs, size_t max) {
+  // Before Wi-Fi's started, there's no lock to take, and no lease
+  if (!cyw43_is_initialized(&cyw43_state)) {
+    return 0;
+  }
   cyw43_arch_lwip_begin();
   size_t n = _net_dhcp_nservers < max ? _net_dhcp_nservers : max;
+  if (!dhcp_supplied_address(&cyw43_state.netif[CYW43_ITF_STA])) {
+    n = 0;
+  }
   memcpy(addrs, _net_dhcp_servers, n * sizeof(net_addr_t));
   cyw43_arch_lwip_end();
   return n;

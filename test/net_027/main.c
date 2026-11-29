@@ -80,6 +80,9 @@ static void reply(uint16_t xid, const char *name, uint16_t qtype, uint16_t rcode
 }
 
 static void put(const void *bytes, size_t n) {
+  if (n == 0) {
+    return;
+  }
   memcpy(&g_msg[g_len], bytes, n);
   g_len += n;
 }
@@ -155,6 +158,28 @@ static void test_reply(void) {
   test_assert(parse(11, "nowhere.example", 1, addrs, &count, &ttl) == _net_dns_reply_notfound);
   reply(12, "example.com", 1, 2);
   test_assert(parse(12, "example.com", 1, addrs, &count, &ttl) == _net_dns_reply_failed);
+
+  // A label with a dot in it isn't two labels
+  reply(14, "a.b", 1, 0);
+  uint8_t dotted[] = {3, 'a', '.', 'b', 0};
+  record(dotted, sizeof(dotted), 1, 300, (const uint8_t[]){1, 2, 3, 4}, 4);
+  test_assert(parse(14, "a.b", 1, addrs, &count, &ttl) == _net_dns_reply_failed);
+
+  // A CNAME's target is its own data, not the next record's owner
+  reply(15, "example.com", 1, 0);
+  record(QNAME, 2, 5, 300, NULL, 0);
+  uint8_t next[] = {4, 'e', 'v', 'i', 'l', 0};
+  record(next, sizeof(next), 1, 300, (const uint8_t[]){6, 6, 6, 6}, 4);
+  test_assert(parse(15, "example.com", 1, addrs, &count, &ttl) == _net_dns_reply_failed);
+
+  // Truncated, it's not the whole answer, with addresses or without
+  reply(16, "example.com", 1, 0);
+  record(QNAME, 2, 1, 300, (const uint8_t[]){1, 2, 3, 4}, 4);
+  g_msg[2] |= 0x02; // TC
+  test_assert(parse(16, "example.com", 1, addrs, &count, &ttl) == _net_dns_reply_failed);
+  reply(17, "example.com", 1, 0);
+  g_msg[2] |= 0x02;
+  test_assert(parse(17, "example.com", 1, addrs, &count, &ttl) == _net_dns_reply_failed);
 
   // A pointer loop fails, rather than spinning
   reply(13, "example.com", 1, 0);
