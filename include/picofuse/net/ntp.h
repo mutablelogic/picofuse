@@ -38,6 +38,7 @@
  */
 #pragma once
 #include <picofuse/hid/device.h>
+#include <picofuse/hid/event.h>
 #include <picofuse/net/types.h>
 #include <picofuse/sys/date.h>
 #include <stdint.h>
@@ -74,6 +75,15 @@ extern "C" {
  * @ingroup NetworkNTP
  */
 typedef struct net_ntp_t net_ntp_t;
+
+/**
+ * @brief The kind of a custom HID event from net_ntp_register_hid()'s
+ * device - see hid_custom_t.
+ * @ingroup NetworkNTP
+ */
+typedef enum {
+  net_ntp_event_time = 1, ///< Its value is the sys_date_t the server sent.
+} net_ntp_event_t;
 
 /**
  * @brief Where a request is, from net_ntp_response().
@@ -186,8 +196,9 @@ bool net_ntp_read(net_ntp_t *ntp, sys_date_t *date);
  * @return Registered HID device descriptor, or NULL on failure (@p ntp
  * was NULL, or an NTP HID source is already registered - see below).
  *
- * Publishes a hid_event_type_time event whenever the reported time has
- * changed since the last (to whole-second resolution). It never waits in
+ * Publishes a hid_event_type_custom event of kind net_ntp_event_time, whose
+ * value is the sys_date_t (net_ntp_event_date() reads it), whenever the
+ * reported time has changed since the last (to whole-second resolution). It never waits in
  * hid_poll(): it sends a request when one's due, and looks for its reply on
  * later polls. A failed request is retried after 10 seconds; a successful
  * one waits @p polling_interval_ms. hid_device_handle() returns @p ntp. A
@@ -197,6 +208,18 @@ bool net_ntp_read(net_ntp_t *ntp, sys_date_t *date);
 hid_device_t *net_ntp_register_hid(hid_t *instance, net_ntp_t *ntp,
                                    uint32_t polling_interval_ms,
                                    void *userdata);
+
+/**
+ * @brief Read the time from an event of net_ntp_register_hid()'s device.
+ * @ingroup NetworkNTP
+ * @param event Any HID event.
+ * @param date Set to the server's time (UTC - tzoffset is always 0), or
+ * NULL to only check.
+ * @retval true It's a net_ntp_event_time event of that device, while it's
+ * registered.
+ * @retval false It's any other event, or NULL.
+ */
+bool net_ntp_event_date(const hid_event_t *event, sys_date_t *date);
 
 /** @} */
 

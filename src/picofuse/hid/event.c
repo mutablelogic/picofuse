@@ -295,21 +295,6 @@ bool hid_event_queue_iostream(hid_device_t *device,
   return _hid_event_push(event);
 }
 
-bool hid_event_queue_time(hid_device_t *device, const sys_date_t *date) {
-  if (device == NULL || date == NULL) {
-    return false;
-  }
-
-  hid_event_t *event = _hid_event_retain(device, hid_event_type_time);
-  if (event == NULL) {
-    return false;
-  }
-
-  event->device = device;
-  event->data.time.date = *date;
-  return _hid_event_push(event);
-}
-
 // data is the event's from here: freed with it, or now, if it can't be queued
 bool hid_event_queue_custom(hid_device_t *device, uint32_t kind,
                             const void *value, size_t size, void *data,

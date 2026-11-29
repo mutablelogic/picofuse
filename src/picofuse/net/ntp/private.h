@@ -29,3 +29,6 @@ struct net_ntp_t {
   uint32_t interval_ms;
   uint64_t next_ms;
 };
+
+// The HID device registered for it, or NULL
+hid_device_t *_net_ntp_device(void);

@@ -30,6 +30,10 @@ static void _net_ntp_close(net_ntp_t *ntp) {
   ntp->got = 0;
 }
 
+hid_device_t *_net_ntp_device(void) {
+  return _net_ntp_singleton.device;
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 

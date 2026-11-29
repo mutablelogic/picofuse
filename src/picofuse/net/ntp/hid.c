@@ -51,7 +51,8 @@ static bool _net_ntp_hid_read(hid_device_t *device, void *userdata) {
       return false;
     }
     ntp->last_seconds = date.seconds;
-    return hid_event_queue_time(device, &date);
+    return hid_event_queue_custom(device, net_ntp_event_time, &date,
+                                  sizeof(date), NULL, NULL);
   case net_ntp_status_idle:
     break;
   }
@@ -103,4 +104,21 @@ hid_device_t *net_ntp_register_hid(hid_t *instance, net_ntp_t *ntp,
                          : NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS;
   ntp->next_ms = 0; // due now
   return device;
+}
+
+bool net_ntp_event_date(const hid_event_t *event, sys_date_t *date) {
+  if (event == NULL || event->type != hid_event_type_custom ||
+      event->data.custom.kind != net_ntp_event_time ||
+      event->data.custom.size != sizeof(sys_date_t) || !hid_event_current(event)) {
+    return false;
+  }
+  // Its device is the NTP one, whichever backend another kind 1 is from
+  hid_device_t *device = _net_ntp_device();
+  if (device == NULL || device != event->device) {
+    return false;
+  }
+  if (date != NULL) {
+    memcpy(date, event->data.custom.value, sizeof(*date));
+  }
+  return true;
 }

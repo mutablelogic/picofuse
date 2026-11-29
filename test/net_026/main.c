@@ -18,6 +18,7 @@ test_main_sys(0) {
   test_assert(net_ntp_request(NULL) == false);
   test_assert(net_ntp_response(NULL, NULL) == net_ntp_status_idle);
   test_assert(net_ntp_response(ntp, NULL) == net_ntp_status_idle);
+  test_assert(!net_ntp_event_date(NULL, NULL));
 
   uint64_t start = sys_timestamp_ms();
   if (!net_ntp_request(ntp)) {
