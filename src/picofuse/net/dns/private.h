@@ -63,8 +63,10 @@ typedef struct {
   net_dns_result_t result;
 } _net_dns_lookup_t;
 
+// A name's kept as a 64-bit hash of it, without case, not the name itself
 typedef struct {
-  char name[NET_DNS_MAX_NAME + 1]; // empty when it's free
+  uint64_t hash;
+  bool used;
   net_addr_family_t family;
   uint8_t count;
   net_addr_t addrs[NET_DNS_MAX_ADDRS];

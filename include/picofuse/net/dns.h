@@ -60,8 +60,14 @@ extern "C" {
 /** @brief The most addresses in a result. @ingroup NetworkDNS */
 #define NET_DNS_MAX_ADDRS 2
 
-/** @brief The longest name, without its final dot. @ingroup NetworkDNS */
+/**
+ * @brief The longest name, without its final dot: 253, DNS's own, unless it's set
+ * lower, as each lookup waiting keeps its name.
+ * @ingroup NetworkDNS
+ */
+#ifndef NET_DNS_MAX_NAME
 #define NET_DNS_MAX_NAME 253
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES

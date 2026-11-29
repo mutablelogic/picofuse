@@ -89,18 +89,30 @@ static void _net_dns_end(_net_dns_lookup_t *lookup, net_dns_status_t status) {
   }
 }
 
+// FNV-1a, 64 bits, without case: a collision is about one in 2^64, so a name's
+// cache entry is its hash, not its 254 bytes
+static uint64_t _net_dns_hash(const char *name) {
+  uint64_t hash = 0xcbf29ce484222325ULL;
+  for (; *name != '\0'; name++) {
+    char c = (*name >= 'A' && *name <= 'Z') ? (char)(*name - 'A' + 'a') : *name;
+    hash = (hash ^ (uint8_t)c) * 0x100000001b3ULL;
+  }
+  return hash;
+}
+
 // A name cached, and not expired, which it removes once it is
 static _net_dns_entry_t *_net_dns_cached(net_dns_t *dns, const char *name,
                                          net_addr_family_t family) {
   uint64_t now = sys_timestamp_ms();
+  uint64_t hash = _net_dns_hash(name);
   for (size_t i = 0; i < NET_DNS_CACHE_SIZE; i++) {
     _net_dns_entry_t *entry = &dns->cache[i];
-    if (entry->name[0] == '\0') {
+    if (!entry->used) {
       continue;
     }
     if (now >= entry->expires_ms) {
-      entry->name[0] = '\0';
-    } else if (entry->family == family && _net_dns_same(entry->name, name)) {
+      entry->used = false;
+    } else if (entry->family == family && entry->hash == hash) {
       return entry;
     }
   }
@@ -116,7 +128,7 @@ static void _net_dns_cache(net_dns_t *dns, const _net_dns_lookup_t *lookup,
   ttl = ttl < NET_DNS_MAX_TTL_S ? ttl : NET_DNS_MAX_TTL_S;
   _net_dns_entry_t *entry = &dns->cache[0];
   for (size_t i = 0; i < NET_DNS_CACHE_SIZE; i++) {
-    if (dns->cache[i].name[0] == '\0') {
+    if (!dns->cache[i].used) {
       entry = &dns->cache[i];
       break;
     }
@@ -124,7 +136,8 @@ static void _net_dns_cache(net_dns_t *dns, const _net_dns_lookup_t *lookup,
       entry = &dns->cache[i];
     }
   }
-  memcpy(entry->name, lookup->name, sizeof(entry->name));
+  entry->hash = _net_dns_hash(lookup->name);
+  entry->used = true;
   entry->family = lookup->family;
   entry->count = lookup->result.count;
   memcpy(entry->addrs, lookup->result.addrs, sizeof(entry->addrs));
