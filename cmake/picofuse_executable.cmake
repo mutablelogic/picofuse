@@ -25,7 +25,7 @@ set(ENV{PKG_CONFIG_PATH} "${_picofuse_lib}/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 #                      SOURCES <file> ...)
 #
 # Builds SOURCES into <target> (<target>.elf for a Pico board), linked
-# against the installed picofuse LIBRARIES (e.g. picofuse-sys, picofuse-app)
+# against the installed picofuse LIBRARIES (e.g. picofuse-sys, picofuse-hw)
 # and whatever those need. NAME and VERSION are what sys_env_name() and
 # sys_env_version() return on a Pico.
 function(picofuse_executable)

@@ -196,22 +196,14 @@ add_compile_options(
 add_subdirectory(src/picofuse)
 
 # Examples
-add_subdirectory(examples/helloworld)
 add_subdirectory(examples/flags)
 add_subdirectory(examples/stdin)
 add_subdirectory(examples/pitft)
-add_subdirectory(examples/presto)
-add_subdirectory(examples/wifi)
-add_subdirectory(examples/echo/server)
 if(NOT DEFINED PICO_BOARD)
     # A --server command-line argument doesn't fit Pico (no argv, no
     # interactive terminal) - host-only, like test/CMakeLists.txt's own
     # hw_020.
     add_subdirectory(examples/echo/client)
-
-    # dev_sdl_init() opens a real window - meaningless on a headless Pico
-    # board, host-only like echo/client above.
-    add_subdirectory(examples/sdl)
 endif()
 
 # Hardware test runner
