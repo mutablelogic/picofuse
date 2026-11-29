@@ -38,7 +38,9 @@ typedef enum {
   PIX_FMT_RGB565, ///< 16-bit RGB format without alpha channel
   PIX_FMT_XRGB8888, ///< 32-bit, as Linux DRM's XRGB8888: the bytes are blue,
                     ///< green, red and one which is unused, without alpha
-  PIX_FMT_MONO,   ///< Monochrome format (1-bit per pixel)
+  PIX_FMT_MONO,   ///< 1 bit a pixel, row by row, the leftmost pixel in a byte's
+                  ///< most significant bit, and 1 white: a color is white if
+                  ///< it's at least half as bright as white
 } pix_format_t;
 
 /**
