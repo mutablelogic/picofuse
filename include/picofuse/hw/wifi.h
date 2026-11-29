@@ -170,6 +170,11 @@ typedef void (*hw_wifi_callback_t)(hw_wifi_t *wifi, hw_wifi_event_t event,
  * The returned handle has no callback attached - operations proceed
  * normally, but nothing is notified until hw_wifi_set_callback() is
  * called.
+ *
+ * On Linux, it's the first Wi-Fi device NetworkManager manages, as
+ * hw_wifi_init_device() with NULL, and the country's the system's, so
+ * @p country_code is ignored. There's no Wi-Fi on a Mac, where macOS manages
+ * it: NULL.
  */
 hw_wifi_t *hw_wifi_init_client(const char *country_code);
 
@@ -207,26 +212,26 @@ hw_wifi_t *hw_wifi_init_accesspoint(const char *country_code,
                                     hw_wifi_auth_t auth);
 
 /**
- * @brief Initialize Wi-Fi from a WPA supplicant device.
+ * @brief Initialize Wi-Fi from a device a system service manages.
  * @ingroup WiFi
- * @param device Device identifier for the Wi-Fi interface, e.g.
- * `/var/run/wpa_supplicant/wlan0`.
+ * @param device The device's interface, such as "wlan0", or NULL for the
+ * first.
  * @return Wi-Fi handle, or NULL when unsupported, on failure, or when
  * another handle is already live (see hw_wifi_t).
  *
- * This entry point is intended for platforms where Wi-Fi is managed by a
- * system service (wpa_supplicant) reachable over a control socket, rather
- * than a radio directly driven by this process - on Linux, the standard way
- * to manage Wi-Fi. Unsupported elsewhere.
+ * On Linux, with NetworkManager, which runs wpa_supplicant and owns the
+ * radio, as on Raspberry Pi OS and Ubuntu: it's built with libsystemd's
+ * sd-bus, when it's found. Scanning, joining a network and leaving it go
+ * through NetworkManager's D-Bus API, and a network's joined with a
+ * connection which isn't saved. NetworkManager asks polkit whether a
+ * program may scan, or change connections, which outside a desktop
+ * session, as a service, usually needs a rule which allows it: without
+ * one, a scan reports the access points NetworkManager found last, and
+ * joining fails with hw_wifi_event_error. Access points aren't supported
+ * there yet. Unsupported elsewhere.
  *
  * The returned handle has no callback attached - see
  * hw_wifi_init_client()'s own doc.
- *
- * @todo Not implemented yet on Linux - always returns NULL there (see
- * `src/picofuse/hw/linux/CMakeLists.txt`, which always falls back to
- * `hw/stub/wifi.c` rather than gating a real backend behind
- * `PICOFUSE_WIFI` the way `hw/pico/CMakeLists.txt` does). Needs a real
- * wpa_supplicant control-socket client under `picofuse/hw`.
  */
 hw_wifi_t *hw_wifi_init_device(const char *device);
 

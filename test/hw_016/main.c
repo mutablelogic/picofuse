@@ -4,8 +4,9 @@
 #include <test/test.h>
 
 // hw_wifi_init_client()/hw_wifi_set_callback()/hw_wifi_deinit() lifecycle
-// plus a real hw_wifi_scan(), on a Pico only: a Mac has no Wi-Fi in picofuse,
-// as macOS manages it, and Linux has no real hw_wifi_* backend yet.
+// plus a real hw_wifi_scan(), on a Pico, or Linux with NetworkManager: a Mac
+// has no Wi-Fi in picofuse, as macOS manages it. Where there's no backend, it
+// says so and stops.
 #define HW_WIFI_TEST_SCAN_TIMEOUT_MS (15 * 1000)
 #define HW_WIFI_TEST_POLL_MS 100
 
@@ -44,9 +45,12 @@ test_main_hw(0) {
     return;
   }
 
-  // Not associated yet - no address bound, for either family.
+#if defined(SYSTEM_NAME_PICO)
+  // Not associated yet - no address bound, for either family. On Linux, the
+  // system may have joined a network already.
   test_assert(hw_wifi_get_address(wifi, net_addr_family_v4, &addr) == false);
   test_assert(hw_wifi_get_address(wifi, net_addr_family_v6, &addr) == false);
+#endif
 
   // A freshly initialized handle has no callback attached - detaching
   // (NULL) and attaching are both safe to call at any time.
