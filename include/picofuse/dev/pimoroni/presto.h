@@ -57,6 +57,9 @@ dev_presto_t *dev_presto_init(uint16_t rotation);
  * @brief Turn the display and backlight off, and release them.
  * @ingroup Presto
  * @param presto The Presto. A no-op if `NULL`.
+ *
+ * Must be called on the core which called dev_presto_init(), as only that
+ * core can stop the interrupts which run the display - it panics on another.
  */
 void dev_presto_deinit(dev_presto_t *presto);
 

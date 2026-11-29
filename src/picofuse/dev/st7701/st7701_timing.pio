@@ -1,5 +1,6 @@
 ; The ST7701's sync pins and dot clock. From Pimoroni's Presto driver
-; (github.com/pimoroni/presto, MIT licence, Copyright (c) 2024 Pimoroni Ltd),
+; (github.com/pimoroni/presto, Copyright (c) 2024 Pimoroni Ltd, MIT
+; licence, reproduced in full in NOTICE.md),
 ; without its `.origin 0`, as it has no absolute jumps.
 ;
 ; Each word sets the two sync pins and then waits for a number of dot clocks:

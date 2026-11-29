@@ -12,8 +12,8 @@
 #include "st7701_timing.pio.h"
 
 // An ST7701, after Pimoroni's driver for its Presto (github.com/pimoroni/presto,
-// MIT licence, Copyright (c) 2024 Pimoroni Ltd), whose init sequence, timing
-// and PIO programs these are.
+// Copyright (c) 2024 Pimoroni Ltd, MIT licence, reproduced in full in
+// NOTICE.md), whose init sequence, timing and PIO programs these are.
 //
 // The timing state machine runs the sync pins and the dot clock from words
 // which an interrupt keeps its FIFO full of, four for each row: the front
@@ -97,6 +97,7 @@ struct _dev_st7701_t {
   int timing_offset, parallel_offset;
   int dma, dma_chain;
   bool irqs;
+  uint core; // whose interrupts run it, which only it can disable
 
   uint16_t width, height;
   uint8_t row_shift; // rows are each sent 1 << row_shift times
@@ -418,6 +419,7 @@ static void _dev_st7701_start_irqs(_dev_st7701_t *st) {
   irq_set_exclusive_handler(line_irq, _dev_st7701_line_isr);
   irq_set_priority(line_irq, ST7701_IRQ_PRIORITY);
   st->irqs = true;
+  st->core = get_core_num();
   irq_set_enabled(line_irq, true);
   irq_set_enabled(timing_irq, true);
 }
@@ -447,10 +449,16 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
       dma_channel_abort((uint)st->dma);
     } while (dma_channel_is_busy((uint)st->dma) ||
              (st->dma_chain >= 0 && dma_channel_is_busy((uint)st->dma_chain)));
-    dma_channel_unclaim((uint)st->dma);
   }
-  if (st->dma_chain >= 0) {
-    dma_channel_unclaim((uint)st->dma_chain);
+
+  // Their interrupts, which they raise as they finish, though they're not
+  // enabled, cleared, so the next to claim them doesn't see one at once
+  for (int i = 0; i < 2; i++) {
+    int channel = i == 0 ? st->dma : st->dma_chain;
+    if (channel >= 0) {
+      dma_hw->intr = 1u << channel;
+      dma_channel_unclaim((uint)channel);
+    }
   }
   if (st->pio != NULL) {
     uint sms[2] = {(uint)st->timing_sm, (uint)st->parallel_sm};
@@ -534,6 +542,12 @@ _dev_st7701_t *_dev_st7701_init(const _dev_st7701_config_t *config) {
 void _dev_st7701_deinit(_dev_st7701_t *st) {
   if (st == NULL) {
     return;
+  }
+
+  // A core can only disable its own interrupts, and on another, they'd run
+  // on as it's freed
+  if (st->irqs && get_core_num() != st->core) {
+    sys_panicf("[st7701] deinit on core %u, but it runs on core %u", get_core_num(), st->core);
   }
   _dev_st7701_command(st, ST7701_DISPOFF, NULL, 0);
   _dev_st7701_command(st, ST7701_SLPIN, NULL, 0);
