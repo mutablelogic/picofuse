@@ -1,0 +1,40 @@
+#pragma once
+#include <picofuse/hw.h>
+#include <picofuse/pix.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// A display controller with the MIPI DBI command set over SPI, as the ILI9341
+// and ST7789 have: a command byte with /DC low, and its arguments and pixels
+// with /DC high, a window set with column and page address set (2Ah, 2Bh),
+// and pixels written with memory write (2Ch), RGB565 big-endian. Private to
+// the drivers in src/picofuse/dev.
+
+#define DEV_DBI_CASET 0x2Au
+#define DEV_DBI_RASET 0x2Bu
+#define DEV_DBI_RAMWR 0x2Cu
+
+typedef struct {
+  hw_deviceio_t *device;
+  hw_gpio_t *dc_pin;
+  hw_gpio_t *rst_pin; // or NULL
+  pix_size_t size;    // at its rotation
+  uint16_t x_offset;  // of the panel's pixels in the controller's memory, at its
+  uint16_t y_offset;  // rotation, for a panel smaller than the controller's
+} _dev_dbi_t;
+
+// Writes a command, and its arguments if there are any
+bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t argc);
+
+// Sets the window which the pixels written next fill, at the panel's offset,
+// ending with memory write, so /DC is high and the controller's ready for them
+bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+
+// Writes a bitmap of RGB565 pixels which are big-endian already, within the
+// panel's bounds
+bool _dev_dbi_write(_dev_dbi_t *dbi, pix_point_t origin, const pix_bitmap_t *bitmap);
+
+// A pix display for the controller, which sends the area which changed in the
+// background - see display.c
+pix_display_t *_dev_dbi_display(_dev_dbi_t *dbi);

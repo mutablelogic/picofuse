@@ -1,0 +1,154 @@
+#include "../dbi/dbi.h"
+#include <picofuse/dev/st7789.h>
+#include <picofuse/sys.h>
+
+///////////////////////////////////////////////////////////////////////////////
+// CONSTANTS
+
+// The controller's memory, which a smaller panel sits within
+#define ST7789_MEMORY_WIDTH 240u
+#define ST7789_MEMORY_HEIGHT 320u
+
+// Commands - see the ST7789 datasheet, section 9
+#define ST7789_SWRESET 0x01u
+#define ST7789_SLPOUT 0x11u
+#define ST7789_NORON 0x13u
+#define ST7789_INVON 0x21u
+#define ST7789_DISPON 0x29u
+#define ST7789_MADCTL 0x36u
+#define ST7789_COLMOD 0x3Au
+
+// Memory data access control (36h): row and column order, and exchange
+#define ST7789_MADCTL_MY 0x80u
+#define ST7789_MADCTL_MX 0x40u
+#define ST7789_MADCTL_MV 0x20u
+
+// 16 bits a pixel, for both the interface and the panel
+#define ST7789_COLMOD_RGB565 0x55u
+
+///////////////////////////////////////////////////////////////////////////////
+// TYPES
+
+struct dev_st7789_t {
+  _dev_dbi_t dbi;
+};
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// The memory access control bits for a rotation, the size it has then, and
+// where the panel sits in the controller's memory, which is centred, the
+// remainder of an odd margin going after it in portrait and before it in
+// landscape, as on a Pico Display Pack
+static bool _st7789_rotation(const dev_st7789_config_t *config, uint8_t *madctl,
+                             pix_size_t *size, uint16_t *x_offset, uint16_t *y_offset) {
+  uint16_t w = config->width, h = config->height;
+  uint16_t margin_x = (uint16_t)(ST7789_MEMORY_WIDTH - w);
+  uint16_t margin_y = (uint16_t)(ST7789_MEMORY_HEIGHT - h);
+  switch (config->rotation) {
+  case 0:
+    *madctl = 0;
+    *size = (pix_size_t){.w = w, .h = h};
+    *x_offset = margin_x / 2;
+    *y_offset = margin_y / 2;
+    return true;
+  case 90:
+    *madctl = ST7789_MADCTL_MX | ST7789_MADCTL_MV;
+    *size = (pix_size_t){.w = h, .h = w};
+    *x_offset = margin_y / 2;
+    *y_offset = (uint16_t)(margin_x - margin_x / 2);
+    return true;
+  case 180:
+    *madctl = ST7789_MADCTL_MX | ST7789_MADCTL_MY;
+    *size = (pix_size_t){.w = w, .h = h};
+    *x_offset = (uint16_t)(margin_x - margin_x / 2);
+    *y_offset = (uint16_t)(margin_y - margin_y / 2);
+    return true;
+  case 270:
+    *madctl = ST7789_MADCTL_MY | ST7789_MADCTL_MV;
+    *size = (pix_size_t){.w = h, .h = w};
+    *x_offset = (uint16_t)(margin_y - margin_y / 2);
+    *y_offset = margin_x / 2;
+    return true;
+  default:
+    return false;
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// LIFECYCLE
+
+dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
+                              const dev_st7789_config_t *config) {
+  if (device == NULL || dc_pin == NULL || config == NULL || config->width == 0 ||
+      config->height == 0 || config->width > ST7789_MEMORY_WIDTH ||
+      config->height > ST7789_MEMORY_HEIGHT) {
+    return NULL;
+  }
+  uint8_t madctl;
+  pix_size_t size;
+  uint16_t x_offset, y_offset;
+  if (!_st7789_rotation(config, &madctl, &size, &x_offset, &y_offset)) {
+    return NULL;
+  }
+
+  dev_st7789_t *st7789 = sys_calloc(1, sizeof(*st7789));
+  if (st7789 == NULL) {
+    return NULL;
+  }
+  _dev_dbi_t *dbi = &st7789->dbi;
+  *dbi = (_dev_dbi_t){.device = device,
+                      .dc_pin = dc_pin,
+                      .rst_pin = rst_pin,
+                      .size = size,
+                      .x_offset = x_offset,
+                      .y_offset = y_offset};
+
+  hw_gpio_set_mode(dc_pin, hw_gpio_output);
+  if (rst_pin != NULL) {
+    hw_gpio_set_mode(rst_pin, hw_gpio_output);
+    hw_gpio_set(rst_pin, false);
+    sys_sleep_ms(10);
+    hw_gpio_set(rst_pin, true);
+  } else if (!_dev_dbi_command(dbi, ST7789_SWRESET, NULL, 0)) {
+    sys_free(st7789);
+    return NULL;
+  }
+  sys_sleep_ms(150);
+
+  // Out of sleep, 16-bit pixels, the rotation, inverted, as these panels'
+  // colours are, and on
+  uint8_t colmod = ST7789_COLMOD_RGB565;
+  bool ok = _dev_dbi_command(dbi, ST7789_SLPOUT, NULL, 0);
+  sys_sleep_ms(120);
+  ok = ok && _dev_dbi_command(dbi, ST7789_COLMOD, &colmod, 1) &&
+       _dev_dbi_command(dbi, ST7789_MADCTL, &madctl, 1) &&
+       _dev_dbi_command(dbi, ST7789_INVON, NULL, 0) &&
+       _dev_dbi_command(dbi, ST7789_NORON, NULL, 0) &&
+       _dev_dbi_command(dbi, ST7789_DISPON, NULL, 0);
+  sys_sleep_ms(20);
+  if (!ok) {
+    sys_free(st7789);
+    return NULL;
+  }
+  return st7789;
+}
+
+void dev_st7789_deinit(dev_st7789_t *st7789) { sys_free(st7789); }
+
+///////////////////////////////////////////////////////////////////////////////
+// METHODS
+
+void dev_st7789_size(const dev_st7789_t *st7789, pix_size_t *out_size) {
+  if (st7789 != NULL && out_size != NULL) {
+    *out_size = st7789->dbi.size;
+  }
+}
+
+bool dev_st7789_write(dev_st7789_t *st7789, pix_point_t origin, const pix_bitmap_t *bitmap) {
+  return st7789 != NULL && _dev_dbi_write(&st7789->dbi, origin, bitmap);
+}
+
+pix_display_t *dev_st7789_display(dev_st7789_t *st7789) {
+  return st7789 == NULL ? NULL : _dev_dbi_display(&st7789->dbi);
+}
