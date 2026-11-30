@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <picofuse/dev/sdl.h>
 #include <picofuse/sys.h>
+#include <string.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -144,25 +145,42 @@ static void _dev_sdl_destroy_texture(_dev_sdl_ctx_t *ctx) {
 // GPU-accelerated get_pixel for a bitmap _dev_sdl_lock() returned - reads
 // back the single pixel via SDL_RenderReadPixels() (only ever valid while
 // @p bitmap's display has ctx->texture set as the active render target,
-// i.e. between a lock()/unlock() pair - see _dev_sdl_lock()'s own doc), as a
-// surface in the texture's own format, so it's quantized as the bitmap's is.
+// i.e. between a lock()/unlock() pair - see _dev_sdl_lock()'s own doc),
+// converts it to the bitmap's own SDL format, then hands the raw bytes to
+// pix_bitmap_get_pixel() on a throwaway one-pixel bitmap, so it decodes as a
+// memory-backed bitmap of that format does - RGB565's low bits zero, rather
+// than SDL's expansion of them to 0-255.
 static pix_color_t _dev_sdl_bitmap_get_pixel(const pix_bitmap_t *bitmap,
                                              pix_point_t point) {
   pix_display_t *display = _pix_bitmap_display(bitmap);
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
 
   SDL_Rect rect = {.x = point.x, .y = point.y, .w = 1, .h = 1};
-  SDL_Surface *surface = SDL_RenderReadPixels(ctx->renderer, &rect);
-  Uint8 r = 0, g = 0, b = 0, a = 0;
-  bool ok = surface != NULL && SDL_ReadSurfacePixel(surface, 0, 0, &r, &g, &b, &a);
-  SDL_DestroySurface(surface);
-  if (!ok) {
+  SDL_Surface *read = SDL_RenderReadPixels(ctx->renderer, &rect);
+  SDL_Surface *surface =
+      read != NULL ? SDL_ConvertSurface(read, _dev_sdl_pixel_format(bitmap->fmt)) : NULL;
+  SDL_DestroySurface(read);
+  if (surface == NULL) {
     sys_debugf("sdl",
               "_dev_sdl_bitmap_get_pixel: SDL_RenderReadPixels failed: %s",
               SDL_GetError());
     return PIX_COLOR_NONE;
   }
-  return ((pix_color_t)r << 24) | ((pix_color_t)g << 16) | ((pix_color_t)b << 8) | a;
+
+  uint8_t pixel[4] = {0}; // large enough for any format this backend maps
+  int bytes = SDL_BYTESPERPIXEL(surface->format);
+  if (bytes > 0 && (size_t)bytes <= sizeof(pixel) && SDL_LockSurface(surface)) {
+    memcpy(pixel, surface->pixels, (size_t)bytes);
+    SDL_UnlockSurface(surface);
+  }
+  SDL_DestroySurface(surface);
+
+  pix_bitmap_t tmp = {.data = pixel,
+                      .size = {.w = 1, .h = 1},
+                      .stride = sizeof(pixel),
+                      .fmt = bitmap->fmt,
+                      .ops = NULL};
+  return pix_bitmap_get_pixel(&tmp, (pix_point_t){0});
 }
 
 // GPU-accelerated set_pixel for a bitmap _dev_sdl_lock() returned - only
