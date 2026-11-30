@@ -71,7 +71,8 @@ pix_size_t pix_font_measure(const pix_font_t *font, const char *text);
  * @param font The font.
  * @param origin The top left of its first line.
  * @param text The text, where "\n" starts a line, at origin's left.
- * @param color The color.
+ * @param color The color, as pix_bitmap_blit_mono() draws it, a glyph at a
+ * time: `PIX_COLOR_NONE` copies each glyph's box as black and white.
  * @return Where the pen ends: the top left of what would be drawn next.
  *
  * A code the font hasn't is drawn as its missing one, as is a byte which isn't

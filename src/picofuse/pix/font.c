@@ -36,29 +36,6 @@ static uint32_t _pix_utf8(const char **text) {
   return code;
 }
 
-// A glyph's set pixels in a color: each row's runs of them as one fill, which
-// on SDL is one draw call a run rather than a pixel
-static void _pix_draw_glyph(pix_bitmap_t *bitmap, const pix_font_t *font,
-                            const pix_glyph_t *glyph, int32_t x, int32_t y, pix_color_t color) {
-  const pix_bitmap_t *src = font->bitmap;
-  const uint8_t *data = src->data;
-  for (int32_t row = 0; row < glyph->size.h; row++) {
-    const uint8_t *line = data + (size_t)(glyph->origin.y + row) * src->stride;
-    int32_t run = -1;
-    for (int32_t col = 0; col <= glyph->size.w; col++) {
-      int32_t bit = glyph->origin.x + col;
-      bool set = col < glyph->size.w && (line[bit / 8] & (0x80 >> (bit % 8)));
-      if (set && run < 0) {
-        run = col;
-      } else if (!set && run >= 0) {
-        pix_bitmap_fill_rect(bitmap, (pix_point_t){.x = (int16_t)(x + run), .y = (int16_t)(y + row)},
-                             (pix_size_t){.w = (uint16_t)(col - run), .h = 1}, color);
-        run = -1;
-      }
-    }
-  }
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
@@ -129,7 +106,9 @@ pix_point_t pix_bitmap_draw_text(pix_bitmap_t *bitmap, const pix_font_t *font,
     // Only what's on the bitmap
     if (x + glyph->x < bitmap->size.w && y + glyph->y < bitmap->size.h &&
         x + glyph->x + glyph->size.w > 0 && y + glyph->y + glyph->size.h > 0) {
-      _pix_draw_glyph(bitmap, font, glyph, x + glyph->x, y + glyph->y, color);
+      pix_bitmap_blit_mono(bitmap,
+                           (pix_point_t){.x = (int16_t)(x + glyph->x), .y = (int16_t)(y + glyph->y)},
+                           font->bitmap, glyph->origin, glyph->size, color);
     }
     x += glyph->advance;
   }
