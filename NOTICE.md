@@ -8,7 +8,7 @@ Copyright the picofuse contributors
 This product is licensed under the Apache License, Version 2.0 (see
 [LICENSE](LICENSE)). It builds against, and for Pico targets statically
 links, third-party components pulled in via the `third_party/pico-sdk`
-submodule. Their licenses are reproduced in full alongside their source,
+and `third_party/littlefs` submodules. Their licenses are reproduced in full alongside their source,
 and summarized here:
 
 ## Raspberry Pi Pico SDK
@@ -54,6 +54,13 @@ and summarized here:
 - License: BSD-3-Clause, personal/non-commercial use only (see
   `third_party/pico-sdk/lib/btstack/LICENSE`); commercial licensing is
   available directly from BlueKitchen GmbH
+
+## LittleFS
+
+- Path: `third_party/littlefs`
+- Copyright: Copyright (c) 2022, The littlefs authors. Copyright (c) 2017,
+  Arm Limited
+- License: BSD-3-Clause (see `third_party/littlefs/LICENSE.md`)
 
 ## Pimoroni Presto ST7701 driver
 
@@ -105,5 +112,5 @@ SOFTWARE.
 
 Not all of the above are linked into every build - cyw43-driver and lwIP
 are only pulled in for Wi-Fi-capable boards (`pico_w`, `pico2_w`), and
-mbedTLS, TinyUSB and BTstack are vendored as submodules for planned future
-use but are not yet linked by this project's build.
+mbedTLS, TinyUSB, BTstack and LittleFS are vendored as submodules for
+planned future use but are not yet linked by this project's build.
