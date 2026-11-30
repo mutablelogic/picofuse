@@ -1,39 +1,33 @@
 
-# SDL support - host-only. pkg-config always searches the host's own
-# library paths regardless of cross-compilation, so on a Pico build this
-# would otherwise "find" and try to link against the host's native SDL2
-# (wrong ABI/arch entirely) - and SDL2 makes no sense on Pico anyway, with
-# no windowing system to speak of.
-if(NOT DEFINED PICO_BOARD)
+# SDL, a window on a Mac or Linux, with PICOFUSE_SDL: when it's on and SDL2 isn't
+# found, a warning, and the stub, as when it's off. Host-only: on a board,
+# pkg-config would find the host's own SDL2, for the wrong architecture.
+set(_sdl_src sdl/stub.c)
+if(PICOFUSE_SDL AND NOT DEFINED PICO_BOARD)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(SDL2 QUIET IMPORTED_TARGET sdl2)
     endif()
-endif()
-if(SDL2_FOUND)
-    message(STATUS "Found SDL2: enabling SDL display backend")
-    set(_sdl_src sdl/sdl.c sdl/hid.c)
-else()
-    if(PICOFUSE_REQUIRE_DISPLAYS AND NOT DEFINED PICO_BOARD)
-        message(FATAL_ERROR "SDL2 not found, and PICOFUSE_REQUIRE_DISPLAYS is on: install it, such as sdl2-compat (Homebrew) or libsdl2-dev (Debian, Ubuntu)")
+    if(SDL2_FOUND)
+        message(STATUS "Found SDL2: enabling the SDL display backend")
+        set(_sdl_src sdl/sdl.c sdl/hid.c)
+    else()
+        message(WARNING "SDL2 not found, so there are no SDL windows: install it, such as sdl2-compat (Homebrew) or libsdl2-dev (Debian, Ubuntu), or configure with -D PICOFUSE_SDL=OFF")
     endif()
-    message(STATUS "SDL2 not found: SDL display backend disabled")
-    set(_sdl_src sdl/stub.c)
 endif()
 
-# DRM/KMS display backend - Linux only, with the kernel's own headers, which
-# some distributions don't install with their C library's
+# DRM, the whole screen on Linux without a window system, with the kernel's own
+# headers, and PICOFUSE_DRM: when it's on and they aren't found, a warning, and
+# the stub, as when it's off
 set(_drm_src drm/stub.c)
-if(NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(PICOFUSE_DRM AND NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include(CheckIncludeFile)
     check_include_file(drm/drm_mode.h PICOFUSE_HAVE_DRM_UAPI)
     if(PICOFUSE_HAVE_DRM_UAPI)
-        message(STATUS "Found the kernel's DRM headers: enabling DRM display backend")
+        message(STATUS "Found the kernel's DRM headers: enabling the DRM display backend")
         set(_drm_src drm/drm.c)
-    elseif(PICOFUSE_REQUIRE_DISPLAYS)
-        message(FATAL_ERROR "The kernel's DRM headers (drm/drm_mode.h) not found, and PICOFUSE_REQUIRE_DISPLAYS is on: install them, such as linux-libc-dev (Debian, Ubuntu)")
     else()
-        message(STATUS "The kernel's DRM headers (drm/drm_mode.h) not found: DRM display backend disabled")
+        message(WARNING "The kernel's DRM headers (drm/drm_mode.h) not found, so there's no DRM display: install them, such as linux-libc-dev (Debian, Ubuntu), or configure with -D PICOFUSE_DRM=OFF")
     endif()
 endif()
 

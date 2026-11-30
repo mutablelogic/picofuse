@@ -13,7 +13,7 @@ if(PICOFUSE_WIFI AND PkgConfig_FOUND)
         message(STATUS "Found libsystemd: enabling the NetworkManager Wi-Fi backend")
         set(_wifi_src wifi_nm.c ../posix/address.c)
     else()
-        message(STATUS "libsystemd not found: using the Wi-Fi stub")
+        message(WARNING "libsystemd not found, so there's no Wi-Fi: install it, such as libsystemd-dev (Debian, Ubuntu), or configure with -D PICOFUSE_WIFI=OFF")
     endif()
 endif()
 
@@ -22,7 +22,7 @@ if(PICOFUSE_USB AND LIBUSB_FOUND)
     message(STATUS "Found libusb-1.0: enabling Linux USB backend")
     set(_usb_src ../libusb/usb.c)
 elseif(PICOFUSE_USB)
-    message(STATUS "libusb-1.0 not found: using Linux USB stub backend")
+    message(WARNING "libusb-1.0 not found, so there's no USB: install it, such as libusb (Homebrew) or libusb-1.0-0-dev (Debian, Ubuntu), or configure with -D PICOFUSE_USB=OFF")
 endif()
 
 picofuse_library(

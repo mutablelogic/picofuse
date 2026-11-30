@@ -13,7 +13,7 @@ if(PICOFUSE_USB AND LIBUSB_FOUND)
     message(STATUS "Found libusb-1.0: enabling Darwin USB backend")
     set(_usb_src ../libusb/usb.c)
 elseif(PICOFUSE_USB)
-    message(STATUS "libusb-1.0 not found: using Darwin USB stub backend")
+    message(WARNING "libusb-1.0 not found, so there's no USB: install it, such as libusb (Homebrew) or libusb-1.0-0-dev (Debian, Ubuntu), or configure with -D PICOFUSE_USB=OFF")
 endif()
 
 picofuse_library(

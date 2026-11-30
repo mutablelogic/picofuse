@@ -183,12 +183,21 @@ make CMAKE_BUILD_TYPE=Debug
 `BUILD_DIR` defaults to `build` - set it to keep per-board build trees
 separate, as above.
 
-A host's displays are left out when their libraries aren't found: SDL2 for a
-window, on a Mac or Linux, and the kernel's DRM headers on Linux. For a release,
-make them required, so a build without them fails:
+Features which need a library warn when they're on and it isn't found, and are
+left out, as when they're off:
+
+| Option | Default | Needs |
+| --- | --- | --- |
+| `PICOFUSE_SDL` | on | SDL2, for a window on a Mac or Linux: `sdl2-compat` (Homebrew) or `libsdl2-dev` |
+| `PICOFUSE_DRM` | on | the kernel's DRM headers on Linux: `linux-libc-dev` |
+| `PICOFUSE_WIFI` | on | libsystemd on Linux, for NetworkManager: `libsystemd-dev`. A Pico needs a CYW43 |
+| `PICOFUSE_USB` | off | libusb on a Mac or Linux: `libusb` (Homebrew) or `libusb-1.0-0-dev` |
+
+Turn off one which isn't wanted:
 
 ```sh
-make PICOFUSE_REQUIRE_DISPLAYS=ON
+# A Raspberry Pi without a window system: DRM, but no SDL
+make PICOFUSE_SDL=OFF
 ```
 
 Install with:
