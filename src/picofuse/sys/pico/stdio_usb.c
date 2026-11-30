@@ -24,7 +24,7 @@
 // How long starting waits for a terminal to open the port, so what's written first
 // isn't dropped, or 0 not to wait
 #ifndef SYS_STDIO_USB_CONNECT_TIMEOUT_MS
-#define SYS_STDIO_USB_CONNECT_TIMEOUT_MS 5000
+#define SYS_STDIO_USB_CONNECT_TIMEOUT_MS 1000
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////

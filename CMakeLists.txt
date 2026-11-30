@@ -30,7 +30,7 @@ project(picofuse C CXX ASM)
 option(PICOFUSE_WIFI "Enable Wi-Fi on boards with a CYW43" ON)
 option(PICOFUSE_USB "Enable USB support" OFF)
 option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, without PICOFUSE_USB" ON)
-set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 5000 CACHE STRING
+set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 1000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 # A host's displays: on, they're built, and their libraries are required; off,
