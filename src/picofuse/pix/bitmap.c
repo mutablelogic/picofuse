@@ -1,4 +1,5 @@
 #include "private.h"
+#include <string.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -42,6 +43,82 @@ static void _pix_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
       y0 += sy;
     }
   }
+}
+
+// Bytes a pixel, or 0 for MONO, whose pixels are bits
+static size_t _pix_format_bytes(pix_format_t fmt) {
+  switch (fmt) {
+  case PIX_FMT_RGBA32:
+  case PIX_FMT_XRGB8888:
+    return 4;
+  case PIX_FMT_RGB888:
+    return 3;
+  case PIX_FMT_RGB565:
+    return 2;
+  case PIX_FMT_MONO:
+    return 0;
+  }
+  return 0;
+}
+
+// Clips one side of a blit to its bitmap, moving the other side's origin, and
+// the size, to match. False if nothing's left.
+static bool _pix_blit_clip(pix_size_t bounds, int32_t *x, int32_t *y, int32_t *ox,
+                           int32_t *oy, int32_t *w, int32_t *h) {
+  if (*x < 0) {
+    *ox -= *x;
+    *w += *x;
+    *x = 0;
+  }
+  if (*y < 0) {
+    *oy -= *y;
+    *h += *y;
+    *y = 0;
+  }
+  if (*x + *w > bounds.w) {
+    *w = bounds.w - *x;
+  }
+  if (*y + *h > bounds.h) {
+    *h = bounds.h - *y;
+  }
+  return *w > 0 && *h > 0;
+}
+
+// Rows of whole bytes, when the formats match and compositing changes nothing:
+// memmove() takes care of an overlap within a row, and rows are copied bottom
+// up when the destination's below the source in the same memory
+static bool _pix_blit_rows(pix_bitmap_t *dst, int32_t dx, int32_t dy,
+                           const pix_bitmap_t *src, int32_t sx, int32_t sy, int32_t w,
+                           int32_t h) {
+  if (dst->data == NULL || src->data == NULL || dst->fmt != src->fmt ||
+      (dst->ops != NULL && dst->ops->set_pixel != NULL) ||
+      (src->ops != NULL && src->ops->get_pixel != NULL) ||
+      (dst->op == PIX_BLEND && src->fmt == PIX_FMT_RGBA32)) {
+    return false;
+  }
+  size_t bytes = _pix_format_bytes(src->fmt);
+  size_t row;
+  if (bytes == 0) {
+    // MONO: whole bytes only
+    if (dx % 8 != 0 || sx % 8 != 0 || w % 8 != 0) {
+      return false;
+    }
+    dx /= 8;
+    sx /= 8;
+    row = (size_t)w / 8;
+    bytes = 1;
+  } else {
+    row = (size_t)w * bytes;
+  }
+  bool up = dst->data == src->data && dy > sy;
+  for (int32_t i = 0; i < h; i++) {
+    int32_t r = up ? h - 1 - i : i;
+    uint8_t *to = (uint8_t *)dst->data + (size_t)(dy + r) * dst->stride + (size_t)dx * bytes;
+    const uint8_t *from =
+        (const uint8_t *)src->data + (size_t)(sy + r) * src->stride + (size_t)sx * bytes;
+    memmove(to, from, row);
+  }
+  return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -207,4 +284,44 @@ void pix_bitmap_set_op(pix_bitmap_t *bitmap, pix_op_t op) {
     return;
   }
   bitmap->op = op;
+}
+
+void pix_bitmap_blit(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *src,
+                     pix_point_t src_origin, pix_size_t size) {
+  if (dst == NULL || src == NULL) {
+    return;
+  }
+
+  // Clipped to the source, then the destination
+  int32_t dx = origin.x, dy = origin.y, sx = src_origin.x, sy = src_origin.y;
+  int32_t w = size.w, h = size.h;
+  if (!_pix_blit_clip(src->size, &sx, &sy, &dx, &dy, &w, &h) ||
+      !_pix_blit_clip(dst->size, &dx, &dy, &sx, &sy, &w, &h)) {
+    return;
+  }
+
+  if (dst->ops != NULL && dst->ops->blit != NULL &&
+      dst->ops->blit(dst, (pix_point_t){.x = (int16_t)dx, .y = (int16_t)dy}, src,
+                     (pix_point_t){.x = (int16_t)sx, .y = (int16_t)sy},
+                     (pix_size_t){.w = (uint16_t)w, .h = (uint16_t)h})) {
+    return;
+  }
+  if (_pix_blit_rows(dst, dx, dy, src, sx, sy, w, h)) {
+    return;
+  }
+
+  // A pixel at a time, converted and composited as set_pixel() does, in the
+  // order which is safe when one bitmap overlaps itself
+  bool same = dst == src || (dst->data != NULL && dst->data == src->data);
+  bool up = same && (dy > sy || (dy == sy && dx > sx));
+  for (int32_t i = 0; i < h; i++) {
+    int32_t r = up ? h - 1 - i : i;
+    for (int32_t j = 0; j < w; j++) {
+      int32_t c = up ? w - 1 - j : j;
+      pix_color_t color =
+          pix_bitmap_get_pixel(src, (pix_point_t){.x = (int16_t)(sx + c), .y = (int16_t)(sy + r)});
+      pix_bitmap_set_pixel(dst, (pix_point_t){.x = (int16_t)(dx + c), .y = (int16_t)(dy + r)},
+                           color);
+    }
+  }
 }

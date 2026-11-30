@@ -100,6 +100,25 @@ void pix_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a, pix_point_t b,
                           pix_color_t color);
 
 /**
+ * @brief Copy a rectangle of one bitmap into another, or within one.
+ * @ingroup PixelBitmap
+ * @param dst The bitmap copied into. A no-op if invalid.
+ * @param origin Where in @p dst the rectangle's top left goes.
+ * @param src The bitmap copied from. A no-op if invalid.
+ * @param src_origin The rectangle's top left in @p src.
+ * @param size The rectangle's size.
+ *
+ * Clipped to both bitmaps, so a rectangle partly outside either copies what's
+ * inside both. It's converted to @p dst's format, and composited by @p dst's
+ * mode: `PIX_SET` copies, and `PIX_BLEND` blends by the source's alpha, where a
+ * format without alpha is opaque. Within one bitmap, the source and destination
+ * can overlap, as for scrolling. A backend may do it itself, as SDL's does on
+ * the GPU.
+ */
+void pix_bitmap_blit(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *src,
+                     pix_point_t src_origin, pix_size_t size);
+
+/**
  * @brief Change a bitmap's compositing mode.
  * @ingroup PixelBitmap
  * @param bitmap The bitmap to change. A no-op if invalid.

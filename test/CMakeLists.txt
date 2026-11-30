@@ -870,6 +870,13 @@ picofuse_test(pix_003
 	LIBRARIES picofuse-pix
 )
 
+# pix_bitmap_blit(): every format into every other, clipping, overlapping within
+# one bitmap, blending, and MONO - see pix_004/main.c
+picofuse_test(pix_004
+	pix_004/main.c
+	LIBRARIES picofuse-pix
+)
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)

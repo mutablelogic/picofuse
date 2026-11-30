@@ -35,6 +35,10 @@ struct pix_bitmap_ops_t {
                     pix_color_t color);
   void (*draw_line)(pix_bitmap_t *bitmap, pix_point_t a, pix_point_t b,
                     pix_color_t color);
+  // A rectangle of src into this bitmap, already clipped to both: false to
+  // leave it to pix_bitmap_blit(), as for a format the backend can't take
+  bool (*blit)(pix_bitmap_t *bitmap, pix_point_t origin, const pix_bitmap_t *src,
+               pix_point_t src_origin, pix_size_t size);
 };
 
 /**

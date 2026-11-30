@@ -47,6 +47,9 @@ static void _dev_sdl_bitmap_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
                                       pix_size_t size, pix_color_t color);
 static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
                                       pix_point_t b, pix_color_t color);
+static bool _dev_sdl_bitmap_blit(pix_bitmap_t *bitmap, pix_point_t origin,
+                                 const pix_bitmap_t *src, pix_point_t src_origin,
+                                 pix_size_t size);
 
 // GPU-accelerated ops for a bitmap returned by _dev_sdl_lock() - this
 // display's ctx->texture is SDL_TEXTUREACCESS_TARGET (see
@@ -59,6 +62,7 @@ static const pix_bitmap_ops_t _dev_sdl_bitmap_ops = {
     .set_pixel = _dev_sdl_bitmap_set_pixel,
     .fill_rect = _dev_sdl_bitmap_fill_rect,
     .draw_line = _dev_sdl_bitmap_draw_line,
+    .blit = _dev_sdl_bitmap_blit,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -250,6 +254,43 @@ static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
     sys_debugf("sdl", "_dev_sdl_bitmap_draw_line: SDL_RenderLine failed: %s",
               SDL_GetError());
   }
+}
+
+// GPU-accelerated blit for a bitmap _dev_sdl_lock() returned - the source's
+// rectangle, already clipped, uploaded into a texture of its own format and
+// drawn onto ctx->texture, blended for PIX_BLEND, and pixel for pixel. A source
+// with no memory, such as another display, or a format SDL has no match for,
+// such as PIX_FMT_MONO, is left to pix_bitmap_blit().
+static bool _dev_sdl_bitmap_blit(pix_bitmap_t *bitmap, pix_point_t origin,
+                                 const pix_bitmap_t *src, pix_point_t src_origin,
+                                 pix_size_t size) {
+  pix_display_t *display = _pix_bitmap_display(bitmap);
+  _dev_sdl_ctx_t *ctx = _pix_display_context(display);
+  SDL_PixelFormat format = _dev_sdl_pixel_format(src->fmt);
+  if (src->data == NULL || src->ops != NULL || format == SDL_PIXELFORMAT_UNKNOWN) {
+    return false;
+  }
+
+  SDL_Texture *texture =
+      SDL_CreateTexture(ctx->renderer, format, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
+  if (texture == NULL) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit: SDL_CreateTexture failed: %s", SDL_GetError());
+    return false;
+  }
+  const uint8_t *from = (const uint8_t *)src->data + (size_t)src_origin.y * src->stride +
+                        (size_t)src_origin.x * SDL_BYTESPERPIXEL(format);
+  SDL_FRect rect = {
+      .x = (float)origin.x, .y = (float)origin.y, .w = (float)size.w, .h = (float)size.h};
+  bool ok = SDL_UpdateTexture(texture, NULL, from, (int)src->stride) &&
+            SDL_SetTextureBlendMode(texture, bitmap->op == PIX_BLEND ? SDL_BLENDMODE_BLEND
+                                                                    : SDL_BLENDMODE_NONE) &&
+            SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST) &&
+            SDL_RenderTexture(ctx->renderer, texture, NULL, &rect);
+  if (!ok) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit: %s", SDL_GetError());
+  }
+  SDL_DestroyTexture(texture);
+  return ok;
 }
 
 // Makes ctx->texture the active render target, so draw calls made during
