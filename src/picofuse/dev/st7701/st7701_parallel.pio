@@ -1,6 +1,6 @@
 ; The ST7701's 16 data pins, RGB565. After Pimoroni's Presto driver
 ; (github.com/pimoroni/presto, Copyright (c) 2024 Pimoroni Ltd, MIT
-; licence, reproduced in full in NOTICE.md).
+; licence, reproduced in full in LICENSE here).
 ;
 ; A pixel each 4 cycles, after IRQ 4 from the timing state machine at the start
 ; of each row: at the timing state machine's clock, a pixel each two dot

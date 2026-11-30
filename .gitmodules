@@ -4,3 +4,6 @@
 [submodule "third_party/picotool"]
 	path = third_party/picotool
 	url = https://github.com/raspberrypi/picotool
+[submodule "third_party/littlefs"]
+	path = third_party/littlefs
+	url = https://github.com/littlefs-project/littlefs

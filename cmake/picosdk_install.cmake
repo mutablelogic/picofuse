@@ -13,6 +13,7 @@ set(_picosdk_install_dir ${CMAKE_CURRENT_LIST_DIR})
 #   lib/<target>/pkgconfig/<name>.pc     its flags and dependencies
 #   cmake/picofuse_executable.cmake
 #   docs/LICENSE, docs/NOTICE.md         the licence, and third-party notices
+#   docs/LICENSE.pimoroni-presto         Pimoroni's MIT licence, for the ST7701
 #
 # and, on a host build, bin/testrunner and docs/testrunner.md. On a PICO_BOARD
 # build only, lib/<target>/libpicosdk.a, picosdk.pc,
@@ -46,6 +47,9 @@ function(picofuse_install)
     install(FILES ${_picosdk_install_dir}/picofuse_executable.cmake DESTINATION cmake)
 
     install(FILES ${CMAKE_SOURCE_DIR}/LICENSE ${CMAKE_SOURCE_DIR}/NOTICE.md DESTINATION docs)
+    # Pimoroni's MIT licence, for the Presto's ST7701 driver - see NOTICE.md
+    install(FILES ${CMAKE_SOURCE_DIR}/src/picofuse/dev/st7701/LICENSE
+            DESTINATION docs RENAME LICENSE.pimoroni-presto)
 endfunction()
 
 # picofuse_install_library(NAME)

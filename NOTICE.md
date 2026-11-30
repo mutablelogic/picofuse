@@ -8,7 +8,7 @@ Copyright the picofuse contributors
 This product is licensed under the Apache License, Version 2.0 (see
 [LICENSE](LICENSE)). It builds against, and for Pico targets statically
 links, third-party components pulled in via the `third_party/pico-sdk`
-submodule. Their licenses are reproduced in full alongside their source,
+and `third_party/littlefs` submodules. Their licenses are reproduced in full alongside their source,
 and summarized here:
 
 ## Raspberry Pi Pico SDK
@@ -55,37 +55,21 @@ and summarized here:
   `third_party/pico-sdk/lib/btstack/LICENSE`); commercial licensing is
   available directly from BlueKitchen GmbH
 
+## LittleFS
+
+- Path: `third_party/littlefs`
+- Copyright: Copyright (c) 2022, The littlefs authors. Copyright (c) 2017,
+  Arm Limited
+- License: BSD-3-Clause (see `third_party/littlefs/LICENSE.md`)
+
 ## Pimoroni Presto ST7701 driver
 
-- Path: `src/picofuse/dev/st7701` - the init sequence, timing and PIO
-  programs are adapted from <https://github.com/pimoroni/presto>
-  (`drivers/st7701`), for `pimoroni_presto` builds only
+- Path: `src/picofuse/dev/st7701`, adapted from <https://github.com/pimoroni/presto>
+  (`drivers/st7701`): the init sequence, timing and PIO programs, for
+  `pimoroni_presto` builds only
 - Copyright: Copyright (c) 2024 Pimoroni Ltd
-- License: MIT, reproduced in full:
-
-```
-MIT License
-
-Copyright (c) 2024 Pimoroni Ltd
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+- License: MIT (see `src/picofuse/dev/st7701/LICENSE`, installed as
+  `docs/LICENSE.pimoroni-presto`)
 
 ## picotool
 
@@ -103,7 +87,12 @@ SOFTWARE.
 
 ---
 
-Not all of the above are linked into every build - cyw43-driver and lwIP
-are only pulled in for Wi-Fi-capable boards (`pico_w`, `pico2_w`), and
-mbedTLS, TinyUSB and BTstack are vendored as submodules for planned future
-use but are not yet linked by this project's build.
+Not all of the above are linked into every build:
+
+- the Pico SDK and mbedTLS (for hashing): every board
+- TinyUSB: every board, as a device for standard input and output over USB,
+  or as a host with `PICOFUSE_USB`
+- cyw43-driver and lwIP: boards with a CYW43, such as `pico_w`, `pico2_w` and
+  `pimoroni_presto`
+- the ST7701 driver: `pimoroni_presto`
+- BTstack and LittleFS: not yet linked, vendored for planned use
