@@ -49,7 +49,7 @@ typedef enum {
  * @param format The pixel format the display's bitmap should use.
  * @param flags Window creation flags - see @ref dev_sdl_flags_t.
  * @return A display handle bound to a real SDL window, or `NULL` on
- * failure (SDL2 unavailable on this build, an unsupported @p format, or
+ * failure (SDL3 unavailable on this build, an unsupported @p format, or
  * the underlying `SDL_CreateWindow()`/`SDL_CreateRenderer()`/
  * `SDL_CreateTexture()` call failing). It's redrawn when it's changed, as
  * often as pix_display_set_interval() allows.

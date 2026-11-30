@@ -3,10 +3,10 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// dev_sdl_init() in an 800x480 window, where SDL2 is installed, such as with
+// dev_sdl_init() in an 800x480 window, where SDL3 is installed, such as with
 // Homebrew on a Mac: color bars, and a square moved over them
 // for a few seconds, redrawing only where it was and where it is, and none
-// while nothing changes. Skips without SDL2, or a display to open a window
+// while nothing changes. Skips without SDL3, or a display to open a window
 // on.
 
 #define RUN_MS 3000
@@ -57,7 +57,7 @@ test_main_sys(0) {
   pix_display_t *display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 800, .h = 480},
                                         PIX_FMT_XRGB8888, dev_sdl_centered);
   if (display == NULL) {
-    sys_printf("[dev_sdl] no SDL2, or no display to open a window on, skipping\n");
+    sys_printf("[dev_sdl] no SDL3, or no display to open a window on, skipping\n");
     return;
   }
   pix_display_set_callback(display, _draw, NULL);

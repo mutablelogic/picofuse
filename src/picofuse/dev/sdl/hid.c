@@ -1,6 +1,6 @@
 #include "../../hid/private.h"
 #include "private.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <picofuse/dev/sdl.h>
 #include <picofuse/hid.h>
 #include <stdatomic.h>
@@ -165,8 +165,9 @@ static uint16_t _dev_sdl_keycode(SDL_Scancode scancode) {
   return KEYCODE_NONE;
 }
 
-// A point in a window, as a touch's
-static pix_point_t _dev_sdl_point(Sint32 x, Sint32 y) {
+// A point in a window, as a touch's: SDL's are fractions of a pixel, which are
+// left out
+static pix_point_t _dev_sdl_point(float x, float y) {
   return (pix_point_t){.x = (int16_t)x, .y = (int16_t)y};
 }
 
@@ -201,31 +202,32 @@ bool _dev_sdl_hid_event(const SDL_Event *event) {
     return true;
   }
   switch (event->type) {
-  case SDL_KEYDOWN:
-  case SDL_KEYUP: {
-    uint16_t keycode = _dev_sdl_keycode(event->key.keysym.scancode);
-    if (keycode == KEYCODE_NONE || (event->key.repeat != 0 && _dev_sdl_lock_key(keycode))) {
+  case SDL_EVENT_KEY_DOWN:
+  case SDL_EVENT_KEY_UP: {
+    uint16_t keycode = _dev_sdl_keycode(event->key.scancode);
+    if (keycode == KEYCODE_NONE || (event->key.repeat && _dev_sdl_lock_key(keycode))) {
       return true;
     }
-    hid_state_t state = event->type == SDL_KEYDOWN ? hid_state_on : hid_state_off;
-    if (event->key.repeat != 0) {
+    hid_state_t state = event->type == SDL_EVENT_KEY_DOWN ? hid_state_on : hid_state_off;
+    if (event->key.repeat) {
       state |= hid_state_repeat;
     }
     return hid_event_queue_keycode(device, state, keycode);
   }
-  case SDL_MOUSEBUTTONDOWN:
-  case SDL_MOUSEBUTTONUP:
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+  case SDL_EVENT_MOUSE_BUTTON_UP:
     if (event->button.button != SDL_BUTTON_LEFT) {
       return true;
     }
     return hid_event_queue_touch(device,
-                                 event->type == SDL_MOUSEBUTTONDOWN ? hid_state_on : hid_state_off,
+                                 event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ? hid_state_on
+                                                                            : hid_state_off,
                                  _dev_sdl_point(event->button.x, event->button.y), 0, 0);
-  case SDL_MOUSEMOTION:
+  case SDL_EVENT_MOUSE_MOTION:
     return hid_event_queue_touch(
         device, (event->motion.state & SDL_BUTTON_LMASK) != 0 ? hid_state_repeat : hid_state_hover,
         _dev_sdl_point(event->motion.x, event->motion.y), 0, 0);
-  case SDL_QUIT:
+  case SDL_EVENT_QUIT:
     // Reported already, if it's for closing the last window
     if (_dev_sdl_quitting) {
       _dev_sdl_quitting = false;

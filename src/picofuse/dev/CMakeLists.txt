@@ -1,18 +1,18 @@
 
-# SDL, a window on a Mac or Linux, with PICOFUSE_SDL: when it's on and SDL2 isn't
+# SDL, a window on a Mac or Linux, with PICOFUSE_SDL: when it's on and SDL3 isn't
 # found, a warning, and the stub, as when it's off. Host-only: on a board,
-# pkg-config would find the host's own SDL2, for the wrong architecture.
+# pkg-config would find the host's own SDL3, for the wrong architecture.
 set(_sdl_src sdl/stub.c)
 if(PICOFUSE_SDL AND NOT DEFINED PICO_BOARD)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
-        pkg_check_modules(SDL2 QUIET IMPORTED_TARGET sdl2)
+        pkg_check_modules(SDL3 QUIET IMPORTED_TARGET sdl3)
     endif()
-    if(SDL2_FOUND)
-        message(STATUS "Found SDL2: enabling the SDL display backend")
+    if(SDL3_FOUND)
+        message(STATUS "Found SDL3: enabling the SDL display backend")
         set(_sdl_src sdl/sdl.c sdl/hid.c)
     else()
-        message(WARNING "SDL2 not found, so there are no SDL windows: install it, such as sdl2-compat (Homebrew) or libsdl2-dev (Debian, Ubuntu), or configure with -D PICOFUSE_SDL=OFF")
+        message(WARNING "SDL3 not found, so there are no SDL windows: install it, such as sdl3 (Homebrew), libsdl3-dev (Debian, Ubuntu) or SDL3-devel (Fedora), or configure with -D PICOFUSE_SDL=OFF")
     endif()
 endif()
 
@@ -67,6 +67,6 @@ if(PICO_BOARD STREQUAL "pimoroni_presto")
     pico_generate_pio_header(picofuse-dev ${CMAKE_CURRENT_LIST_DIR}/st7701/st7701_parallel.pio)
 endif()
 target_link_libraries(picofuse-dev PRIVATE picofuse-hw picofuse-hid picofuse-pix)
-if(SDL2_FOUND)
-    target_link_libraries(picofuse-dev PRIVATE PkgConfig::SDL2)
+if(SDL3_FOUND)
+    target_link_libraries(picofuse-dev PRIVATE PkgConfig::SDL3)
 endif()
