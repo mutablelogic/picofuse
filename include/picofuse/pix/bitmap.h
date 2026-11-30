@@ -100,6 +100,46 @@ void pix_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a, pix_point_t b,
                           pix_color_t color);
 
 /**
+ * @brief Copy a rectangle of one bitmap into another, or within one.
+ * @ingroup PixelBitmap
+ * @param dst The bitmap copied into. A no-op if invalid.
+ * @param origin Where in @p dst the rectangle's top left goes.
+ * @param src The bitmap copied from. A no-op if invalid.
+ * @param src_origin The rectangle's top left in @p src.
+ * @param size The rectangle's size.
+ *
+ * Clipped to both bitmaps, so a rectangle partly outside either copies what's
+ * inside both. It's converted to @p dst's format, and composited by @p dst's
+ * mode: `PIX_SET` copies, and `PIX_BLEND` blends by the source's alpha, where a
+ * format without alpha is opaque. Within one bitmap, the source and destination
+ * can overlap, as for scrolling. A backend may do it itself, as SDL's does on
+ * the GPU.
+ */
+void pix_bitmap_blit(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *src,
+                     pix_point_t src_origin, pix_size_t size);
+
+/**
+ * @brief Draw a rectangle of a PIX_FMT_MONO bitmap's set pixels in a color, as a
+ * font's glyphs are.
+ * @ingroup PixelBitmap
+ * @param dst The bitmap drawn on. A no-op if invalid.
+ * @param origin Where in @p dst the rectangle's top left goes.
+ * @param src The PIX_FMT_MONO bitmap. A no-op if invalid, or another format.
+ * @param src_origin The rectangle's top left in @p src.
+ * @param size The rectangle's size.
+ * @param color The color for its set pixels, composited by @p dst's mode, so
+ * with `PIX_BLEND`, its alpha blends; or `PIX_COLOR_NONE` to copy it as black
+ * and white, as pix_bitmap_blit() does.
+ *
+ * Its clear pixels leave @p dst as it is. Clipped as pix_bitmap_blit() is. A
+ * backend may do it itself, as SDL's does on the GPU, from a texture of @p src
+ * which it keeps, so @p src's pixels mustn't change while it's drawn from, as a
+ * font's don't.
+ */
+void pix_bitmap_blit_mono(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *src,
+                          pix_point_t src_origin, pix_size_t size, pix_color_t color);
+
+/**
  * @brief Change a bitmap's compositing mode.
  * @ingroup PixelBitmap
  * @param bitmap The bitmap to change. A no-op if invalid.

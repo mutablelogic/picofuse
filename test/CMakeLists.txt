@@ -870,6 +870,13 @@ picofuse_test(pix_003
 	LIBRARIES picofuse-pix
 )
 
+# pix_bitmap_blit(): every format into every other, clipping, overlapping within
+# one bitmap, blending, and MONO - see pix_004/main.c
+picofuse_test(pix_004
+	pix_004/main.c
+	LIBRARIES picofuse-pix
+)
+
 # Fonts, with Spleen 8x16: glyphs, measuring, and drawing text, clipped - see
 # pix_005/main.c
 picofuse_test(pix_005

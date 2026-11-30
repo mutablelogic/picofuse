@@ -13,6 +13,12 @@ typedef struct {
   SDL_Window *window;
   SDL_Renderer *renderer;
   SDL_Texture *texture;
+  // The last PIX_FMT_MONO source drawn by blit_mono, as a white texture whose
+  // alpha is its bits, and what it was made from
+  SDL_Texture *mono;
+  const void *mono_data;
+  size_t mono_stride;
+  pix_size_t mono_size;
 } _dev_sdl_ctx_t;
 
 _Static_assert(sizeof(_dev_sdl_ctx_t) <= PIX_DISPLAY_CONTEXT_SIZE,
@@ -47,6 +53,12 @@ static void _dev_sdl_bitmap_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
                                       pix_size_t size, pix_color_t color);
 static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
                                       pix_point_t b, pix_color_t color);
+static bool _dev_sdl_bitmap_blit(pix_bitmap_t *bitmap, pix_point_t origin,
+                                 const pix_bitmap_t *src, pix_point_t src_origin,
+                                 pix_size_t size);
+static bool _dev_sdl_bitmap_blit_mono(pix_bitmap_t *bitmap, pix_point_t origin,
+                                      const pix_bitmap_t *src, pix_point_t src_origin,
+                                      pix_size_t size, pix_color_t color);
 
 // GPU-accelerated ops for a bitmap returned by _dev_sdl_lock() - this
 // display's ctx->texture is SDL_TEXTUREACCESS_TARGET (see
@@ -59,6 +71,8 @@ static const pix_bitmap_ops_t _dev_sdl_bitmap_ops = {
     .set_pixel = _dev_sdl_bitmap_set_pixel,
     .fill_rect = _dev_sdl_bitmap_fill_rect,
     .draw_line = _dev_sdl_bitmap_draw_line,
+    .blit = _dev_sdl_bitmap_blit,
+    .blit_mono = _dev_sdl_bitmap_blit_mono,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -132,6 +146,11 @@ static bool _dev_sdl_create_texture(pix_display_t *display) {
 // it belongs to, and the renderer before ctx->window itself gets destroyed
 // by the caller - SDL requires child objects torn down before their parent.
 static void _dev_sdl_destroy_texture(_dev_sdl_ctx_t *ctx) {
+  if (ctx->mono != NULL) {
+    SDL_DestroyTexture(ctx->mono);
+    ctx->mono = NULL;
+    ctx->mono_data = NULL;
+  }
   if (ctx->texture != NULL) {
     SDL_DestroyTexture(ctx->texture);
     ctx->texture = NULL;
@@ -250,6 +269,125 @@ static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
     sys_debugf("sdl", "_dev_sdl_bitmap_draw_line: SDL_RenderLine failed: %s",
               SDL_GetError());
   }
+}
+
+// GPU-accelerated blit for a bitmap _dev_sdl_lock() returned - the source's
+// rectangle, already clipped, uploaded into a texture of its own format and
+// drawn onto ctx->texture, blended for PIX_BLEND, and pixel for pixel. A source
+// with no memory, such as another display, or a format SDL has no match for,
+// such as PIX_FMT_MONO, is left to pix_bitmap_blit().
+static bool _dev_sdl_bitmap_blit(pix_bitmap_t *bitmap, pix_point_t origin,
+                                 const pix_bitmap_t *src, pix_point_t src_origin,
+                                 pix_size_t size) {
+  pix_display_t *display = _pix_bitmap_display(bitmap);
+  _dev_sdl_ctx_t *ctx = _pix_display_context(display);
+  SDL_PixelFormat format = _dev_sdl_pixel_format(src->fmt);
+  if (src->data == NULL || src->ops != NULL || format == SDL_PIXELFORMAT_UNKNOWN) {
+    return false;
+  }
+
+  SDL_Texture *texture =
+      SDL_CreateTexture(ctx->renderer, format, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
+  if (texture == NULL) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit: SDL_CreateTexture failed: %s", SDL_GetError());
+    return false;
+  }
+  const uint8_t *from = (const uint8_t *)src->data + (size_t)src_origin.y * src->stride +
+                        (size_t)src_origin.x * SDL_BYTESPERPIXEL(format);
+  SDL_FRect rect = {
+      .x = (float)origin.x, .y = (float)origin.y, .w = (float)size.w, .h = (float)size.h};
+  bool ok = SDL_UpdateTexture(texture, NULL, from, (int)src->stride) &&
+            SDL_SetTextureBlendMode(texture, bitmap->op == PIX_BLEND ? SDL_BLENDMODE_BLEND
+                                                                    : SDL_BLENDMODE_NONE) &&
+            SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST) &&
+            SDL_RenderTexture(ctx->renderer, texture, NULL, &rect);
+  if (!ok) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit: %s", SDL_GetError());
+  }
+  SDL_DestroyTexture(texture);
+  return ok;
+}
+
+// The texture for a PIX_FMT_MONO source: white, with each pixel's alpha from
+// its bit. Made for the whole source and kept, so a font's glyphs are each one
+// draw from the same texture; remade when another source is drawn.
+static SDL_Texture *_dev_sdl_mono_texture(_dev_sdl_ctx_t *ctx, const pix_bitmap_t *src) {
+  if (ctx->mono != NULL && ctx->mono_data == src->data && ctx->mono_stride == src->stride &&
+      ctx->mono_size.w == src->size.w && ctx->mono_size.h == src->size.h) {
+    return ctx->mono;
+  }
+  if (ctx->mono != NULL) {
+    SDL_DestroyTexture(ctx->mono);
+    ctx->mono = NULL;
+    ctx->mono_data = NULL;
+  }
+
+  size_t n = (size_t)src->size.w * src->size.h;
+  uint32_t *pixels = SDL_malloc(n * sizeof(uint32_t));
+  if (pixels == NULL) {
+    return NULL;
+  }
+  const uint8_t *data = src->data;
+  for (uint32_t y = 0; y < src->size.h; y++) {
+    const uint8_t *line = data + (size_t)y * src->stride;
+    for (uint32_t x = 0; x < src->size.w; x++) {
+      pixels[(size_t)y * src->size.w + x] =
+          (line[x / 8] & (0x80 >> (x % 8))) != 0 ? 0xFFFFFFFFu : 0x00FFFFFFu;
+    }
+  }
+  SDL_Texture *texture = SDL_CreateTexture(ctx->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                           SDL_TEXTUREACCESS_STATIC, src->size.w, src->size.h);
+  if (texture != NULL &&
+      (!SDL_UpdateTexture(texture, NULL, pixels, (int)(src->size.w * sizeof(uint32_t))) ||
+       !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND) ||
+       !SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST))) {
+    SDL_DestroyTexture(texture);
+    texture = NULL;
+  }
+  SDL_free(pixels);
+  if (texture == NULL) {
+    sys_debugf("sdl", "_dev_sdl_mono_texture: %s", SDL_GetError());
+    return NULL;
+  }
+  ctx->mono = texture;
+  ctx->mono_data = src->data;
+  ctx->mono_stride = src->stride;
+  ctx->mono_size = src->size;
+  return texture;
+}
+
+// GPU-accelerated blit_mono for a bitmap _dev_sdl_lock() returned - the
+// source's cached texture (see _dev_sdl_mono_texture()), tinted with the color
+// and blended, so set bits take the color and clear bits leave the target as
+// it is. PIX_SET with a translucent color must write that alpha outright on set
+// bits only, which blending can't, so it's left to pix_bitmap_blit_mono(), as
+// is a source with no memory.
+static bool _dev_sdl_bitmap_blit_mono(pix_bitmap_t *bitmap, pix_point_t origin,
+                                      const pix_bitmap_t *src, pix_point_t src_origin,
+                                      pix_size_t size, pix_color_t color) {
+  pix_display_t *display = _pix_bitmap_display(bitmap);
+  _dev_sdl_ctx_t *ctx = _pix_display_context(display);
+  if (src->data == NULL || src->ops != NULL ||
+      (bitmap->op == PIX_SET && pix_color_a(color) != 255)) {
+    return false;
+  }
+  SDL_Texture *texture = _dev_sdl_mono_texture(ctx, src);
+  if (texture == NULL) {
+    return false;
+  }
+
+  SDL_FRect from = {
+      .x = (float)src_origin.x, .y = (float)src_origin.y, .w = (float)size.w, .h = (float)size.h};
+  SDL_FRect rect = {
+      .x = (float)origin.x, .y = (float)origin.y, .w = (float)size.w, .h = (float)size.h};
+  bool ok = SDL_SetTextureColorMod(texture, pix_color_r(color), pix_color_g(color),
+                                   pix_color_b(color)) &&
+            SDL_SetTextureAlphaMod(texture, pix_color_a(color)) &&
+            SDL_RenderTexture(ctx->renderer, texture, &from, &rect);
+  if (!ok) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit_mono: %s", SDL_GetError());
+  }
+  return ok;
 }
 
 // Makes ctx->texture the active render target, so draw calls made during
