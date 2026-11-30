@@ -62,6 +62,13 @@ and summarized here:
   Arm Limited
 - License: BSD-3-Clause (see `third_party/littlefs/LICENSE.md`)
 
+## Spleen
+
+- Path: `third_party/spleen` (8x16, from release 2.3.0), compiled by fonttool
+  into `src/picofuse/pix/fonts/spleen_8x16.c`, `pix_font_spleen_8x16`
+- Copyright: Copyright (c) 2018-2026, Frederic Cambus
+- License: BSD-2-Clause (see `third_party/spleen/LICENSE`)
+
 ## Pimoroni Presto ST7701 driver
 
 - Path: `src/picofuse/dev/st7701`, adapted from <https://github.com/pimoroni/presto>
@@ -95,4 +102,5 @@ Not all of the above are linked into every build:
 - cyw43-driver and lwIP: boards with a CYW43, such as `pico_w`, `pico2_w` and
   `pimoroni_presto`
 - the ST7701 driver: `pimoroni_presto`
+- Spleen: a program which draws with `pix_font_spleen_8x16`
 - BTstack and LittleFS: not yet linked, vendored for planned use

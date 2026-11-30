@@ -37,6 +37,9 @@ option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 # they're left out. SDL on a Mac or Linux, and DRM on Linux; boards have neither.
 option(PICOFUSE_SDL "SDL windows on a Mac or Linux, which need SDL3" ON)
 option(PICOFUSE_DRM "The whole screen through DRM on Linux, which needs the kernel's headers" ON)
+# pix's fonts, in flash: a program has only those it uses, so they cost nothing
+# unless they're drawn with
+option(PICOFUSE_FONTS "pix's fonts, such as pix_font_spleen_8x16" ON)
 
 # Logic if building for a Pico board
 if(DEFINED PICO_BOARD)
@@ -204,6 +207,7 @@ add_subdirectory(src/picofuse)
 add_subdirectory(examples/flags)
 add_subdirectory(examples/stdin)
 add_subdirectory(examples/pitft)
+add_subdirectory(examples/text)
 if(NOT DEFINED PICO_BOARD)
     # A --server command-line argument doesn't fit Pico (no argv, no
     # interactive terminal) - host-only, like test/CMakeLists.txt's own
@@ -213,6 +217,7 @@ endif()
 
 # Hardware test runner
 add_subdirectory(src/testrunner)
+add_subdirectory(src/fonttool)
 
 # Tests
 include(CTest)

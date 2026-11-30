@@ -877,6 +877,24 @@ picofuse_test(pix_004
 	LIBRARIES picofuse-pix
 )
 
+# Fonts, with Spleen 8x16: glyphs, measuring, and drawing text, clipped - see
+# pix_005/main.c
+picofuse_test(pix_005
+	pix_005/main.c
+	LIBRARIES picofuse-pix
+)
+
+# fonttool, run on Spleen's BDF, makes the C that's checked in, byte for byte
+if(NOT DEFINED PICO_BOARD AND PICOFUSE_FONTS)
+	add_test(NAME fonttool_001
+		COMMAND ${CMAKE_COMMAND}
+			-D FONTTOOL=$<TARGET_FILE:fonttool>
+			-D BDF=${CMAKE_SOURCE_DIR}/third_party/spleen/spleen-8x16.bdf
+			-D EXPECTED=${CMAKE_SOURCE_DIR}/src/picofuse/pix/fonts/spleen_8x16.c
+			-D OUT=${CMAKE_CURRENT_BINARY_DIR}/fonttool_001.c
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/fonttool_001/compare.cmake)
+endif()
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)
