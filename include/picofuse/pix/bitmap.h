@@ -128,8 +128,9 @@ void pix_bitmap_blit(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *
  * @param src_origin The rectangle's top left in @p src.
  * @param size The rectangle's size.
  * @param color The color for its set pixels, composited by @p dst's mode, so
- * with `PIX_BLEND`, its alpha blends; or `PIX_COLOR_NONE` to copy it as black
- * and white, as pix_bitmap_blit() does.
+ * with `PIX_BLEND`, its alpha blends, and `PIX_COLOR_NONE` draws nothing, while
+ * with `PIX_SET`, `PIX_COLOR_NONE` makes them transparent black. To copy a MONO
+ * bitmap as black and white, use pix_bitmap_blit().
  *
  * Its clear pixels leave @p dst as it is. Clipped as pix_bitmap_blit() is. A
  * backend may do it itself, as SDL's does on the GPU, from a texture of @p src

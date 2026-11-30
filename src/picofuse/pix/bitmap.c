@@ -331,10 +331,6 @@ void pix_bitmap_blit_mono(pix_bitmap_t *dst, pix_point_t origin, const pix_bitma
   if (dst == NULL || src == NULL || src->fmt != PIX_FMT_MONO) {
     return;
   }
-  if (color == PIX_COLOR_NONE) {
-    pix_bitmap_blit(dst, origin, src, src_origin, size);
-    return;
-  }
 
   int32_t dx = origin.x, dy = origin.y, sx = src_origin.x, sy = src_origin.y;
   int32_t w = size.w, h = size.h;
