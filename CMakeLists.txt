@@ -37,6 +37,9 @@ option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 # they're left out. SDL on a Mac or Linux, and DRM on Linux; boards have neither.
 option(PICOFUSE_SDL "SDL windows on a Mac or Linux, which need SDL3" ON)
 option(PICOFUSE_DRM "The whole screen through DRM on Linux, which needs the kernel's headers" ON)
+# pix's fonts, in flash: a program has only those it uses, so they cost nothing
+# unless they're drawn with
+option(PICOFUSE_FONTS "pix's fonts, such as pix_font_spleen_8x16" ON)
 
 # Logic if building for a Pico board
 if(DEFINED PICO_BOARD)
@@ -213,6 +216,7 @@ endif()
 
 # Hardware test runner
 add_subdirectory(src/testrunner)
+add_subdirectory(src/fonttool)
 
 # Tests
 include(CTest)
