@@ -19,6 +19,7 @@ static const pix_color_t _bars[] = {PIX_COLOR_WHITE, 0xFFFF00FFu, 0x00FFFFFFu, P
 static int _draws = 0;
 static int _read = 0;    // colors read back, as RGB565
 static int _blitted = 0; // blits on the GPU checked
+static int _monos = 0;   // blit_monos on the GPU checked
 static int _square = -1; // its x, or -1 before it's drawn
 static int _previous = -1;
 
@@ -123,6 +124,59 @@ static void _blit_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userd
     test_assert(pix_bitmap_get_pixel(bitmap, (pix_point_t){.x = 0, .y = 1}) ==
                 pix_bitmap_get_pixel(bitmap, (pix_point_t){.x = 3, .y = 7}));
     _blitted++;
+  }
+  pix_bitmap_set_op(bitmap, PIX_BLEND);
+}
+
+// pix_bitmap_blit_mono() on the GPU matches set_pixel() for each set bit on the
+// same window: an opaque color copied, a half-transparent one blended, and one
+// copied with its alpha (which SDL leaves to the CPU), from two sources in turn,
+// so its cached texture is remade, then used again.
+static void _mono_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
+  (void)display;
+  (void)userdata;
+  static uint8_t a[4] = {0xF3, 0x6C, 0x1F, 0xA5}, b[4] = {0x3C, 0xC3, 0x7E, 0x81};
+  pix_bitmap_t srcs[2] = {
+      {.data = a, .size = {.w = 8, .h = 4}, .stride = 1, .fmt = PIX_FMT_MONO, .op = PIX_SET},
+      {.data = b, .size = {.w = 8, .h = 4}, .stride = 1, .fmt = PIX_FMT_MONO, .op = PIX_SET}};
+  static const struct {
+    pix_op_t op;
+    pix_color_t color;
+  } modes[] = {{PIX_SET, PIX_COLOR_RGBA(0xE0, 0x40, 0x20, 0xFF)},
+               {PIX_BLEND, PIX_COLOR_RGBA(0x20, 0xC0, 0x40, 0x80)},
+               {PIX_SET, PIX_COLOR_RGBA(0x80, 0x20, 0xC0, 0x40)}};
+  for (int n = 0; n < 6; n++) {
+    const pix_bitmap_t *src = &srcs[n / 3 % 2 == 0 ? n % 2 : 1 - n % 2];
+    int m = n % 3;
+    pix_bitmap_set_op(bitmap, PIX_SET);
+    pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, bitmap->size, PIX_COLOR_BLUE);
+    pix_bitmap_set_op(bitmap, modes[m].op);
+
+    // Its columns 1 to 6 at the left, and the same a pixel at a time at the right
+    pix_bitmap_blit_mono(bitmap, (pix_point_t){.x = 0, .y = 2}, src, (pix_point_t){.x = 1, .y = 0},
+                         (pix_size_t){.w = 6, .h = 4}, modes[m].color);
+    for (int y = 0; y < 4; y++) {
+      for (int x = 0; x < 6; x++) {
+        pix_point_t from = {.x = (int16_t)(x + 1), .y = (int16_t)y};
+        pix_point_t right = {.x = (int16_t)(x + 8), .y = (int16_t)(y + 2)};
+        if (pix_bitmap_get_pixel(src, from) == PIX_COLOR_WHITE) {
+          pix_bitmap_set_pixel(bitmap, right, modes[m].color);
+        }
+      }
+    }
+    for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 8; x++) {
+        pix_point_t at = {.x = (int16_t)x, .y = (int16_t)y};
+        pix_point_t right = {.x = (int16_t)(x + 8), .y = (int16_t)y};
+        if (pix_bitmap_get_pixel(bitmap, at) != pix_bitmap_get_pixel(bitmap, right)) {
+          sys_printf("[dev_sdl] blit_mono %d at %d,%d: %08x, not %08x\n", n, x, y,
+                     (unsigned)pix_bitmap_get_pixel(bitmap, at),
+                     (unsigned)pix_bitmap_get_pixel(bitmap, right));
+          test_assert(false);
+        }
+      }
+    }
+    _monos++;
   }
   pix_bitmap_set_op(bitmap, PIX_BLEND);
 }
@@ -232,5 +286,17 @@ test_main_sys(0) {
   }
   sys_printf("[dev_sdl] %d blits on the GPU checked\n", _blitted);
   test_assert(_blitted == 3);
+  pix_display_deinit(display);
+
+  // MONO in a color on the GPU, as set_pixel() draws it
+  display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 16, .h = 8}, PIX_FMT_RGBA32, dev_sdl_hidden);
+  test_assert(display != NULL);
+  pix_display_set_callback(display, _mono_back, NULL);
+  for (int i = 0; i < 100 && _monos == 0; i++) {
+    pix_poll();
+    sys_sleep_ms(5);
+  }
+  sys_printf("[dev_sdl] %d blit_monos on the GPU checked\n", _monos);
+  test_assert(_monos == 6);
   pix_display_deinit(display);
 }

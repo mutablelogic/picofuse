@@ -325,3 +325,52 @@ void pix_bitmap_blit(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *
     }
   }
 }
+
+void pix_bitmap_blit_mono(pix_bitmap_t *dst, pix_point_t origin, const pix_bitmap_t *src,
+                          pix_point_t src_origin, pix_size_t size, pix_color_t color) {
+  if (dst == NULL || src == NULL || src->fmt != PIX_FMT_MONO) {
+    return;
+  }
+  if (color == PIX_COLOR_NONE) {
+    pix_bitmap_blit(dst, origin, src, src_origin, size);
+    return;
+  }
+
+  int32_t dx = origin.x, dy = origin.y, sx = src_origin.x, sy = src_origin.y;
+  int32_t w = size.w, h = size.h;
+  if (!_pix_blit_clip(src->size, &sx, &sy, &dx, &dy, &w, &h) ||
+      !_pix_blit_clip(dst->size, &dx, &dy, &sx, &sy, &w, &h)) {
+    return;
+  }
+  if (dst->ops != NULL && dst->ops->blit_mono != NULL &&
+      dst->ops->blit_mono(dst, (pix_point_t){.x = (int16_t)dx, .y = (int16_t)dy}, src,
+                          (pix_point_t){.x = (int16_t)sx, .y = (int16_t)sy},
+                          (pix_size_t){.w = (uint16_t)w, .h = (uint16_t)h}, color)) {
+    return;
+  }
+
+  // Each row's runs of set bits, a fill each, read a byte at a time where
+  // there's memory, or a pixel at a time where there isn't
+  const uint8_t *data = src->ops == NULL || src->ops->get_pixel == NULL ? src->data : NULL;
+  for (int32_t r = 0; r < h; r++) {
+    const uint8_t *line = data != NULL ? data + (size_t)(sy + r) * src->stride : NULL;
+    int32_t run = -1;
+    for (int32_t c = 0; c <= w; c++) {
+      bool set = false;
+      if (c < w) {
+        int32_t bit = sx + c;
+        set = line != NULL ? (line[bit / 8] & (0x80 >> (bit % 8))) != 0
+                           : pix_bitmap_get_pixel(src, (pix_point_t){.x = (int16_t)bit,
+                                                                     .y = (int16_t)(sy + r)}) ==
+                                 PIX_COLOR_WHITE;
+      }
+      if (set && run < 0) {
+        run = c;
+      } else if (!set && run >= 0) {
+        pix_bitmap_fill_rect(dst, (pix_point_t){.x = (int16_t)(dx + run), .y = (int16_t)(dy + r)},
+                             (pix_size_t){.w = (uint16_t)(c - run), .h = 1}, color);
+        run = -1;
+      }
+    }
+  }
+}

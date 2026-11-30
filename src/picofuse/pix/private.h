@@ -39,6 +39,10 @@ struct pix_bitmap_ops_t {
   // leave it to pix_bitmap_blit(), as for a format the backend can't take
   bool (*blit)(pix_bitmap_t *bitmap, pix_point_t origin, const pix_bitmap_t *src,
                pix_point_t src_origin, pix_size_t size);
+  // A rectangle of a PIX_FMT_MONO src's set bits in a color, already clipped:
+  // false to leave it to pix_bitmap_blit_mono()
+  bool (*blit_mono)(pix_bitmap_t *bitmap, pix_point_t origin, const pix_bitmap_t *src,
+                    pix_point_t src_origin, pix_size_t size, pix_color_t color);
 };
 
 /**
