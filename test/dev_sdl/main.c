@@ -3,10 +3,10 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// dev_sdl_init() in an 800x480 window, where SDL2 is installed, such as with
+// dev_sdl_init() in an 800x480 window, where SDL3 is installed, such as with
 // Homebrew on a Mac: color bars, and a square moved over them
 // for a few seconds, redrawing only where it was and where it is, and none
-// while nothing changes. Skips without SDL2, or a display to open a window
+// while nothing changes. Skips without SDL3, or a display to open a window
 // on.
 
 #define RUN_MS 3000
@@ -17,6 +17,7 @@ static const pix_color_t _bars[] = {PIX_COLOR_WHITE, 0xFFFF00FFu, 0x00FFFFFFu, P
 #define BARS (sizeof(_bars) / sizeof(_bars[0]))
 
 static int _draws = 0;
+static int _read = 0; // colors read back, as RGB565
 static int _square = -1; // its x, or -1 before it's drawn
 static int _previous = -1;
 
@@ -50,6 +51,26 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
   }
 }
 
+// Each color, filled and read back as RGB565, against the same in memory
+static void _read_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
+  (void)display;
+  (void)userdata;
+  static const pix_color_t colors[] = {PIX_COLOR_WHITE, PIX_COLOR_RED, 0x123456FFu, 0x808080FFu};
+  for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+    uint8_t data[2] = {0};
+    pix_bitmap_t memory = {
+        .data = data, .size = {.w = 1, .h = 1}, .stride = sizeof(data), .fmt = PIX_FMT_RGB565};
+    pix_bitmap_set_pixel(&memory, (pix_point_t){0}, colors[i]);
+    pix_color_t want = pix_bitmap_get_pixel(&memory, (pix_point_t){0});
+    pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, (pix_size_t){.w = 1, .h = 1}, colors[i]);
+    pix_color_t got = pix_bitmap_get_pixel(bitmap, (pix_point_t){0});
+    sys_printf("[dev_sdl] RGB565 %08x reads %08x, as in memory %08x\n", (unsigned)colors[i],
+               (unsigned)got, (unsigned)want);
+    test_assert(got == want);
+    _read++;
+  }
+}
+
 test_main_sys(0) {
   // Not a format it can show
   test_assert(dev_sdl_init(NULL, (pix_size_t){.w = 8, .h = 8}, PIX_FMT_MONO, dev_sdl_none) == NULL);
@@ -57,7 +78,7 @@ test_main_sys(0) {
   pix_display_t *display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 800, .h = 480},
                                         PIX_FMT_XRGB8888, dev_sdl_centered);
   if (display == NULL) {
-    sys_printf("[dev_sdl] no SDL2, or no display to open a window on, skipping\n");
+    sys_printf("[dev_sdl] no SDL3, or no display to open a window on, skipping\n");
     return;
   }
   pix_display_set_callback(display, _draw, NULL);
@@ -131,5 +152,17 @@ test_main_sys(0) {
   sys_printf("[dev_sdl] %d redraws in a second at 100ms\n", _draws - frames);
   test_assert(_draws - frames <= 11 && _draws - frames >= 8);
 
+  pix_display_deinit(display);
+
+  // Read back, a pixel decodes as a bitmap of its format in memory does: RGB565's
+  // low bits are zero
+  display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 4, .h = 4}, PIX_FMT_RGB565, dev_sdl_hidden);
+  test_assert(display != NULL);
+  pix_display_set_callback(display, _read_back, NULL);
+  for (int i = 0; i < 100 && _read == 0; i++) {
+    pix_poll();
+    sys_sleep_ms(5);
+  }
+  test_assert(_read > 0);
   pix_display_deinit(display);
 }

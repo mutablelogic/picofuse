@@ -1,5 +1,4 @@
-#define SDL_MAIN_HANDLED // so SDL doesn't rename main
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <picofuse/dev/sdl.h>
 #include <picofuse/hid.h>
 #include <picofuse/pix.h>
@@ -20,26 +19,28 @@ static hid_event_t *_events[EVENTS];
 static int _count = 0;
 
 static void _push(SDL_Event event) {
-  test_assert(SDL_PushEvent(&event) == 1);
+  test_assert(SDL_PushEvent(&event));
 }
 
-static void _key(Uint32 type, SDL_Scancode scancode, Uint8 repeat) {
+static void _key(Uint32 type, SDL_Scancode scancode, bool repeat) {
   SDL_Event event = {.type = type};
-  event.key.keysym.scancode = scancode;
+  event.key.scancode = scancode;
+  event.key.down = type == SDL_EVENT_KEY_DOWN;
   event.key.repeat = repeat;
   _push(event);
 }
 
-static void _button(Uint32 type, Uint8 button, Sint32 x, Sint32 y) {
+static void _button(Uint32 type, Uint8 button, float x, float y) {
   SDL_Event event = {.type = type};
   event.button.button = button;
+  event.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
   event.button.x = x;
   event.button.y = y;
   _push(event);
 }
 
-static void _motion(Uint32 state, Sint32 x, Sint32 y) {
-  SDL_Event event = {.type = SDL_MOUSEMOTION};
+static void _motion(SDL_MouseButtonFlags state, float x, float y) {
+  SDL_Event event = {.type = SDL_EVENT_MOUSE_MOTION};
   event.motion.state = state;
   event.motion.x = x;
   event.motion.y = y;
@@ -80,9 +81,8 @@ static void _free_events(void) {
   _count = 0;
 }
 
-static void _close(Uint32 window_id) {
-  SDL_Event event = {.type = SDL_WINDOWEVENT};
-  event.window.event = SDL_WINDOWEVENT_CLOSE;
+static void _close(SDL_WindowID window_id) {
+  SDL_Event event = {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED};
   event.window.windowID = window_id;
   _push(event);
 }
@@ -111,20 +111,20 @@ test_main_hw(0) {
     return;
   }
   SDL_PumpEvents();
-  SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT); // the window's own
+  SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST); // the window's own
 
-  _key(SDL_KEYDOWN, SDL_SCANCODE_LSHIFT, 0);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_A, 0);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_A, 1);
-  _key(SDL_KEYUP, SDL_SCANCODE_A, 0);
-  _key(SDL_KEYUP, SDL_SCANCODE_LSHIFT, 0);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_UNKNOWN, 0); // no keycode, so nothing
-  _button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 10, 12);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LSHIFT, false);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A, false);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A, true);
+  _key(SDL_EVENT_KEY_UP, SDL_SCANCODE_A, false);
+  _key(SDL_EVENT_KEY_UP, SDL_SCANCODE_LSHIFT, false);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UNKNOWN, false); // no keycode, so nothing
+  _button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 10, 12);
   _motion(SDL_BUTTON_LMASK, 11, 13);
-  _button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 11, 13);
+  _button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 11, 13);
   _motion(0, 20, 20);                                  // no button, so a hover
-  _button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 1, 1); // nor the right
-  SDL_Event quit = {.type = SDL_QUIT};
+  _button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 1, 1); // nor the right
+  SDL_Event quit = {.type = SDL_EVENT_QUIT};
   _push(quit);
 
   // Read when HID polls it, or the display does
@@ -163,8 +163,8 @@ test_main_hw(0) {
   // More keys than HID has events for at once: those it has no room for wait in
   // SDL's queue, and all of them arrive, in order, as the first are freed
   for (int i = 0; i < FLOOD / 2; i++) {
-    _key(SDL_KEYDOWN, SDL_SCANCODE_B, 0);
-    _key(SDL_KEYUP, SDL_SCANCODE_B, 0);
+    _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_B, false);
+    _key(SDL_EVENT_KEY_UP, SDL_SCANCODE_B, false);
   }
   int received = 0;
   uint64_t start = sys_timestamp_ms();
@@ -181,11 +181,11 @@ test_main_hw(0) {
   test_assert(received == FLOOD);
 
   // Caps Lock held toggles it once, however often it repeats
-  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 0);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 1);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_CAPSLOCK, 1);
-  _key(SDL_KEYUP, SDL_SCANCODE_CAPSLOCK, 0);
-  _key(SDL_KEYDOWN, SDL_SCANCODE_A, 0);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_CAPSLOCK, false);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_CAPSLOCK, true);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_CAPSLOCK, true);
+  _key(SDL_EVENT_KEY_UP, SDL_SCANCODE_CAPSLOCK, false);
+  _key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A, false);
   _collect(hid, queue, 3);
   test_assert(_count == 3);
   test_assert(_keycode(0).keycode == KEYCODE_CAPSLOCK && (_keycode(0).state & hid_state_on));
@@ -197,10 +197,10 @@ test_main_hw(0) {
   // only hides it, while the display's is shown, and closing the display's is a
   // quit, and SDL's own quit after it isn't another. (pix has one display by
   // default, so the other isn't one.)
-  SDL_Window *other = SDL_CreateWindow("other", 0, 0, 16, 16, SDL_WINDOW_HIDDEN);
+  SDL_Window *other = SDL_CreateWindow("other", 16, 16, SDL_WINDOW_HIDDEN);
   test_assert(other != NULL);
-  Uint32 ours = 0;
-  for (Uint32 id = 1; id < 16 && ours == 0; id++) {
+  SDL_WindowID ours = 0;
+  for (SDL_WindowID id = 1; id < 16 && ours == 0; id++) {
     SDL_Window *window = SDL_GetWindowFromID(id);
     if (window != NULL && window != other) {
       ours = id;

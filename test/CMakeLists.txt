@@ -839,12 +839,12 @@ endif()
 if(NOT DEFINED PICO_BOARD AND PICOFUSE_SDL)
 	find_package(PkgConfig QUIET)
 	if(PkgConfig_FOUND)
-		pkg_check_modules(TEST_SDL2 QUIET IMPORTED_TARGET sdl2)
+		pkg_check_modules(TEST_SDL3 QUIET IMPORTED_TARGET sdl3)
 	endif()
-	if(TEST_SDL2_FOUND)
+	if(TEST_SDL3_FOUND)
 		picofuse_test(dev_sdl_hid
 			dev_sdl_hid/main.c
-			LIBRARIES picofuse-dev picofuse-hid picofuse-pix PkgConfig::TEST_SDL2
+			LIBRARIES picofuse-dev picofuse-hid picofuse-pix PkgConfig::TEST_SDL3
 		)
 	endif()
 endif()

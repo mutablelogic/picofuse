@@ -188,7 +188,7 @@ left out, as when they're off:
 
 | Option | Default | Needs |
 | --- | --- | --- |
-| `PICOFUSE_SDL` | on | SDL2, for a window on a Mac or Linux: `sdl2-compat` (Homebrew) or `libsdl2-dev` |
+| `PICOFUSE_SDL` | on | SDL3, for a window on a Mac or Linux: `sdl3` (Homebrew), `libsdl3-dev` or `SDL3-devel` |
 | `PICOFUSE_DRM` | on | the kernel's DRM headers on Linux: `linux-libc-dev` |
 | `PICOFUSE_WIFI` | on | libsystemd on Linux, for NetworkManager: `libsystemd-dev`. A Pico needs a CYW43 |
 | `PICOFUSE_USB` | off | libusb on a Mac or Linux: `libusb` (Homebrew) or `libusb-1.0-0-dev` |

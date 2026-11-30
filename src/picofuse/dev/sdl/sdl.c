@@ -1,8 +1,9 @@
 #include "../../pix/private.h"
 #include "private.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <picofuse/dev/sdl.h>
 #include <picofuse/sys.h>
+#include <string.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -63,9 +64,9 @@ static const pix_bitmap_ops_t _dev_sdl_bitmap_ops = {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// Maps a pix_format_t to the matching SDL_PixelFormatEnum, or
+// Maps a pix_format_t to the matching SDL_PixelFormat, or
 // SDL_PIXELFORMAT_UNKNOWN if this backend has no matching SDL format yet.
-static SDL_PixelFormatEnum _dev_sdl_pixel_format(pix_format_t format) {
+static SDL_PixelFormat _dev_sdl_pixel_format(pix_format_t format) {
   switch (format) {
   case PIX_FMT_RGBA32:
     return SDL_PIXELFORMAT_RGBA32;
@@ -75,7 +76,7 @@ static SDL_PixelFormatEnum _dev_sdl_pixel_format(pix_format_t format) {
     return SDL_PIXELFORMAT_RGB565;
   case PIX_FMT_XRGB8888:
     // SDL's packed 0xXXRRGGBB, which is these bytes on a little-endian host
-    return SDL_PIXELFORMAT_RGB888;
+    return SDL_PIXELFORMAT_XRGB8888;
   case PIX_FMT_MONO:
     break; // unsupported - see this function's own doc
   }
@@ -95,7 +96,7 @@ static SDL_PixelFormatEnum _dev_sdl_pixel_format(pix_format_t format) {
 // is cleaned up before returning).
 static bool _dev_sdl_create_texture(pix_display_t *display) {
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
-  SDL_PixelFormatEnum sdl_format = _dev_sdl_pixel_format(display->bitmap.fmt);
+  SDL_PixelFormat sdl_format = _dev_sdl_pixel_format(display->bitmap.fmt);
   if (sdl_format == SDL_PIXELFORMAT_UNKNOWN) {
     sys_debugf("sdl",
                "_dev_sdl_create_texture: no SDL pixel format for "
@@ -104,7 +105,7 @@ static bool _dev_sdl_create_texture(pix_display_t *display) {
     return false;
   }
 
-  ctx->renderer = SDL_CreateRenderer(ctx->window, -1, 0);
+  ctx->renderer = SDL_CreateRenderer(ctx->window, NULL);
   if (ctx->renderer == NULL) {
     sys_debugf("sdl", "_dev_sdl_create_texture: SDL_CreateRenderer failed: %s",
                SDL_GetError());
@@ -145,25 +146,34 @@ static void _dev_sdl_destroy_texture(_dev_sdl_ctx_t *ctx) {
 // back the single pixel via SDL_RenderReadPixels() (only ever valid while
 // @p bitmap's display has ctx->texture set as the active render target,
 // i.e. between a lock()/unlock() pair - see _dev_sdl_lock()'s own doc),
-// then hands the raw bytes to pix_bitmap_get_pixel() on a throwaway
-// one-pixel bitmap, so the actual byte-order decode reuses the same
-// per-format logic as rgba32.c/rgb888.c/rgb565.c rather than duplicating
-// it here.
+// converts it to the bitmap's own SDL format, then hands the raw bytes to
+// pix_bitmap_get_pixel() on a throwaway one-pixel bitmap, so it decodes as a
+// memory-backed bitmap of that format does - RGB565's low bits zero, rather
+// than SDL's expansion of them to 0-255.
 static pix_color_t _dev_sdl_bitmap_get_pixel(const pix_bitmap_t *bitmap,
                                              pix_point_t point) {
   pix_display_t *display = _pix_bitmap_display(bitmap);
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
 
-  uint8_t pixel[4] = {0}; // large enough for any format this backend maps
   SDL_Rect rect = {.x = point.x, .y = point.y, .w = 1, .h = 1};
-  if (SDL_RenderReadPixels(ctx->renderer, &rect,
-                           _dev_sdl_pixel_format(bitmap->fmt), pixel,
-                           sizeof(pixel)) != 0) {
+  SDL_Surface *read = SDL_RenderReadPixels(ctx->renderer, &rect);
+  SDL_Surface *surface =
+      read != NULL ? SDL_ConvertSurface(read, _dev_sdl_pixel_format(bitmap->fmt)) : NULL;
+  SDL_DestroySurface(read);
+  if (surface == NULL) {
     sys_debugf("sdl",
               "_dev_sdl_bitmap_get_pixel: SDL_RenderReadPixels failed: %s",
               SDL_GetError());
     return PIX_COLOR_NONE;
   }
+
+  uint8_t pixel[4] = {0}; // large enough for any format this backend maps
+  int bytes = SDL_BYTESPERPIXEL(surface->format);
+  if (bytes > 0 && (size_t)bytes <= sizeof(pixel) && SDL_LockSurface(surface)) {
+    memcpy(pixel, surface->pixels, (size_t)bytes);
+    SDL_UnlockSurface(surface);
+  }
+  SDL_DestroySurface(surface);
 
   pix_bitmap_t tmp = {.data = pixel,
                       .size = {.w = 1, .h = 1},
@@ -191,8 +201,8 @@ static void _dev_sdl_bitmap_set_pixel(pix_bitmap_t *bitmap, pix_point_t point,
                                                 : SDL_BLENDMODE_NONE);
   SDL_SetRenderDrawColor(ctx->renderer, pix_color_r(color), pix_color_g(color),
                          pix_color_b(color), pix_color_a(color));
-  if (SDL_RenderDrawPoint(ctx->renderer, point.x, point.y) != 0) {
-    sys_debugf("sdl", "_dev_sdl_bitmap_set_pixel: SDL_RenderDrawPoint failed: %s",
+  if (!SDL_RenderPoint(ctx->renderer, (float)point.x, (float)point.y)) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_set_pixel: SDL_RenderPoint failed: %s",
               SDL_GetError());
   }
 }
@@ -213,9 +223,11 @@ static void _dev_sdl_bitmap_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
   SDL_SetRenderDrawColor(ctx->renderer, pix_color_r(color), pix_color_g(color),
                          pix_color_b(color), pix_color_a(color));
 
-  SDL_Rect rect = {
-      .x = origin.x, .y = origin.y, .w = size.w, .h = size.h};
-  if (SDL_RenderFillRect(ctx->renderer, &rect) != 0) {
+  SDL_FRect rect = {.x = (float)origin.x,
+                    .y = (float)origin.y,
+                    .w = (float)size.w,
+                    .h = (float)size.h};
+  if (!SDL_RenderFillRect(ctx->renderer, &rect)) {
     sys_debugf("sdl", "_dev_sdl_bitmap_fill_rect: SDL_RenderFillRect failed: %s",
               SDL_GetError());
   }
@@ -234,8 +246,8 @@ static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
                                                 : SDL_BLENDMODE_NONE);
   SDL_SetRenderDrawColor(ctx->renderer, pix_color_r(color), pix_color_g(color),
                          pix_color_b(color), pix_color_a(color));
-  if (SDL_RenderDrawLine(ctx->renderer, a.x, a.y, b.x, b.y) != 0) {
-    sys_debugf("sdl", "_dev_sdl_bitmap_draw_line: SDL_RenderDrawLine failed: %s",
+  if (!SDL_RenderLine(ctx->renderer, (float)a.x, (float)a.y, (float)b.x, (float)b.y)) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_draw_line: SDL_RenderLine failed: %s",
               SDL_GetError());
   }
 }
@@ -251,7 +263,7 @@ static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
 // back to, drawing only works through what that vtable actually covers.
 static pix_bitmap_t *_dev_sdl_lock(pix_display_t *display) {
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
-  if (SDL_SetRenderTarget(ctx->renderer, ctx->texture) != 0) {
+  if (!SDL_SetRenderTarget(ctx->renderer, ctx->texture)) {
     sys_debugf("sdl", "_dev_sdl_lock: SDL_SetRenderTarget failed: %s",
                SDL_GetError());
     return NULL;
@@ -269,8 +281,8 @@ static void _dev_sdl_unlock(pix_display_t *display) {
 
   // The texture keeps what's drawn into it, so presenting it all shows the
   // area which was drawn, with everything else as it was
-  if (SDL_RenderCopy(ctx->renderer, ctx->texture, NULL, NULL) != 0) {
-    sys_debugf("sdl", "_dev_sdl_unlock: SDL_RenderCopy failed: %s",
+  if (!SDL_RenderTexture(ctx->renderer, ctx->texture, NULL, NULL)) {
+    sys_debugf("sdl", "_dev_sdl_unlock: SDL_RenderTexture failed: %s",
                SDL_GetError());
     return;
   }
@@ -279,7 +291,7 @@ static void _dev_sdl_unlock(pix_display_t *display) {
 
 // Marks every SDL display whose window has an ID as changed all over, or every
 // SDL display for an ID of 0, from the events of the queue they share
-static void _dev_sdl_invalidate(Uint32 window_id) {
+static void _dev_sdl_invalidate(SDL_WindowID window_id) {
   for (size_t i = 0; i < PIX_DISPLAY_POOL_CAPACITY; i++) {
     pix_display_t *display = &_pix_display_pool[i];
     if (display->ops != &_dev_sdl_ops) {
@@ -311,7 +323,7 @@ static bool _dev_sdl_all_hidden(void) {
 // A window's close button, while there's a HID device to tell: SDL leaves it
 // open, and the window is its display's, so it's hidden, and once they all
 // are, that's a quit. Returns false if the quit couldn't be queued.
-static bool _dev_sdl_close(Uint32 window_id) {
+static bool _dev_sdl_close(SDL_WindowID window_id) {
   if (!_dev_sdl_hid_active()) {
     return true;
   }
@@ -325,27 +337,27 @@ static bool _dev_sdl_close(Uint32 window_id) {
 // Handles an event, and returns false if it has to be kept for later, as the
 // HID device's events are full
 static bool _dev_sdl_handle(const SDL_Event *event) {
-  if (event->type == SDL_WINDOWEVENT) {
-    switch (event->window.event) {
-    case SDL_WINDOWEVENT_SHOWN:
-      _dev_sdl_hid_shown();
-      _dev_sdl_invalidate(event->window.windowID);
-      return true;
-    case SDL_WINDOWEVENT_EXPOSED:
-    case SDL_WINDOWEVENT_RESTORED:
-      _dev_sdl_invalidate(event->window.windowID);
-      return true;
-    case SDL_WINDOWEVENT_CLOSE:
-      return _dev_sdl_close(event->window.windowID);
-    default:
-      return true;
-    }
-  }
-  if (event->type == SDL_RENDER_TARGETS_RESET || event->type == SDL_RENDER_DEVICE_RESET) {
+  switch (event->type) {
+  case SDL_EVENT_WINDOW_SHOWN:
+    _dev_sdl_hid_shown();
+    _dev_sdl_invalidate(event->window.windowID);
+    return true;
+  case SDL_EVENT_WINDOW_EXPOSED:
+  case SDL_EVENT_WINDOW_RESTORED:
+    _dev_sdl_invalidate(event->window.windowID);
+    return true;
+  case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+    return _dev_sdl_close(event->window.windowID);
+  case SDL_EVENT_RENDER_TARGETS_RESET:
+  case SDL_EVENT_RENDER_DEVICE_RESET:
     _dev_sdl_invalidate(0);
     return true;
+  default:
+    if (event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST) {
+      return true; // other windows' events
+    }
+    return _dev_sdl_hid_event(event);
   }
-  return _dev_sdl_hid_event(event);
 }
 
 // SDL's events, which are shared by every SDL display and HID device: a
@@ -361,13 +373,13 @@ void _dev_sdl_pump(void) {
   }
   SDL_PumpEvents();
   SDL_Event event;
-  while (SDL_PeepEvents(&event, 1, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) == 1) {
+  while (SDL_PeepEvents(&event, 1, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
     sys_debugf("sdl", "_dev_sdl_pump: SDL event received (type=%u)",
                (unsigned)event.type);
     if (!_dev_sdl_handle(&event)) {
       break;
     }
-    SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+    SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
   }
 }
 
@@ -404,7 +416,7 @@ static void _dev_sdl_deinit(pix_display_t *display) {
 pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
                             pix_format_t format, dev_sdl_flags_t flags) {
   if (sys_atomic_inc(&_dev_sdl_retain) == 1) {
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
       sys_debugf("sdl", "dev_sdl_init: SDL_Init failed: %s", SDL_GetError());
       sys_atomic_dec(&_dev_sdl_retain);
       return NULL;
@@ -422,7 +434,7 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
 
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
 
-  uint32_t window_flags = 0;
+  SDL_WindowFlags window_flags = 0;
   if (flags & dev_sdl_fullscreen) {
     window_flags |= SDL_WINDOW_FULLSCREEN;
   }
@@ -432,11 +444,8 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
   if (flags & dev_sdl_hidden) {
     window_flags |= SDL_WINDOW_HIDDEN;
   }
-  int pos = (flags & dev_sdl_centered) ? SDL_WINDOWPOS_CENTERED
-                                       : SDL_WINDOWPOS_UNDEFINED;
-
-  ctx->window = SDL_CreateWindow(title != NULL ? title : sys_env_name(), pos,
-                                 pos, size.w, size.h, window_flags);
+  ctx->window = SDL_CreateWindow(title != NULL ? title : sys_env_name(), size.w,
+                                 size.h, window_flags);
   if (ctx->window == NULL) {
     sys_debugf("sdl", "dev_sdl_init: SDL_CreateWindow failed: %s",
                SDL_GetError());
@@ -445,6 +454,10 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
       SDL_Quit();
     }
     return NULL;
+  }
+
+  if (flags & dev_sdl_centered) {
+    SDL_SetWindowPosition(ctx->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
   }
 
   if (!_dev_sdl_create_texture(display)) {

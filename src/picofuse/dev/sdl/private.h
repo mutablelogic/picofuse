@@ -1,5 +1,5 @@
 #pragma once
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 // Reads SDL's events, for the displays and the HID device, if SDL is started.
 // See sdl.c.
