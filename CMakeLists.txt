@@ -33,6 +33,10 @@ option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, 
 set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 5000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
+# For releases: a host's displays are required, rather than left out when their
+# libraries aren't there - SDL2 on a Mac or Linux, and the kernel's DRM headers
+# on Linux - so a release can't be built without them by mistake
+option(PICOFUSE_REQUIRE_DISPLAYS "Fail, rather than leave out SDL (and DRM on Linux), if they aren't found" OFF)
 
 # Logic if building for a Pico board
 if(DEFINED PICO_BOARD)

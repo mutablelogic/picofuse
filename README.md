@@ -183,6 +183,14 @@ make CMAKE_BUILD_TYPE=Debug
 `BUILD_DIR` defaults to `build` - set it to keep per-board build trees
 separate, as above.
 
+A host's displays are left out when their libraries aren't found: SDL2 for a
+window, on a Mac or Linux, and the kernel's DRM headers on Linux. For a release,
+make them required, so a build without them fails:
+
+```sh
+make PICOFUSE_REQUIRE_DISPLAYS=ON
+```
+
 Install with:
 
 ```sh
