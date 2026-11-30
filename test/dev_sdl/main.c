@@ -19,6 +19,7 @@ static const pix_color_t _bars[] = {PIX_COLOR_WHITE, 0xFFFF00FFu, 0x00FFFFFFu, P
 static int _draws = 0;
 static int _read = 0;    // colors read back, as RGB565
 static int _blitted = 0; // blits on the GPU checked
+static int _scrolls = 0; // blits within the display checked
 static int _monos = 0;   // blit_monos on the GPU checked
 static int _square = -1; // its x, or -1 before it's drawn
 static int _previous = -1;
@@ -181,6 +182,41 @@ static void _mono_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userd
   pix_bitmap_set_op(bitmap, PIX_BLEND);
 }
 
+// pix_bitmap_blit() within the display itself, on the GPU: a pattern scrolled
+// up and left, then down and right, overlapping, as it was before
+static void _scroll_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
+  (void)display;
+  (void)userdata;
+  pix_color_t before[8][8];
+  for (int way = 0; way < 2; way++) {
+    pix_bitmap_set_op(bitmap, PIX_SET);
+    for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 8; x++) {
+        pix_point_t at = {.x = (int16_t)x, .y = (int16_t)y};
+        pix_bitmap_set_pixel(bitmap, at, PIX_COLOR_RGB((uint8_t)(x * 32), (uint8_t)(y * 32), 0x80));
+        before[y][x] = pix_bitmap_get_pixel(bitmap, at);
+      }
+    }
+    int dx = way ? 2 : 0, dy = way ? 1 : 0, sx = way ? 0 : 2, sy = way ? 0 : 1;
+    pix_bitmap_blit(bitmap, (pix_point_t){.x = (int16_t)dx, .y = (int16_t)dy}, bitmap,
+                    (pix_point_t){.x = (int16_t)sx, .y = (int16_t)sy}, (pix_size_t){.w = 6, .h = 7});
+    for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 8; x++) {
+        bool in = x >= dx && x < dx + 6 && y >= dy && y < dy + 7;
+        pix_color_t want = in ? before[y - dy + sy][x - dx + sx] : before[y][x];
+        pix_color_t got = pix_bitmap_get_pixel(bitmap, (pix_point_t){.x = (int16_t)x, .y = (int16_t)y});
+        if (got != want) {
+          sys_printf("[dev_sdl] scroll %d at %d,%d: %08x, not %08x\n", way, x, y, (unsigned)got,
+                     (unsigned)want);
+          test_assert(false);
+        }
+      }
+    }
+    _scrolls++;
+  }
+  pix_bitmap_set_op(bitmap, PIX_BLEND);
+}
+
 test_main_sys(0) {
   // Not a format it can show
   test_assert(dev_sdl_init(NULL, (pix_size_t){.w = 8, .h = 8}, PIX_FMT_MONO, dev_sdl_none) == NULL);
@@ -286,6 +322,18 @@ test_main_sys(0) {
   }
   sys_printf("[dev_sdl] %d blits on the GPU checked\n", _blitted);
   test_assert(_blitted == 3);
+  pix_display_deinit(display);
+
+  // Scrolled within the display, on the GPU
+  display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 8, .h = 8}, PIX_FMT_XRGB8888, dev_sdl_hidden);
+  test_assert(display != NULL);
+  pix_display_set_callback(display, _scroll_back, NULL);
+  for (int i = 0; i < 100 && _scrolls == 0; i++) {
+    pix_poll();
+    sys_sleep_ms(5);
+  }
+  sys_printf("[dev_sdl] %d scrolls within the display checked\n", _scrolls);
+  test_assert(_scrolls == 2);
   pix_display_deinit(display);
 
   // MONO in a color on the GPU, as set_pixel() draws it
