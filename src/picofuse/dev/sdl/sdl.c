@@ -271,16 +271,62 @@ static void _dev_sdl_bitmap_draw_line(pix_bitmap_t *bitmap, pix_point_t a,
   }
 }
 
+// A blit within the display itself, which can't draw its texture onto itself:
+// the source's rectangle copied into a texture of its own first, so overlapping
+// is safe, then drawn back, blended for PIX_BLEND. The display texture's blend
+// and scale modes, which presenting it uses, are put back.
+static bool _dev_sdl_bitmap_blit_self(pix_bitmap_t *bitmap, _dev_sdl_ctx_t *ctx,
+                                      pix_point_t origin, pix_point_t src_origin,
+                                      pix_size_t size) {
+  SDL_Texture *copy = SDL_CreateTexture(ctx->renderer, _dev_sdl_pixel_format(bitmap->fmt),
+                                        SDL_TEXTUREACCESS_TARGET, size.w, size.h);
+  if (copy == NULL) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit_self: SDL_CreateTexture failed: %s", SDL_GetError());
+    return false;
+  }
+  SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+  SDL_ScaleMode scale = SDL_SCALEMODE_NEAREST;
+  SDL_GetTextureBlendMode(ctx->texture, &blend);
+  SDL_GetTextureScaleMode(ctx->texture, &scale);
+
+  SDL_FRect from = {
+      .x = (float)src_origin.x, .y = (float)src_origin.y, .w = (float)size.w, .h = (float)size.h};
+  SDL_FRect rect = {
+      .x = (float)origin.x, .y = (float)origin.y, .w = (float)size.w, .h = (float)size.h};
+  bool ok = SDL_SetTextureBlendMode(ctx->texture, SDL_BLENDMODE_NONE) &&
+            SDL_SetTextureScaleMode(ctx->texture, SDL_SCALEMODE_NEAREST) &&
+            SDL_SetRenderTarget(ctx->renderer, copy) &&
+            SDL_RenderTexture(ctx->renderer, ctx->texture, &from, NULL);
+  // Back onto the display's texture whatever happened, as the draw goes on there
+  ok = SDL_SetRenderTarget(ctx->renderer, ctx->texture) && ok;
+  ok = ok &&
+       SDL_SetTextureBlendMode(copy, bitmap->op == PIX_BLEND ? SDL_BLENDMODE_BLEND
+                                                             : SDL_BLENDMODE_NONE) &&
+       SDL_SetTextureScaleMode(copy, SDL_SCALEMODE_NEAREST) &&
+       SDL_RenderTexture(ctx->renderer, copy, NULL, &rect);
+  if (!ok) {
+    sys_debugf("sdl", "_dev_sdl_bitmap_blit_self: %s", SDL_GetError());
+  }
+  SDL_SetTextureBlendMode(ctx->texture, blend);
+  SDL_SetTextureScaleMode(ctx->texture, scale);
+  SDL_DestroyTexture(copy);
+  return ok;
+}
+
 // GPU-accelerated blit for a bitmap _dev_sdl_lock() returned - the source's
 // rectangle, already clipped, uploaded into a texture of its own format and
-// drawn onto ctx->texture, blended for PIX_BLEND, and pixel for pixel. A source
-// with no memory, such as another display, or a format SDL has no match for,
+// drawn onto ctx->texture, blended for PIX_BLEND, and pixel for pixel; or, from
+// the display itself, see _dev_sdl_bitmap_blit_self(). A source with no memory,
+// such as another display, or a format SDL has no match for,
 // such as PIX_FMT_MONO, is left to pix_bitmap_blit().
 static bool _dev_sdl_bitmap_blit(pix_bitmap_t *bitmap, pix_point_t origin,
                                  const pix_bitmap_t *src, pix_point_t src_origin,
                                  pix_size_t size) {
   pix_display_t *display = _pix_bitmap_display(bitmap);
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
+  if (src == bitmap) {
+    return _dev_sdl_bitmap_blit_self(bitmap, ctx, origin, src_origin, size);
+  }
   SDL_PixelFormat format = _dev_sdl_pixel_format(src->fmt);
   if (src->data == NULL || src->ops != NULL || format == SDL_PIXELFORMAT_UNKNOWN) {
     return false;
