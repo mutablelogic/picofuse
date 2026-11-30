@@ -212,16 +212,31 @@ test_main_sys(0) {
   }
   sys_printf("[pix_004] blit_mono\n");
 
-  // PIX_COLOR_NONE copies black and white as pix_bitmap_blit() does, and a
-  // source that isn't MONO draws nothing
+  // PIX_COLOR_NONE is a color like any other: nothing blended, and set bits
+  // made transparent black by PIX_SET, with clear bits left; and a source that
+  // isn't MONO draws nothing
   {
     pix_bitmap_t src = _bitmap(0, PIX_FMT_MONO, PIX_SET);
-    pix_bitmap_t dst = _bitmap(1, PIX_FMT_RGB565, PIX_SET);
-    pix_bitmap_t before = _bitmap(2, PIX_FMT_RGB565, PIX_SET);
     _fill(&src);
-    pix_bitmap_blit_mono(&dst, (pix_point_t){.x = 1, .y = 1}, &src, (pix_point_t){.x = 2, .y = 0},
-                         (pix_size_t){.w = 9, .h = 5}, PIX_COLOR_NONE);
-    _check(&dst, &before, &src, 1, 1, 2, 0, 9, 5);
+    for (int op = PIX_SET; op <= PIX_BLEND; op++) {
+      pix_bitmap_t dst = _bitmap(1, PIX_FMT_RGBA32, (pix_op_t)op);
+      pix_bitmap_t before = _bitmap(2, PIX_FMT_RGBA32, (pix_op_t)op);
+      _fill(&dst);
+      _fill(&before);
+      pix_bitmap_blit_mono(&dst, (pix_point_t){.x = 1, .y = 1}, &src,
+                           (pix_point_t){.x = 2, .y = 0}, (pix_size_t){.w = 9, .h = 5},
+                           PIX_COLOR_NONE);
+      for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+          bool in = x >= 1 && x < 10 && y >= 1 && y < 6;
+          bool set = in && _get(&src, x + 1, y - 1) == PIX_COLOR_WHITE;
+          pix_color_t want = op == PIX_SET && set ? PIX_COLOR_NONE : _get(&before, x, y);
+          test_assert(_get(&dst, x, y) == want);
+        }
+      }
+    }
+
+    pix_bitmap_t dst = _bitmap(1, PIX_FMT_RGB565, PIX_SET);
 
     pix_bitmap_t rgb = _bitmap(0, PIX_FMT_RGBA32, PIX_SET);
     _fill(&rgb);
