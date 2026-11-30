@@ -17,10 +17,18 @@ static int _seconds = 0;
 static pix_point_t _counter;
 static pix_size_t _counter_size;
 
+// Whether a line, at a top, is in the area which changed
+static bool _in(pix_point_t origin, pix_size_t size, int top, int height) {
+  return top < origin.y + size.h && top + height > origin.y;
+}
+
+// Only what's in the area which changed is drawn: all of it the first time, and
+// the counter after. Drawing everything each time would look the same, but on a
+// Presto, so many writes to its PSRAM framebuffer starve the screen's scanout,
+// and the top of the screen flickers black.
 static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
   (void)userdata;
 
-  // What changed, cleared: all of it the first time, the counter after
   pix_point_t origin;
   pix_size_t size;
   if (!pix_display_dirty(display, &origin, &size)) {
@@ -28,6 +36,14 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
   }
   pix_bitmap_set_op(bitmap, PIX_SET);
   pix_bitmap_fill_rect(bitmap, origin, size, PIX_COLOR_RGB(0x20, 0x20, 0x28));
+
+  // The counter
+  char counter[32];
+  sys_sprintf(counter, sizeof(counter), "Seconds: %d", _seconds);
+  pix_bitmap_draw_text(bitmap, _font, _counter, counter, PIX_COLOR_RGB(0xFF, 0xD0, 0x40));
+  if (!_in(origin, size, MARGIN, _counter.y - MARGIN)) {
+    return; // only the counter's changed
+  }
 
   int16_t line = _font->height;
   pix_point_t at = {.x = MARGIN, .y = MARGIN};
@@ -63,11 +79,6 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
   pix_bitmap_set_op(bitmap, PIX_BLEND);
   pix_bitmap_draw_text(bitmap, _font, at, blended, PIX_COLOR_RGBA(0xFF, 0xFF, 0xFF, 0x80));
   pix_bitmap_set_op(bitmap, PIX_SET);
-
-  // The counter
-  char counter[32];
-  sys_sprintf(counter, sizeof(counter), "Seconds: %d", _seconds);
-  pix_bitmap_draw_text(bitmap, _font, _counter, counter, PIX_COLOR_RGB(0xFF, 0xD0, 0x40));
 }
 
 int main(int argc, char *argv[]) {
@@ -92,10 +103,11 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  // The counter's area: a line, wide enough for any count
+  // The counter's area: just wide enough for any count, so as little as possible
+  // is redrawn
   pix_size_t screen = pix_display_size(display);
   _counter = (pix_point_t){.x = MARGIN, .y = (int16_t)(screen.h - MARGIN - _font->height)};
-  _counter_size = (pix_size_t){.w = (uint16_t)(screen.w - 2 * MARGIN), .h = _font->height};
+  _counter_size = pix_font_measure(_font, "Seconds: 00000");
   pix_display_set_callback(display, _draw, NULL);
 
   bool quit = false;
