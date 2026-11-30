@@ -825,7 +825,7 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
-# dev_sdl_init() in a window, where SDL2 is installed - skips without it, see
+# dev_sdl_init() in a window, with PICOFUSE_SDL - skips without it, see
 # dev_sdl/main.c
 if(NOT DEFINED PICO_BOARD)
 	picofuse_test(dev_sdl
@@ -834,9 +834,9 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
-# dev_sdl_register_hid(): SDL's keys, mouse and quitting as HID events, where
-# SDL2 is installed - skips without a display, see dev_sdl_hid/main.c
-if(NOT DEFINED PICO_BOARD)
+# dev_sdl_register_hid(): SDL's keys, mouse and quitting as HID events, with
+# PICOFUSE_SDL - skips without a display, see dev_sdl_hid/main.c
+if(NOT DEFINED PICO_BOARD AND PICOFUSE_SDL)
 	find_package(PkgConfig QUIET)
 	if(PkgConfig_FOUND)
 		pkg_check_modules(TEST_SDL2 QUIET IMPORTED_TARGET sdl2)
