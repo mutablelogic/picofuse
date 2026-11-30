@@ -46,6 +46,18 @@ test_main_sys(0) {
 
   // Same logic through the console putch implementation
   // (_sys_printf_putch) instead of the buffer one.
+  // A precision is the most characters written, padded to the width
+  sys_sprintf(buf, sizeof(buf), "%.3s", "abcdef");
+  test_assert_strequal(buf, "abc");
+  sys_sprintf(buf, sizeof(buf), "[%6.2s]", "abcdef");
+  test_assert_strequal(buf, "[    ab]");
+  sys_sprintf(buf, sizeof(buf), "[%-4.1s]", "xyz");
+  test_assert_strequal(buf, "[x   ]");
+  sys_sprintf(buf, sizeof(buf), "[%.0s]", "abc");
+  test_assert_strequal(buf, "[]");
+  sys_sprintf(buf, sizeof(buf), "%.10s", "short");
+  test_assert_strequal(buf, "short");
+
   size_t printed = sys_printf("%s %s\n", "console", "path");
   test_assert(printed == 13); // "console path\n"
 

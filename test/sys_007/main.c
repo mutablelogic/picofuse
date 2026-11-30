@@ -74,6 +74,11 @@ test_main_sys(0) {
   sys_sprintf(buf, sizeof(buf), "%d", 42);
   test_assert_strequal(buf, "42");
 
+  sys_sprintf(buf, sizeof(buf), "%i", -42); // %i is %d
+  test_assert_strequal(buf, "-42");
+  sys_sprintf(buf, sizeof(buf), "%5i", 7);
+  test_assert_strequal(buf, "    7");
+
   sys_sprintf(buf, sizeof(buf), "%d", -42);
   test_assert_strequal(buf, "-42");
 

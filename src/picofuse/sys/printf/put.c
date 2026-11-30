@@ -10,6 +10,7 @@ size_t _sys_printf_put(struct sys_printf_state *state, char spec, va_list *va) {
   case 's':
     return _sys_printf_puts(state, va); // Handle string output
   case 'd':
+  case 'i':
     return _sys_printf_putd(state, va); // Handle signed decimal output
   case 'u':
     return _sys_printf_putu(state, va); // Handle unsigned decimal output
