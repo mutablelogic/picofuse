@@ -16,8 +16,8 @@
 #include "st7701_timing.pio.h"
 
 // An ST7701, after Pimoroni's driver for its Presto (github.com/pimoroni/presto,
-// Copyright (c) 2024 Pimoroni Ltd, MIT licence, reproduced in full in
-// NOTICE.md), whose init sequence, timing and PIO programs these are.
+// Copyright (c) 2024 Pimoroni Ltd, MIT licence, reproduced in full in LICENSE
+// here), whose init sequence, timing and PIO programs these are.
 //
 // The timing state machine runs the sync pins and the dot clock from four words
 // for each row: the front porch, HSYNC, the back porch and the display. They're
