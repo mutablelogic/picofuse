@@ -13,7 +13,8 @@
  * at 400 kHz to initialise the card, then at @ref HW_SDCARD_BAUD_RATE. A
  * command keeps chip select low across its response and data, so the card's
  * chip select is driven here, as a GPIO, and the SPI device must be made
- * without one.
+ * without one. Use one card per SPI device, and don't share it with other
+ * devices, until a command can hold it (#151).
  *
  * hw_poll() checks each card every @ref HW_SDCARD_POLL_MS: whether one that's
  * ready still answers, and whether one has been inserted, which it initialises.
