@@ -1,3 +1,44 @@
+# The display attached, whose tests run: PICO_DISPLAY names it, and with none,
+# no display tests run. A board's are its packs and its own screen, and a
+# host's its window system, which is ignored without its library.
+set(PICO_DISPLAY "" CACHE STRING "The display attached, for its tests: inkypack, picodisplay114, picodisplay280 or presto on a board; pitft, sdl or drm on a host")
+if(DEFINED PICO_BOARD)
+	set(_test_displays inkypack picodisplay114 picodisplay280 presto)
+else()
+	set(_test_displays pitft sdl drm)
+endif()
+set(TEST_DISPLAY "${PICO_DISPLAY}")
+if(TEST_DISPLAY STREQUAL "")
+	message(STATUS "PICO_DISPLAY isn't set, so no display tests run")
+elseif(NOT TEST_DISPLAY IN_LIST _test_displays)
+	list(JOIN _test_displays ", " _test_displays_text)
+	message(WARNING "PICO_DISPLAY=${TEST_DISPLAY} isn't one of ${_test_displays_text}, so no display tests run")
+	set(TEST_DISPLAY "")
+elseif(TEST_DISPLAY STREQUAL "presto" AND NOT PICO_BOARD STREQUAL "pimoroni_presto")
+	message(WARNING "PICO_DISPLAY=presto needs PICO_BOARD=pimoroni_presto, so no display tests run")
+	set(TEST_DISPLAY "")
+elseif(TEST_DISPLAY STREQUAL "pitft" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	message(STATUS "PICO_DISPLAY=pitft is on Linux only, so it's ignored")
+	set(TEST_DISPLAY "")
+elseif(TEST_DISPLAY STREQUAL "sdl")
+	if(PICOFUSE_SDL)
+		find_package(PkgConfig QUIET)
+		if(PkgConfig_FOUND)
+			pkg_check_modules(TEST_SDL3 QUIET IMPORTED_TARGET sdl3)
+		endif()
+	endif()
+	if(NOT TEST_SDL3_FOUND)
+		message(STATUS "PICO_DISPLAY=sdl, without PICOFUSE_SDL and SDL3, is ignored")
+		set(TEST_DISPLAY "")
+	endif()
+elseif(TEST_DISPLAY STREQUAL "drm" AND NOT (PICOFUSE_DRM AND PICOFUSE_HAVE_DRM_UAPI))
+	message(STATUS "PICO_DISPLAY=drm, without PICOFUSE_DRM and the kernel's DRM headers, is ignored")
+	set(TEST_DISPLAY "")
+endif()
+if(TEST_DISPLAY)
+	message(STATUS "PICO_DISPLAY=${TEST_DISPLAY}: its display tests run")
+endif()
+
 
 # Just print "hello world" to verify that the test framework is working.
 picofuse_test(sys_001
@@ -761,18 +802,24 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
-# dev_ili9341_display(): a PiTFT on a Raspberry Pi, or the SPI block's loopback
-# on a Pico - see dev_ili9341/main.c
-picofuse_test(dev_ili9341
-	dev_ili9341/main.c
-	LIBRARIES picofuse-dev picofuse-hw picofuse-pix
-)
+# dev_ili9341_display(): the SPI block's loopback on a Pico, with nothing
+# attached, or a PiTFT on a Raspberry Pi, with PICO_DISPLAY=pitft - see
+# dev_ili9341/main.c
 if(DEFINED PICO_BOARD)
+	picofuse_test(dev_ili9341
+		dev_ili9341/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+	)
 	target_link_libraries(dev_ili9341 PRIVATE hardware_spi_headers)
+elseif(TEST_DISPLAY STREQUAL "pitft")
+	picofuse_test(dev_ili9341
+		dev_ili9341/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+	)
 endif()
 
 # dev_st7789_display() on a Pimoroni Pico Display Pack - see dev_st7789/main.c
-if(DEFINED PICO_BOARD)
+if(TEST_DISPLAY STREQUAL "picodisplay114")
 	picofuse_test(dev_st7789
 		dev_st7789/main.c
 		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
@@ -780,7 +827,7 @@ if(DEFINED PICO_BOARD)
 endif()
 
 # dev_uc8151_display() on a Pimoroni Pico Inky Pack - see dev_uc8151/main.c
-if(DEFINED PICO_BOARD)
+if(TEST_DISPLAY STREQUAL "inkypack")
 	picofuse_test(dev_uc8151
 		dev_uc8151/main.c
 		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
@@ -789,7 +836,7 @@ endif()
 
 # dev_inkypack_init() on a Pimoroni Pico Inky Pack, with its buttons - see
 # dev_inkypack/main.c
-if(DEFINED PICO_BOARD)
+if(TEST_DISPLAY STREQUAL "inkypack")
 	picofuse_test(dev_inkypack
 		dev_inkypack/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
@@ -798,7 +845,7 @@ endif()
 
 # dev_picodisplay_init() on a Pimoroni Pico Display Pack, with its LEDs and
 # buttons - see dev_picodisplay/main.c
-if(DEFINED PICO_BOARD)
+if(TEST_DISPLAY STREQUAL "picodisplay114")
 	picofuse_test(dev_picodisplay
 		dev_picodisplay/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
@@ -808,7 +855,7 @@ endif()
 
 # dev_picodisplay28_init() on a Pimoroni Pico Display Pack 2.8" - see
 # dev_picodisplay28/main.c
-if(DEFINED PICO_BOARD)
+if(TEST_DISPLAY STREQUAL "picodisplay280")
 	picofuse_test(dev_picodisplay28
 		dev_picodisplay28/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
@@ -817,7 +864,7 @@ if(DEFINED PICO_BOARD)
 endif()
 
 # dev_presto_init() on a Pimoroni Presto - see dev_presto/main.c
-if(PICO_BOARD STREQUAL "pimoroni_presto")
+if(TEST_DISPLAY STREQUAL "presto")
 	picofuse_test(dev_presto
 		dev_presto/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
@@ -827,17 +874,16 @@ if(PICO_BOARD STREQUAL "pimoroni_presto")
 endif()
 
 # dev_drm_init() on the first DRM device's connected display, such as a
-# Raspberry Pi's DSI display - skips without one, see dev_drm/main.c
-if(NOT DEFINED PICO_BOARD)
+# Raspberry Pi's DSI display, with PICO_DISPLAY=drm - see dev_drm/main.c
+if(TEST_DISPLAY STREQUAL "drm")
 	picofuse_test(dev_drm
 		dev_drm/main.c
 		LIBRARIES picofuse-dev picofuse-pix
 	)
 endif()
 
-# dev_sdl_init() in a window, with PICOFUSE_SDL - skips without it, see
-# dev_sdl/main.c
-if(NOT DEFINED PICO_BOARD)
+# dev_sdl_init() in a window, with PICO_DISPLAY=sdl - see dev_sdl/main.c
+if(TEST_DISPLAY STREQUAL "sdl")
 	picofuse_test(dev_sdl
 		dev_sdl/main.c
 		LIBRARIES picofuse-dev picofuse-pix
@@ -845,18 +891,12 @@ if(NOT DEFINED PICO_BOARD)
 endif()
 
 # dev_sdl_register_hid(): SDL's keys, mouse and quitting as HID events, with
-# PICOFUSE_SDL - skips without a display, see dev_sdl_hid/main.c
-if(NOT DEFINED PICO_BOARD AND PICOFUSE_SDL)
-	find_package(PkgConfig QUIET)
-	if(PkgConfig_FOUND)
-		pkg_check_modules(TEST_SDL3 QUIET IMPORTED_TARGET sdl3)
-	endif()
-	if(TEST_SDL3_FOUND)
-		picofuse_test(dev_sdl_hid
-			dev_sdl_hid/main.c
-			LIBRARIES picofuse-dev picofuse-hid picofuse-pix PkgConfig::TEST_SDL3
-		)
-	endif()
+# PICO_DISPLAY=sdl - see dev_sdl_hid/main.c
+if(TEST_DISPLAY STREQUAL "sdl")
+	picofuse_test(dev_sdl_hid
+		dev_sdl_hid/main.c
+		LIBRARIES picofuse-dev picofuse-hid picofuse-pix PkgConfig::TEST_SDL3
+	)
 endif()
 
 # pix_poll() redraws a display only when it's changed, its interval has
