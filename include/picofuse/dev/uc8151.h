@@ -5,9 +5,9 @@
  * @ingroup Display
  *
  * Driver for 296x128 black and white e-ink panels with a UC8151 controller,
- * such as Pimoroni's Pico Inky Pack, over SPI: `/CS`, which the driver drives,
- * `SCL`, `SDA`, `/DC` (data/command), `/RESET`, and `BUSY`, which is low while
- * the panel is busy. A refresh takes about four and a half seconds, with the
+ * such as Pimoroni's Pico Inky Pack, over SPI: `SCL`, `SDA` and `/CS`, which
+ * are the SPI device's, `/DC` (data/command), `/RESET`, and `BUSY`, which is
+ * low while the panel is busy. A refresh takes about four and a half seconds, with the
  * controller's own waveforms, and the panel keeps its picture without power.
  *
  * Its start-up and refresh follow Pimoroni's UC8151 driver (pimoroni-pico,
@@ -16,8 +16,8 @@
  * @code
  * // Pimoroni Pico Inky Pack: SCK GP18, MOSI GP19, CS GP17, /DC GP20, /RESET
  * // GP21 and BUSY GP26, with MISO, which it doesn't use, on GP16
- * hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, NULL, 12000000, NULL);
- * dev_uc8151_t *uc8151 = dev_uc8151_init(spi, cs, dc, rst, busy, NULL);
+ * hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, cs, 12000000, NULL);
+ * dev_uc8151_t *uc8151 = dev_uc8151_init(spi, dc, rst, busy, NULL);
  * pix_display_t *display = dev_uc8151_display(uc8151);
  * @endcode
  */
@@ -65,9 +65,8 @@ typedef struct {
  * @brief Initialize a UC8151 panel over SPI, which waits for the panel to be
  * ready.
  * @ingroup UC8151
- * @param device SPI device handle, opened without a chip select of its own.
- * @param cs_pin GPIO handle for `/CS`, which the driver holds low through a
- * command and its data. Required.
+ * @param device SPI device handle, with its own chip select, which it holds
+ * through a command and its data.
  * @param dc_pin GPIO handle for `/DC`. Required.
  * @param rst_pin GPIO handle for `/RESET`, or `NULL` if it's reset already.
  * @param busy_pin GPIO handle for `BUSY`, which is pulled up. Required.
@@ -75,9 +74,8 @@ typedef struct {
  * @return UC8151 handle, or `NULL` on failure, including a rotation other than 0
  * or 180, or a panel which stays busy.
  */
-dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
-                              hw_gpio_t *rst_pin, hw_gpio_t *busy_pin,
-                              const dev_uc8151_config_t *config);
+dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
+                              hw_gpio_t *busy_pin, const dev_uc8151_config_t *config);
 
 /**
  * @brief Deinitialize a UC8151 handle, once the panel isn't busy. The picture

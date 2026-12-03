@@ -65,9 +65,9 @@ dev_inkypack_t *dev_inkypack_init(const dev_uc8151_config_t *config) {
   }
   hw_spi_config_t spi_config = {.cs_active_low = true, .mode = hw_spi_mode_0, .bits_per_word = 8};
   inky->spi =
-      hw_spi_init(INKYPACK_SPI, inky->sck, inky->mosi, inky->miso, NULL, INKYPACK_SPI_HZ, &spi_config);
+      hw_spi_init(INKYPACK_SPI, inky->sck, inky->mosi, inky->miso, inky->cs, INKYPACK_SPI_HZ, &spi_config);
   if (inky->spi != NULL) {
-    inky->uc8151 = dev_uc8151_init(inky->spi, inky->cs, inky->dc, inky->rst, inky->busy, config);
+    inky->uc8151 = dev_uc8151_init(inky->spi, inky->dc, inky->rst, inky->busy, config);
   }
   if (inky->uc8151 != NULL) {
     inky->display = dev_uc8151_display(inky->uc8151);
