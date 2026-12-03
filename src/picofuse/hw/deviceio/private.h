@@ -35,9 +35,12 @@ typedef struct hw_deviceio_ops_t {
   // without it, hw_spi_set_config() returns false
   bool (*set_config)(hw_deviceio_t *device, uint32_t baud_rate,
                      const hw_spi_config_t *config);
-  // Optional: the device's been locked (true), by hw_deviceio_lock(), or is
-  // about to be unlocked (false), by its holder, which still holds it: an SPI
-  // device's chip select, held asserted between
+  // Optional: the device's become held (true), by hw_deviceio_lock(), or let
+  // go of (false), once it's unlocked and the holder's chain has ended: an
+  // SPI device's chip select, held asserted between. Called with deviceio's
+  // own lock held - on a Pico, the sync pool's critical section, perhaps from
+  // an interrupt - so it mustn't block, take that lock, or use the device; a
+  // transfer may be running, which then deasserts it as it ends.
   void (*hold)(hw_deviceio_t *device, bool held);
 } hw_deviceio_ops_t;
 

@@ -128,9 +128,15 @@ static bool _hw_spi_claim(hw_spi_ctx_t *ctx) {
   return claimed;
 }
 
+// Lets go of the bus; and chip select, if the device was let go of while a
+// transfer was using it, in the same critical section as hold, which leaves
+// it to this then
 static void _hw_spi_release(hw_spi_ctx_t *ctx) {
   _sys_sync_pool_lock();
   ctx->busy = false;
+  if (!ctx->held) {
+    _hw_spi_set_cs(ctx, false);
+  }
   _sys_sync_pool_unlock();
 }
 
@@ -528,15 +534,19 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
   return true;
 }
 
-// CS asserted from the lock until the unlock, once any transfer's finished
+// CS asserted from the lock until the device's let go of, at the unlock or
+// the end of its chain. In the sync pool's critical section, which deviceio
+// holds, as claiming and releasing the bus do: so a transfer that's running
+// deasserts it, as it ends, rather than this, which doesn't wait for it.
 static void _hw_spi_ops_hold(hw_deviceio_t *device, bool held) {
   hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
-  if (!_hw_spi_claim_blocking(ctx)) {
+  if (ctx->cs_pin == NULL) {
     return;
   }
   ctx->held = held;
-  _hw_spi_set_cs(ctx, held);
-  _hw_spi_release_blocking(ctx);
+  if (!ctx->busy) {
+    _hw_spi_set_cs(ctx, held);
+  }
 }
 
 static const hw_deviceio_ops_t _hw_spi_ops = {

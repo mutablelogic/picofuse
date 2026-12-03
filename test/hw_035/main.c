@@ -417,6 +417,7 @@ test_main_sys(0) {
   test_assert(hw_block_read(card, 3, block));
   test_assert(_card.baud_rate == HW_SDCARD_BAUD_RATE && _card.fill == 0xFF && !_card.bad_fill);
   hw_block_deinit(card);
+  test_assert(!_selected()); // left deselected
   sys_printf("[hw_035] set up again, after another driver\n");
 
   // An application command which fails, while the caller holds the device:

@@ -501,7 +501,8 @@ static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
   if (sd == NULL) {
     return;
   }
-  _hw_sdcard_select(sd, false);
+  // The card's deselected already: each command ends with the SPI device set
+  // up as usual, and let go of
   sys_mutex_deinit(sd->lock);
   sd->lock = NULL;
 }
