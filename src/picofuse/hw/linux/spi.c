@@ -200,12 +200,18 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
   }
   bool ok = true;
   if (config != NULL) {
-    uint8_t mode = (uint8_t)config->mode;
+    // The mode as it was, to put back if the word size can't be set, so a
+    // failure changes nothing
+    uint8_t mode = (uint8_t)config->mode, previous = 0;
     if (!config->cs_active_low) {
       mode |= SPI_CS_HIGH;
     }
-    ok = ioctl(ctx->fd, SPI_IOC_WR_MODE, &mode) >= 0 &&
-         ioctl(ctx->fd, SPI_IOC_WR_BITS_PER_WORD, &config->bits_per_word) >= 0;
+    ok = ioctl(ctx->fd, SPI_IOC_RD_MODE, &previous) >= 0 &&
+         ioctl(ctx->fd, SPI_IOC_WR_MODE, &mode) >= 0;
+    if (ok && ioctl(ctx->fd, SPI_IOC_WR_BITS_PER_WORD, &config->bits_per_word) < 0) {
+      ioctl(ctx->fd, SPI_IOC_WR_MODE, &previous);
+      ok = false;
+    }
     if (ok) {
       ctx->bits_per_word = config->bits_per_word;
       ctx->fill = config->fill;

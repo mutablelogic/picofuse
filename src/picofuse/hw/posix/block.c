@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
+#include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -55,6 +56,16 @@ static _hw_block_device_t *_hw_block_device_context(const hw_block_t *block) {
   return device != NULL && block->callbacks == &_hw_block_device_callbacks ? device : NULL;
 }
 
+// A number of blocks, or false if size_t can't hold it (over 2 TiB of
+// 512-byte blocks, on 32-bit Linux)
+static bool _hw_block_device_count(uint64_t blocks, size_t *count) {
+  if (blocks > SIZE_MAX) {
+    return false;
+  }
+  *count = (size_t)blocks;
+  return true;
+}
+
 // Its blocks and their size: a disk's sectors, or a disk image's 512 bytes
 static bool _hw_block_device_geometry(int fd, size_t *count, size_t *size) {
   struct stat st;
@@ -63,8 +74,7 @@ static bool _hw_block_device_geometry(int fd, size_t *count, size_t *size) {
   }
   if (S_ISREG(st.st_mode)) {
     *size = IMAGE_BLOCK_SIZE;
-    *count = (size_t)(st.st_size / IMAGE_BLOCK_SIZE);
-    return true;
+    return _hw_block_device_count((uint64_t)st.st_size / IMAGE_BLOCK_SIZE, count);
   }
   if (!S_ISBLK(st.st_mode) && !S_ISCHR(st.st_mode)) {
     return false;
@@ -76,8 +86,7 @@ static bool _hw_block_device_geometry(int fd, size_t *count, size_t *size) {
     return false;
   }
   *size = (size_t)sector;
-  *count = (size_t)(bytes / (uint64_t)sector);
-  return true;
+  return _hw_block_device_count(bytes / (uint64_t)sector, count);
 #elif defined(__APPLE__)
   uint32_t sector = 0;
   uint64_t blocks = 0;
@@ -86,8 +95,7 @@ static bool _hw_block_device_geometry(int fd, size_t *count, size_t *size) {
     return false;
   }
   *size = sector;
-  *count = (size_t)blocks;
-  return true;
+  return _hw_block_device_count(blocks, count);
 #else
   return false;
 #endif

@@ -80,7 +80,8 @@ void *_hw_block_context(const hw_block_t *block) {
 }
 
 size_t hw_block_count(const hw_block_t *block) {
-  return _hw_block_valid(block) ? block->count : 0u;
+  // Atomic, as a removable device's changes while it's polled
+  return _hw_block_valid(block) ? __atomic_load_n(&block->count, __ATOMIC_RELAXED) : 0u;
 }
 
 size_t hw_block_size(const hw_block_t *block) {

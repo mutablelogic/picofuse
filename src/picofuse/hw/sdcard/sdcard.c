@@ -312,10 +312,10 @@ static void _hw_sdcard_insert(hw_block_t *block, _hw_sdcard_t *sd) {
   size_t count = 0;
   bool hc = false, none = false;
   if (_hw_sdcard_start(sd, &count, &hc, &none)) {
-    block->count = count;
+    __atomic_store_n(&block->count, count, __ATOMIC_RELAXED);
     sd->status = hw_sdcard_ready | (hc ? hw_sdcard_hc : 0);
   } else {
-    block->count = 0;
+    __atomic_store_n(&block->count, (size_t)0, __ATOMIC_RELAXED);
     sd->status = none ? hw_sdcard_removed : hw_sdcard_error;
   }
 }
@@ -434,7 +434,7 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
 
 static bool _hw_sdcard_erase(hw_block_t *block, void *userdata, size_t index) {
   (void)userdata;
-  return _hw_sdcard_context(block) != NULL && index < block->count;
+  return _hw_sdcard_context(block) != NULL && index < hw_block_count(block);
 }
 
 static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
@@ -454,8 +454,13 @@ static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
 static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
+  sys_mutex_t *lock = sd != NULL ? __atomic_load_n(&sd->lock, __ATOMIC_ACQUIRE) : NULL;
+  if (lock == NULL || !sys_mutex_trylock(lock)) {
+    return; // not initialised yet, or in use, which shows the card's there
+  }
   uint32_t now = (uint32_t)sys_timestamp_ms();
-  if (sd == NULL || now - sd->polled_ms < HW_SDCARD_POLL_MS || !sys_mutex_trylock(sd->lock)) {
+  if (now - sd->polled_ms < HW_SDCARD_POLL_MS) {
+    sys_mutex_unlock(lock);
     return;
   }
   sd->polled_ms = now;
@@ -466,7 +471,7 @@ static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
       sd->status |= hw_sdcard_inserted;
     }
   } else if (!_hw_sdcard_answers(sd)) {
-    block->count = 0;
+    __atomic_store_n(&block->count, (size_t)0, __ATOMIC_RELAXED);
     sd->status = hw_sdcard_removed;
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, false, true);
@@ -495,11 +500,14 @@ hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio, hw_gpio_t *cs) {
     return NULL;
   }
 
-  // The card, if there is one, before hw_poll() can see it
-  _hw_sdcard_t sd = {.deviceio = deviceio, .cs = cs, .lock = lock};
+  // The card, if there is one, then its context, which hw_poll() leaves alone
+  // until its lock's published, last
+  _hw_sdcard_t sd = {.deviceio = deviceio, .cs = cs};
   _hw_sdcard_insert(block, &sd);
   sd.polled_ms = (uint32_t)sys_timestamp_ms();
-  memcpy(_hw_block_context(block), &sd, sizeof(sd));
+  _hw_sdcard_t *context = _hw_block_context(block);
+  memcpy(context, &sd, sizeof(sd));
+  __atomic_store_n(&context->lock, lock, __ATOMIC_RELEASE);
   return block;
 }
 
@@ -516,5 +524,10 @@ void hw_sdcard_set_callback(hw_block_t *sdcard, hw_sdcard_callback_t callback,
 
 hw_sdcard_status_t hw_sdcard_status(const hw_block_t *sdcard) {
   _hw_sdcard_t *sd = _hw_sdcard_context(sdcard);
-  return sd != NULL ? (hw_sdcard_status_t)sd->status : 0;
+  if (sd == NULL || !sys_mutex_lock(sd->lock)) {
+    return 0;
+  }
+  hw_sdcard_status_t status = (hw_sdcard_status_t)sd->status;
+  sys_mutex_unlock(sd->lock);
+  return status;
 }

@@ -23,7 +23,7 @@ typedef struct hw_block_callbacks_t {
 struct hw_block_t {
   const hw_block_callbacks_t *callbacks;
   void *userdata;
-  size_t count;
+  size_t count; // read and written atomically, as a removable device's changes
   size_t size;
   _Alignas(max_align_t) uint8_t context[BLOCK_CONTEXT_SIZE];
 };
