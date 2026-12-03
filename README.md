@@ -283,7 +283,7 @@ Tests for a display run only when `PICO_DISPLAY` names the one attached:
 | Board | `PICO_DISPLAY` |
 | --- | --- |
 | A Pico | `inkypack`, `picodisplay114` or `picodisplay280`; `presto` on a Presto |
-| A host | `pitft` (Linux), `sdl` or `drm` (Linux), ignored without the library |
+| A host | `pitft` or `waveshare75hd` (Linux), `sdl` or `drm` (Linux), ignored without the library |
 
 ```sh
 make PICO_BOARD=pimoroni_picolipo_16mb BUILD_DIR=build-picolipo PICO_DISPLAY=picodisplay280 test
