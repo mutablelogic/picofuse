@@ -39,6 +39,7 @@
 #include "dev/pimoroni/picodisplay.h"
 #include "dev/pimoroni/presto.h"
 #include "dev/sdl.h"
+#include "dev/ssd1677.h"
 #include "dev/st7789.h"
 #include "dev/stmpe610.h"
 #include "dev/uc8151.h"

@@ -7,7 +7,7 @@
 // A UC8151 e-ink panel, with its start-up and refresh as Pimoroni's driver does
 // them (pimoroni-pico, drivers/uc8151, MIT licence), over the same command
 // protocol as the DBI controllers: a command with /DC low and its data with /DC
-// high, within one chip select. BUSY is low while the panel's busy.
+// high, within one chip select, which the SPI device holds while it's locked. BUSY is low while the panel's busy.
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -50,7 +50,7 @@
 // TYPES
 
 struct dev_uc8151_t {
-  _dev_dbi_t dbi; // the command protocol, with the driver's chip select
+  _dev_dbi_t dbi; // the command protocol
   hw_gpio_t *busy_pin;
 };
 
@@ -208,11 +208,10 @@ static const pix_display_ops_t _uc8151_ops = {
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_t *dc_pin,
-                              hw_gpio_t *rst_pin, hw_gpio_t *busy_pin,
-                              const dev_uc8151_config_t *config) {
+dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
+                              hw_gpio_t *busy_pin, const dev_uc8151_config_t *config) {
   uint16_t rotation = config == NULL ? 0 : config->rotation;
-  if (device == NULL || cs_pin == NULL || dc_pin == NULL || busy_pin == NULL ||
+  if (device == NULL || dc_pin == NULL || busy_pin == NULL ||
       (rotation != 0 && rotation != 180)) {
     return NULL;
   }
@@ -221,15 +220,12 @@ dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
     return NULL;
   }
   uc8151->dbi = (_dev_dbi_t){.device = device,
-                             .cs_pin = cs_pin,
                              .dc_pin = dc_pin,
                              .rst_pin = rst_pin,
                              .size = {.w = DEV_UC8151_WIDTH, .h = DEV_UC8151_HEIGHT}};
   uc8151->busy_pin = busy_pin;
 
   hw_gpio_set_mode(dc_pin, hw_gpio_output);
-  hw_gpio_set_mode(cs_pin, hw_gpio_output);
-  hw_gpio_set(cs_pin, true);
   hw_gpio_set_mode(busy_pin, hw_gpio_pullup);
   if (rst_pin != NULL) {
     hw_gpio_set_mode(rst_pin, hw_gpio_output);

@@ -52,7 +52,7 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
 
 test_main_hw(0) {
   test_assert(dev_uc8151_display(NULL) == NULL);
-  test_assert(dev_uc8151_init(NULL, NULL, NULL, NULL, NULL, NULL) == NULL);
+  test_assert(dev_uc8151_init(NULL, NULL, NULL, NULL, NULL) == NULL);
   test_assert(!dev_uc8151_busy(NULL));
 
   // The pack's pins: SCK GP18, MOSI GP19, CS GP17, /DC GP20, /RESET GP21 and
@@ -67,14 +67,14 @@ test_main_hw(0) {
   test_assert(sck != NULL && mosi != NULL && miso != NULL && cs != NULL && dc != NULL &&
               rst != NULL && busy != NULL);
   hw_spi_config_t config = {.cs_active_low = true, .mode = hw_spi_mode_0, .bits_per_word = 8};
-  hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, NULL, 12000000, &config);
+  hw_deviceio_t *spi = hw_spi_init(0, sck, mosi, miso, cs, 12000000, &config);
   test_assert(spi != NULL);
 
-  test_assert(dev_uc8151_init(spi, cs, dc, rst, busy, &(dev_uc8151_config_t){.rotation = 90}) ==
+  test_assert(dev_uc8151_init(spi, dc, rst, busy, &(dev_uc8151_config_t){.rotation = 90}) ==
               NULL);
-  test_assert(dev_uc8151_init(spi, NULL, dc, rst, busy, NULL) == NULL);
+  test_assert(dev_uc8151_init(spi, NULL, rst, busy, NULL) == NULL);
   uint64_t start = sys_timestamp_ms();
-  dev_uc8151_t *uc8151 = dev_uc8151_init(spi, cs, dc, rst, busy, NULL);
+  dev_uc8151_t *uc8151 = dev_uc8151_init(spi, dc, rst, busy, NULL);
   test_assert(uc8151 != NULL);
   sys_printf("[dev_uc8151] started in %ums\n", (unsigned)(sys_timestamp_ms() - start));
   pix_size_t panel;
