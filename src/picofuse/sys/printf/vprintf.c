@@ -72,19 +72,44 @@ size_t _sys_vprintf(struct sys_printf_state *state, const char *format,
     }
 
   parse_width:
-    // Parse width specifier (numeric digits)
-    while (*format >= '0' && *format <= '9') {
-      state->width = state->width * 10 + (*format - '0');
+    // Parse width specifier: digits, or '*' for an int argument, which is
+    // left-aligned when it's negative
+    if (*format == '*') {
+      int width = va_arg(*va, int);
+      if (width < 0) {
+        state->flags |= SYS_PRINTF_FLAG_LEFT;
+        state->flags &= ~SYS_PRINTF_FLAG_PAD;
+        state->width = (size_t)(-(long long)width);
+      } else {
+        state->width = (size_t)width;
+      }
       format++;
+    } else {
+      while (*format >= '0' && *format <= '9') {
+        state->width = state->width * 10 + (*format - '0');
+        format++;
+      }
     }
 
+    // Parse precision specifier: digits, or '*' for an int argument, which is
+    // as if there were none when it's negative
     if (*format == '.') {
       state->flags |= SYS_PRINTF_FLAG_PRECISION;
       format++;
 
-      while (*format >= '0' && *format <= '9') {
-        state->precision = state->precision * 10 + (*format - '0');
+      if (*format == '*') {
+        int precision = va_arg(*va, int);
+        if (precision < 0) {
+          state->flags &= ~SYS_PRINTF_FLAG_PRECISION;
+        } else {
+          state->precision = (size_t)precision;
+        }
         format++;
+      } else {
+        while (*format >= '0' && *format <= '9') {
+          state->precision = state->precision * 10 + (*format - '0');
+          format++;
+        }
       }
     }
 
