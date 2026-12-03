@@ -51,13 +51,43 @@
  * Override by defining `BLOCK_CONTEXT_SIZE` at compile time.
  */
 #ifndef BLOCK_CONTEXT_SIZE
-#define BLOCK_CONTEXT_SIZE 32u
+#define BLOCK_CONTEXT_SIZE 64u
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
 typedef struct hw_block_t hw_block_t;
+
+///////////////////////////////////////////////////////////////////////////////
+// LIFECYCLE
+
+/** @name Lifecycle
+ * @{ */
+
+/**
+ * @brief Open a block device, or a disk image, by its path.
+ * @ingroup Block
+ * @param path A block device, such as `/dev/sdb` or `/dev/mmcblk0` on Linux,
+ * or `/dev/rdisk4` on macOS, or a disk image file.
+ * @param write `true` to write to it as well, or `false` for reading only, when
+ * writes fail.
+ * @return The block device, or `NULL` if it can't be opened (it doesn't exist,
+ * needs permission, or is mounted and opened to write), its size can't be
+ * read, or the block pool is full. Always `NULL` on a Pico.
+ *
+ * A block device's blocks are its sectors, of the size it reports, and a disk
+ * image's are 512 bytes, with any part block at its end left out. Erasing does
+ * nothing and succeeds. Writes are flushed to the device by hw_block_deinit().
+ *
+ * Opening a disk usually needs root, or membership of the group which owns it
+ * (`disk` on Linux, `operator` for reading on macOS). On Linux, a block device
+ * opened to write is opened exclusively, so it fails while it's mounted; macOS
+ * fails writes to a mounted disk (`diskutil unmountDisk` it first).
+ */
+hw_block_t *hw_block_init_device(const char *path, bool write);
+
+/** @} */
 
 ///////////////////////////////////////////////////////////////////////////////
 // PROPERTIES
@@ -69,7 +99,8 @@ typedef struct hw_block_t hw_block_t;
  * @brief Return the number of addressable blocks.
  * @ingroup Block
  * @param block Block handle.
- * @return Number of blocks, or `0` when invalid.
+ * @return Number of blocks, or `0` when invalid, or when a removable device,
+ * such as an SD card, has no medium.
  */
 size_t hw_block_count(const hw_block_t *block);
 

@@ -35,6 +35,8 @@ picofuse_library(
         uart.c
         watchdog.c
         ../block/block.c
+        ../stub/block.c
+        ../sdcard/sdcard.c
         ../deviceio/deviceio.c
         ../led/led.c
         ../usb/usb.c

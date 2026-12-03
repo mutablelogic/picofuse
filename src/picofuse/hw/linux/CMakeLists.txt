@@ -36,6 +36,8 @@ picofuse_library(
         spi.c
         ../deviceio/deviceio.c
         ../block/block.c
+        ../posix/block.c
+        ../sdcard/sdcard.c
         ../gpio/gpio.c
         ../led/led.c
         ../usb/usb.c

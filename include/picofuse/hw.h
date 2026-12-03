@@ -18,6 +18,7 @@
 #include "hw/led.h"
 #include "hw/memory.h"
 #include "hw/pwm.h"
+#include "hw/sdcard.h"
 #include "hw/spi.h"
 #include "hw/uart.h"
 #include "hw/usb.h"

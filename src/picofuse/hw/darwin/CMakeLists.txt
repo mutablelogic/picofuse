@@ -22,6 +22,8 @@ picofuse_library(
         init.c
         ../memory/memory.c
         ../block/block.c
+        ../posix/block.c
+        ../sdcard/sdcard.c
         ../deviceio/deviceio.c
         ../led/led.c
         ../usb/usb.c

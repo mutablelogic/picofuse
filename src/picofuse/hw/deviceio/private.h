@@ -1,5 +1,6 @@
 #pragma once
 #include <picofuse/hw/deviceio.h>
+#include <picofuse/hw/spi.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +31,10 @@ typedef struct hw_deviceio_ops_t {
   // hw_deviceio_xfr_async() returns false, and callers use xfr instead
   bool (*xfr_async)(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
                     hw_deviceio_callback_t callback, void *userdata);
+  // SPI's speed and configuration (NULL to keep it), for SPI devices only:
+  // without it, hw_spi_set_config() returns false
+  bool (*set_config)(hw_deviceio_t *device, uint32_t baud_rate,
+                     const hw_spi_config_t *config);
 } hw_deviceio_ops_t;
 
 /**

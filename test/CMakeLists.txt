@@ -889,6 +889,44 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
+# hw_sdcard_init() against a card simulated in memory: SDHC and SDSC, reads and
+# writes, failures, and the protocol - see hw_035/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(hw_035
+		hw_035/main.c
+		LIBRARIES picofuse-hw
+	)
+endif()
+
+# An SD card in a Pimoroni Presto's slot, read only - skips without a card,
+# see hw_036/main.c
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+	picofuse_test(hw_036
+		hw_036/main.c
+		LIBRARIES picofuse-hw
+	)
+	target_link_libraries(hw_036 PRIVATE hardware_spi_headers)
+endif()
+
+# An SD card in a Pimoroni Presto's slot, watched for a minute while it's
+# pulled out and pushed in, each change reported - see hw_037/main.c
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+	picofuse_test(hw_037
+		hw_037/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 300
+	)
+endif()
+
+# hw_block_init_device() on a disk image: read, written only when opened to
+# write, and on disk - see hw_038/main.c
+if(NOT DEFINED PICO_BOARD)
+	picofuse_test(hw_038
+		hw_038/main.c
+		LIBRARIES picofuse-hw
+	)
+endif()
+
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired
 # to I2C0 (GP12-GP14, GP13-GP15) - see hw_034/main.c
 if(DEFINED PICO_BOARD)

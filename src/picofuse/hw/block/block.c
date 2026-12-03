@@ -42,7 +42,7 @@ static bool _hw_block_belongs(const hw_block_t *block) {
 
 hw_block_t *_hw_block_alloc_handle(const hw_block_callbacks_t *callbacks,
                                    void *userdata, size_t count, size_t size) {
-  if (callbacks == NULL || count == 0u || size == 0u) {
+  if (callbacks == NULL || size == 0u) {
     return NULL;
   }
 
@@ -63,12 +63,25 @@ hw_block_t *_hw_block_alloc_handle(const hw_block_callbacks_t *callbacks,
   return NULL;
 }
 
+void _hw_block_poll(void) {
+  for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
+    hw_block_t *block = &_hw_block_pool[i];
+    _HW_BLOCK_LOCK();
+    const hw_block_callbacks_t *callbacks = block->callbacks;
+    _HW_BLOCK_UNLOCK();
+    if (callbacks != NULL && callbacks->poll != NULL) {
+      callbacks->poll(block, block->userdata);
+    }
+  }
+}
+
 void *_hw_block_context(const hw_block_t *block) {
   return _hw_block_allocated(block) ? (void *)block->context : NULL;
 }
 
 size_t hw_block_count(const hw_block_t *block) {
-  return _hw_block_valid(block) ? block->count : 0u;
+  // Atomic, as a removable device's changes while it's polled
+  return _hw_block_valid(block) ? __atomic_load_n(&block->count, __ATOMIC_RELAXED) : 0u;
 }
 
 size_t hw_block_size(const hw_block_t *block) {

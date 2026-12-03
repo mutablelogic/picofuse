@@ -287,6 +287,19 @@ size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,
   return transferred;
 }
 
+bool hw_spi_set_config(hw_deviceio_t *device, uint32_t baud_rate,
+                       const hw_spi_config_t *config) {
+  if (!_hw_deviceio_valid(device) || device->ops->set_config == NULL || baud_rate == 0) {
+    return false;
+  }
+  if (!_hw_deviceio_claim(device)) {
+    return false;
+  }
+  bool ok = device->ops->set_config(device, baud_rate, config);
+  _hw_deviceio_release(device);
+  return ok;
+}
+
 size_t hw_deviceio_read_reg(hw_deviceio_t *device, uint8_t reg, void *data,
                             size_t len, uint32_t timeout_ms) {
   if (!_hw_deviceio_valid(device) || device->ops->read_reg == NULL) {
