@@ -55,7 +55,7 @@ typedef struct hw_gpio_t hw_gpio_t;
  *
  * Called in an interrupt on a Pico, and on a thread of its own on Linux, so
  * it's short, and doesn't wait. It doesn't set a pin's callback, or
- * deinitialize one, which on Linux wait for it.
+ * deinitialize one, which wait for it.
  *
  * @param gpio The pin.
  * @param event Its edge, rising or falling.

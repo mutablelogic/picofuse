@@ -4,6 +4,7 @@
 #include <test/test.h>
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/gpio.h>
+#include <hardware/structs/io_bank0.h>
 #endif
 
 // hw_gpio_set_callback(): a callback for each pin. Everywhere, a NULL pin's
@@ -11,8 +12,9 @@
 // down and up again, which its edges follow: each pin's callback is called
 // for its own edges, with its own userdata; one which is stopped isn't; one set while
 // the pin's an output is called once it's an input again; and a HID button's
-// presses and releases arrive as its key. Elsewhere, setting and stopping one
-// on a pin, if there's GPIO.
+// presses and releases arrive as its key; and one set on the second core,
+// and stopped on the first, no longer interrupts the second. Elsewhere,
+// setting and stopping one on a pin, if there's GPIO.
 
 #define PIN_A 2 // on a Pico, which doesn't use them
 #define PIN_B 3
@@ -80,6 +82,48 @@ static void _test_edges(void) {
   hw_gpio_deinit(b.gpio);
 }
 
+// Whether a pin's edges interrupt a core
+static bool _interrupts(uint8_t pin, uint core) {
+  io_bank0_irq_ctrl_hw_t *ctrl =
+      core != 0 ? &io_bank0_hw->proc1_irq_ctrl : &io_bank0_hw->proc0_irq_ctrl;
+  return (ctrl->inte[pin / 8] >> (4 * (pin % 8)) & (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL)) != 0;
+}
+
+typedef struct {
+  _edges_t *edges;
+  sys_waitgroup_t *wg;
+} _on_core_t;
+
+static void _set_on_core(void *arg) {
+  _on_core_t *on = arg;
+  test_assert(hw_gpio_set_callback(on->edges->gpio, _callback, on->edges));
+  sys_waitgroup_done(on->wg);
+}
+
+// Set on the second core, and stopped on the first
+static void _test_other_core(void) {
+  _edges_t a = {0};
+  a.gpio = hw_gpio_init(0, PIN_A, hw_gpio_pullup);
+  test_assert(a.gpio != NULL);
+  _on_core_t on = {.edges = &a, .wg = sys_waitgroup_init()};
+  test_assert(on.wg != NULL);
+  sys_waitgroup_add(on.wg, 1);
+  test_assert(sys_thread_create_on_core(_set_on_core, &on, 1));
+  sys_waitgroup_wait(on.wg);
+  sys_waitgroup_deinit(on.wg);
+  test_assert(_interrupts(PIN_A, 1) && !_interrupts(PIN_A, 0));
+  _flip(PIN_A, true);
+  _flip(PIN_A, false);
+  test_assert(a.falling == 1 && a.rising == 1);
+
+  test_assert(hw_gpio_set_callback(a.gpio, NULL, NULL));
+  test_assert(!_interrupts(PIN_A, 1) && !_interrupts(PIN_A, 0));
+  _flip(PIN_A, true);
+  _flip(PIN_A, false);
+  test_assert(a.falling == 1 && a.rising == 1);
+  hw_gpio_deinit(a.gpio);
+}
+
 // A HID button, pressed low, on its own pin's callback
 static void _test_hid(void) {
   sys_event_queue_t *queue = sys_event_queue_init(8);
@@ -116,6 +160,7 @@ test_main_hw(0) {
 #if defined(SYSTEM_NAME_PICO)
   _test_edges();
   _test_hid();
+  _test_other_core();
 #else
   if (hw_gpio_count(0) == 0) {
     return;

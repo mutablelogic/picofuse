@@ -81,8 +81,10 @@ struct hw_gpio_t {
   uint8_t pin;
   uint64_t mask;
   hw_gpio_mode_t mode;
-  hw_gpio_callback_t callback; // or NULL, and its edges don't interrupt
-  void *userdata;
+  hw_gpio_callback_t volatile callback; // or NULL, and its edges don't interrupt
+  void *volatile userdata;
+  uint8_t irq_core;  // the core its edges interrupt, plus one, or 0
+  sys_atomic_t busy; // its callback's being called
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -167,6 +169,9 @@ void hw_gpio_deinit(hw_gpio_t *gpio) {
   }
   gpio->callback = NULL;
   _hw_gpio_irq_update(gpio);
+  while (sys_atomic_get(&gpio->busy) != 0) {
+    tight_loop_contents();
+  }
   gpio_deinit(gpio->pin);
   memset(gpio, 0, sizeof(hw_gpio_t));
 }
@@ -190,7 +195,8 @@ uint8_t hw_gpio_bank(const hw_gpio_t *gpio) {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-// Its interrupt's off while the callback's changed, so the one which comes
+// Its interrupt's off while the callback's changed, on whichever core it
+// was on, and one being called there finishes first, so the one which comes
 // next has the callback and its userdata together
 bool hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *userdata) {
   if (!_hw_gpio_valid(gpio)) {
@@ -198,6 +204,9 @@ bool hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *us
   }
   gpio->callback = NULL;
   _hw_gpio_irq_update(gpio);
+  while (sys_atomic_get(&gpio->busy) != 0) {
+    tight_loop_contents();
+  }
   gpio->userdata = userdata;
   gpio->callback = callback;
   _hw_gpio_irq_update(gpio);
@@ -335,22 +344,45 @@ void hw_gpio_set(hw_gpio_t *gpio, bool value) {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// An input with a callback interrupts on its edges, and otherwise doesn't
+// Its edges' interrupt off on a core, which needn't be this one, as each
+// core has its own enables
+static void _hw_gpio_irq_off(uint pin, uint core) {
+  io_bank0_irq_ctrl_hw_t *ctrl =
+      core != 0 ? &io_bank0_hw->proc1_irq_ctrl : &io_bank0_hw->proc0_irq_ctrl;
+  hw_clear_bits(&ctrl->inte[pin / 8],
+                (uint32_t)(GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL) << (4 * (pin % 8)));
+}
+
+// An input with a callback interrupts on its edges, on the core which set
+// it, and otherwise doesn't, on whichever core it did
 static void _hw_gpio_irq_update(hw_gpio_t *gpio) {
   bool input = gpio->mode == hw_gpio_input || gpio->mode == hw_gpio_pullup ||
                gpio->mode == hw_gpio_pulldown;
+  uint core = get_core_num();
   if (input && gpio->callback != NULL) {
+    if (gpio->irq_core != 0 && gpio->irq_core != core + 1) {
+      _hw_gpio_irq_off(gpio->pin, gpio->irq_core - 1u);
+    }
     gpio_set_irq_enabled_with_callback(gpio->pin, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL,
                                        true, &_hw_gpio_callback);
-  } else {
-    gpio_set_irq_enabled(gpio->pin, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, false);
+    gpio->irq_core = (uint8_t)(core + 1);
+  } else if (gpio->irq_core != 0) {
+    _hw_gpio_irq_off(gpio->pin, gpio->irq_core - 1u);
+    gpio->irq_core = 0;
   }
 }
 
+// Busy's set before the callback's read, so one which is being changed is
+// either seen as NULL, or waited for
 static void _hw_gpio_callback(uint pin, uint32_t events) {
   hw_gpio_t *gpio = pin < NUM_BANK0_GPIOS ? &pins[pin] : NULL;
-  hw_gpio_callback_t callback = gpio != NULL ? gpio->callback : NULL;
+  if (gpio == NULL) {
+    return;
+  }
+  sys_atomic_set(&gpio->busy, 1);
+  hw_gpio_callback_t callback = gpio->callback;
   if (callback == NULL) {
+    sys_atomic_set(&gpio->busy, 0);
     return;
   }
 
@@ -364,4 +396,5 @@ static void _hw_gpio_callback(uint pin, uint32_t events) {
   }
 
   callback(gpio, event, gpio->userdata);
+  sys_atomic_set(&gpio->busy, 0);
 }

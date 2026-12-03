@@ -35,6 +35,7 @@ typedef struct _hw_gpio_ctx_t {
   hw_gpio_mode_t mode;          // as it was requested
   hw_gpio_callback_t callback;  // or NULL, when its edges aren't asked for
   void *userdata;
+  bool edges;                   // its line's requested with its edges
 } _hw_gpio_ctx_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -190,9 +191,11 @@ static bool _hw_gpio_is_input(hw_gpio_mode_t mode) {
   return mode == hw_gpio_input || mode == hw_gpio_pullup || mode == hw_gpio_pulldown;
 }
 
-// Its line's requested again, with its edges or without, if that changes.
-// Once the callback's changed, one being called finishes, so none is called
-// after this returns but the new one.
+// Its line's requested again, with its edges or without, if that's not how
+// it's requested now. Once the callback's changed, one being called
+// finishes, so none is called after this returns but the new one. If the
+// line can't be requested again, the callback's put back, and the line as
+// it was, if it can be.
 static bool _hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback,
                                   void *userdata) {
   _hw_gpio_ctx_t *ctx = _hw_gpio_context(gpio);
@@ -200,7 +203,9 @@ static bool _hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback,
     return false;
   }
   sys_mutex_lock(_hw_gpio_mutex);
-  bool edges = ctx->callback != NULL;
+  hw_gpio_callback_t was_callback = ctx->callback;
+  void *was_userdata = ctx->userdata;
+  bool edges = ctx->edges;
   ctx->callback = callback;
   ctx->userdata = userdata;
   hw_gpio_mode_t mode = ctx->mode;
@@ -209,10 +214,18 @@ static bool _hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback,
   sys_mutex_lock(_hw_gpio_dispatch);
   sys_mutex_unlock(_hw_gpio_dispatch);
 
-  if (_hw_gpio_is_input(mode) && edges != (callback != NULL)) {
-    return _hw_gpio_request(ctx->bank, ctx->pin, mode);
+  if (!_hw_gpio_is_input(mode) || edges == (callback != NULL)) {
+    return true;
   }
-  return true;
+  if (_hw_gpio_request(ctx->bank, ctx->pin, mode)) {
+    return true;
+  }
+  sys_mutex_lock(_hw_gpio_mutex);
+  ctx->callback = was_callback;
+  ctx->userdata = was_userdata;
+  sys_mutex_unlock(_hw_gpio_mutex);
+  _hw_gpio_request(ctx->bank, ctx->pin, mode);
+  return false;
 }
 
 static void _hw_gpio_deinit(hw_gpio_t *gpio) {
@@ -397,6 +410,9 @@ static bool _hw_gpio_request(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
     }
   }
 
+  sys_mutex_lock(_hw_gpio_mutex);
+  _hw_gpio_lines[bank][pin].edges = is_input_mode && edges;
+  sys_mutex_unlock(_hw_gpio_mutex);
   return true;
 }
 
@@ -562,6 +578,9 @@ static int _hw_gpio_request_line(uint8_t bank, uint8_t pin, uint64_t flags) {
     sys_mutex_unlock(_hw_gpio_mutex);
     return -1;
   }
+  // Not blocking, so an event for a line which was requested again since,
+  // without its edges, reads nothing, rather than waiting for one
+  fcntl(req.fd, F_SETFL, fcntl(req.fd, F_GETFL) | O_NONBLOCK);
   _hw_gpio_lines[bank][pin].fd = req.fd;
   sys_mutex_unlock(_hw_gpio_mutex);
   return req.fd;
@@ -588,6 +607,7 @@ static void _hw_gpio_release_line(uint8_t bank, uint8_t pin) {
     _hw_gpio_remove_from_epoll(fd);
     close(fd);
   }
+  _hw_gpio_lines[bank][pin].edges = false;
   sys_mutex_unlock(_hw_gpio_mutex);
 }
 
@@ -625,11 +645,10 @@ static void _hw_gpio_event_thread(void *arg) {
       // slot is never freed, only reset.
       _hw_gpio_ctx_t *ctx = events[i].data.ptr;
 
-      // Locked across the read itself, not just the fd snapshot: this
-      // event was ready as of the epoll_wait() above, so the read is
-      // never going to block waiting for data - it's a quick, bounded
-      // syscall, not an unbounded one, so holding the lock across it is
-      // cheap. Doing so is also what actually closes the race: without
+      // Locked across the read itself, not just the fd snapshot: the fd's
+      // non-blocking, so the read never waits - not even for an event
+      // which is stale, as the line was requested again since without its
+      // edges - and holding the lock across it is cheap. Doing so is also what actually closes the race: without
       // it, _hw_gpio_release_line() could close(fd) - and POSIX hand the
       // same fd number to something unrelated - in the window between
       // this snapshotting fd and this calling read(fd, ...), silently
