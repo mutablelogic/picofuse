@@ -39,6 +39,7 @@ size_t _sys_printf_put(struct sys_printf_state *state, char spec, va_list *va) {
     size_t saved_width = state->width;
     state->width = ptr_hex_digits + 2;   // +2 for "0x" prefix
     state->flags |= SYS_PRINTF_FLAG_PAD; // Force zero padding for pointers
+    state->flags &= ~SYS_PRINTF_FLAG_PRECISION; // which a precision would override
 
     size_t result = _sys_printf_putuv64(state, (uint64_t)ptr_value);
 

@@ -45,6 +45,8 @@
  *   - `%80d`: Number specifying the minimum width of the output
  *   - `%.3f`: Precision for floating-point output
  *   - `%.3s`: The most characters of a string written
+ *   - `%.3d`: The fewest digits of an integer written, zero-filled, which
+ *     overrides the `0` flag; zero with a precision of zero has no digits
  *   - `%*d`, `%.*s`: The width or precision from an `int` argument, before
  *     the value. A negative width left-aligns, and a negative precision is as
  *     if there were none. `%.*s` writes a string of a known length, which

@@ -89,6 +89,56 @@ test_main_sys(0) {
   sys_sprintf(buf, sizeof(buf), "[%.*f]", 2, 3.14159);
   test_assert_strequal(buf, "[3.14]");
 
+  // A precision is the fewest digits, zero-filled, and overrides the 0 flag
+  sys_sprintf(buf, sizeof(buf), "%.3d", 7);
+  test_assert_strequal(buf, "007");
+  sys_sprintf(buf, sizeof(buf), "%.3d", -7);
+  test_assert_strequal(buf, "-007");
+  sys_sprintf(buf, sizeof(buf), "%+.2d", 5);
+  test_assert_strequal(buf, "+05");
+  sys_sprintf(buf, sizeof(buf), "[%6.3d]", 42);
+  test_assert_strequal(buf, "[   042]");
+  sys_sprintf(buf, sizeof(buf), "[%-6.3d]", 42);
+  test_assert_strequal(buf, "[042   ]");
+  sys_sprintf(buf, sizeof(buf), "[%08.3d]", 7);
+  test_assert_strequal(buf, "[     007]");
+  sys_sprintf(buf, sizeof(buf), "%.2d", 12345);
+  test_assert_strequal(buf, "12345");
+  sys_sprintf(buf, sizeof(buf), "%.4x", 0xABu);
+  test_assert_strequal(buf, "00ab");
+  sys_sprintf(buf, sizeof(buf), "%#.4x", 0xABu);
+  test_assert_strequal(buf, "0x00ab");
+  sys_sprintf(buf, sizeof(buf), "%.8b", 5u);
+  test_assert_strequal(buf, "00000101");
+  sys_sprintf(buf, sizeof(buf), "%.5u", 42u);
+  test_assert_strequal(buf, "00042");
+  sys_sprintf(buf, sizeof(buf), "%.12ld", (int64_t)-1234567890);
+  test_assert_strequal(buf, "-001234567890");
+  sys_sprintf(buf, sizeof(buf), "%.*d", 4, 9);
+  test_assert_strequal(buf, "0009");
+  sys_sprintf(buf, sizeof(buf), "[%.*d]", -1, 9);
+  test_assert_strequal(buf, "[9]");
+
+  // Zero with a precision of zero has no digits, as in C
+  sys_sprintf(buf, sizeof(buf), "[%.0d]", 0);
+  test_assert_strequal(buf, "[]");
+  sys_sprintf(buf, sizeof(buf), "[%3.0d]", 0);
+  test_assert_strequal(buf, "[   ]");
+  sys_sprintf(buf, sizeof(buf), "[%.0d]", 1);
+  test_assert_strequal(buf, "[1]");
+  sys_sprintf(buf, sizeof(buf), "[%.0ld]", (int64_t)0);
+  test_assert_strequal(buf, "[]");
+
+  // A precision longer than any buffer
+  size_t wide = sys_sprintf(buf, sizeof(buf), "%.40d", 1);
+  test_assert(wide == 40 && buf[0] == '0' && buf[39] == '1');
+
+  // A pointer ignores a precision, and stays its full width
+  char ptr[64];
+  sys_sprintf(ptr, sizeof(ptr), "%p", (void *)buf);
+  sys_sprintf(buf, sizeof(buf), "%.2p", (void *)buf);
+  test_assert_strequal(buf, ptr);
+
   sys_sprintf(buf, sizeof(buf), "%d", -42);
   test_assert_strequal(buf, "-42");
 
