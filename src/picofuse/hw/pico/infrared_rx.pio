@@ -1,0 +1,62 @@
+; Consumer-IR receiver: times each mark and space on a receiver module's
+; output, which is low for a mark, and declares a timeout when a space
+; lasts as long as the timeout. Each is a word on the RX FIFO.
+;
+; Both loops are three cycles, at three cycles a microsecond, so x counts
+; microseconds down: from ~0 for a mark, and from the timeout, which is
+; in y, loaded before it starts, for a space. So a word's its kind
+; and its length together, without counting on them alternating:
+;
+;   >= 0x80000000  a mark, of ~word microseconds
+;   0              a timeout: the space reached it
+;   otherwise      a space, of (timeout - word) microseconds
+;
+; Words are pushed without blocking, so if nothing's taking them, they're
+; dropped rather than stalling the timing.
+.program infrared_rx
+
+    wait 1 pin 0            ; not from partway through a mark
+public idle:
+    wait 0 pin 0            ; until a mark starts
+public mark:
+    mov x, ~null
+mark_loop:
+    jmp pin mark_end        ; high: the mark's over
+    jmp x-- mark_loop [1]
+mark_end:
+    mov isr, x
+    push noblock
+    mov x, y
+space_loop:
+    jmp pin space_high
+    jmp space_end           ; low: a mark's started
+space_high:
+    jmp x-- space_loop [1]
+    mov isr, null           ; it's lasted the timeout
+    push noblock
+    jmp idle
+space_end:
+    mov isr, x
+    push noblock
+    jmp mark
+
+% c-sdk {
+#define INFRARED_RX_CYCLES_PER_US 3.0f
+
+static inline void infrared_rx_program_init(PIO pio, uint sm, uint offset, uint pin,
+                                            uint32_t timeout_us) {
+    pio_sm_config c = infrared_rx_program_get_default_config(offset);
+
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_jmp_pin(&c, pin);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (INFRARED_RX_CYCLES_PER_US * 1e6f));
+
+    // The pin stays the SIO's, an input, pulled up: PIO reads any pin
+    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, false);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_put(pio, sm, timeout_us);
+    pio_sm_exec(pio, sm, pio_encode_pull(false, true));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_y, pio_osr));
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

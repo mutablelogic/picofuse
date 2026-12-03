@@ -39,6 +39,7 @@ picofuse_library(
         ../block/arena.c
         ../posix/block.c
         ../sdcard/sdcard.c
+        infrared.c
         ../gpio/gpio.c
         ../led/led.c
         ../usb/usb.c
