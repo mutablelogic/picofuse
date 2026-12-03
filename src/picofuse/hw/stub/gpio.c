@@ -65,6 +65,12 @@ bool hw_gpio_get(const hw_gpio_t *gpio) {
 }
 
 /** Stub implementation: no GPIO hardware on this platform. */
+bool hw_gpio_rising_edge(hw_gpio_t *gpio) {
+  (void)gpio;
+  return false;
+}
+
+/** Stub implementation: no GPIO hardware on this platform. */
 void hw_gpio_set(hw_gpio_t *gpio, bool value) {
   (void)gpio;
   (void)value;

@@ -10,8 +10,13 @@
  * smaller than the controller's 240x320 memory sits at an offset within it,
  * which differs from one panel to another, so the panels it knows are 240x320,
  * which fills it, as on Pimoroni's Pico Display Pack 2.8", and the 1.14"
- * Pico Display Pack's 135x240. Others, such as
- * 240x240 panels, are refused. Pixels are RGB565.
+ * Pico Display Pack's 135x240. Others, such as 240x240 panels, are refused.
+ * Pixels are RGB565.
+ *
+ * The panel refreshes from its memory as it's written, so a picture which
+ * changes can tear: with its tearing signal (`te_pin`), on a Pico, the
+ * display waits for a refresh to start, and sends the pixels in the order the
+ * panel refreshes, faster than it does, so it doesn't.
  *
  * The backlight isn't the controller's, so it's the caller's: on a Pico
  * Display Pack it's GP20, which hw_led_init_pwm() can dim.
@@ -58,6 +63,14 @@ typedef struct {
                      ///< Display Pack, or 320
   uint16_t rotation; ///< Degrees clockwise from portrait - 0, 90, 180 or 270.
                      ///< 90 and 270 swap the width and height.
+  hw_gpio_t *te_pin; ///< The panel's tearing signal, `TE`, or `NULL`, which
+                     ///< is set to @ref hw_gpio_none, read without an
+                     ///< interrupt (see hw_gpio_rising_edge()). With
+                     ///< it, on a Pico, the display sends its pixels from the
+                     ///< start of a refresh, in the order the panel refreshes,
+                     ///< so it doesn't tear, at most once a refresh: 60 Hz, or
+                     ///< 39 Hz for a 240x320 panel, which is slower than a
+                     ///< screen can be sent.
 } dev_st7789_config_t;
 
 ///////////////////////////////////////////////////////////////////////////////

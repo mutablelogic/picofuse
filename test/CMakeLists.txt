@@ -863,6 +863,23 @@ if(TEST_DISPLAY STREQUAL "picodisplay280")
 	)
 endif()
 
+# A Pico Display Pack's whole screen animated at each rotation, to see it
+# doesn't tear, with
+# PICO_DISPLAY=picodisplay114 or picodisplay280 - see
+# dev_picodisplay_animation/main.c
+if(TEST_DISPLAY STREQUAL "picodisplay114" OR TEST_DISPLAY STREQUAL "picodisplay280")
+	picofuse_test(dev_picodisplay_animation
+		dev_picodisplay_animation/main.c
+		LIBRARIES picofuse-dev picofuse-pix
+		TESTRUNNER_TIMEOUT 20
+	)
+	if(TEST_DISPLAY STREQUAL "picodisplay280")
+		target_compile_definitions(dev_picodisplay_animation PRIVATE PICODISPLAY_INIT=dev_picodisplay28_init)
+	else()
+		target_compile_definitions(dev_picodisplay_animation PRIVATE PICODISPLAY_INIT=dev_picodisplay_init)
+	endif()
+endif()
+
 # dev_presto_init() on a Pimoroni Presto - see dev_presto/main.c
 if(TEST_DISPLAY STREQUAL "presto")
 	picofuse_test(dev_presto

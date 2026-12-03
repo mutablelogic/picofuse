@@ -53,7 +53,11 @@ void _dev_dbi_end(_dev_dbi_t *dbi) {
 
 void _dev_dbi_deselect(_dev_dbi_t *dbi) { _dev_dbi_select(dbi, false); }
 
-bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+bool _dev_dbi_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+  if (dbi->transpose) {
+    uint16_t t = x;
+    x = y, y = t, t = w, w = h, h = t;
+  }
   uint16_t x0 = (uint16_t)(x + dbi->x_offset), x1 = (uint16_t)(x0 + w - 1);
   uint16_t y0 = (uint16_t)(y + dbi->y_offset), y1 = (uint16_t)(y0 + h - 1);
   uint8_t xa[4] = {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1};
@@ -64,11 +68,44 @@ bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, ui
   bool ok = _dev_dbi_command(dbi, DEV_DBI_CASET, xa, sizeof(xa)) &&
             _dev_dbi_command(dbi, DEV_DBI_RASET, ya, sizeof(ya));
   _dev_dbi_select(dbi, true);
-  ok = ok && _dev_dbi_send(dbi, DEV_DBI_RAMWR, NULL, 0);
-  hw_gpio_set(dbi->dc_pin, true);
+  hw_gpio_set(dbi->dc_pin, false);
   if (!ok) {
     _dev_dbi_end(dbi);
   }
+  return ok;
+}
+
+bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+  if (!_dev_dbi_window(dbi, x, y, w, h)) {
+    return false;
+  }
+  if (!_dev_dbi_send(dbi, DEV_DBI_RAMWR, NULL, 0)) {
+    _dev_dbi_end(dbi);
+    return false;
+  }
+  hw_gpio_set(dbi->dc_pin, true);
+  return true;
+}
+
+// A transposed bitmap, after its window: its columns, top to bottom, gathered
+// into a buffer on the stack
+static bool _dev_dbi_write_columns(_dev_dbi_t *dbi, const pix_bitmap_t *bitmap) {
+  uint8_t buf[128];
+  size_t n = 0;
+  bool ok = true;
+  for (uint16_t x = 0; ok && x < bitmap->size.w; x++) {
+    const uint8_t *src = (const uint8_t *)bitmap->data + (size_t)x * 2;
+    for (uint16_t y = 0; ok && y < bitmap->size.h; y++, src += bitmap->stride) {
+      buf[n++] = src[0];
+      buf[n++] = src[1];
+      if (n == sizeof(buf)) {
+        ok = hw_deviceio_xfr(dbi->device, buf, n, 0, 0) == n;
+        n = 0;
+      }
+    }
+  }
+  ok = ok && (n == 0 || hw_deviceio_xfr(dbi->device, buf, n, 0, 0) == n);
+  _dev_dbi_end(dbi);
   return ok;
 }
 
@@ -83,6 +120,9 @@ bool _dev_dbi_write(_dev_dbi_t *dbi, pix_point_t origin, const pix_bitmap_t *bit
   if (!_dev_dbi_set_window(dbi, (uint16_t)origin.x, (uint16_t)origin.y, bitmap->size.w,
                            bitmap->size.h)) {
     return false;
+  }
+  if (dbi->transpose) {
+    return _dev_dbi_write_columns(dbi, bitmap);
   }
   size_t row_bytes = (size_t)bitmap->size.w * 2;
   for (uint16_t row = 0; row < bitmap->size.h; row++) {
