@@ -1,16 +1,20 @@
 #include "../../pix/private.h"
 #include "dbi.h"
 #include <picofuse/sys.h>
-#include <string.h>
 
 // A DBI controller, such as an ILI9341 or ST7789, as a pix display: drawn into
 // an RGB565 bitmap in ordinary memory, which keeps what's drawn, and the area
 // which changed sent to the panel in the background. Its rows are copied a few
 // at a time into one of two wire buffers, big-endian as the panel wants them,
-// and while one is sent the other waits, filled. Each transfer's callback
-// fills the buffer it sent again before it starts the other's, as on a host
-// the next callback can run on another thread as soon as it's started. It's
-// ready again once the last is sent.
+// and while one is sent the other waits, filled. On a Pico, each transfer's
+// callback starts the other's and then fills the one it sent, so the copying
+// and the sending overlap. On a host it fills it first, as the next callback
+// can run on another thread as soon as it's started. It's ready again once
+// the last is sent.
+//
+// With the panel's tearing signal, on a Pico, the chain starts by waiting for
+// it, sending no-operations, and then memory write and the pixels: a
+// transposed display's columns, which are the panel's rows.
 //
 // The callbacks run one after another, each started by the one before, and
 // `sending` hands the state between them and the caller: it's set, with a
@@ -19,10 +23,21 @@
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
 
-// A wire buffer's size, which Linux's spidev takes in one transfer by default
+// A wire buffer's size: on a Pico, large enough that a whole screen's sent in
+// few transfers, and elsewhere what Linux's spidev takes in one by default
 #ifndef DEV_DBI_WIRE_BYTES
+#ifdef SYSTEM_NAME_PICO
+#define DEV_DBI_WIRE_BYTES 8192u
+#else
 #define DEV_DBI_WIRE_BYTES 4096u
 #endif
+#endif
+
+// Waiting for the tearing signal: no-operation commands are sent, a chunk at
+// a time, until it rises, or for at most as many chunks as two refreshes at
+// 39 Hz take at 62.5 MHz, so without a panel there's no end to wait for
+#define DEV_DBI_NOP_BYTES 1024u
+#define DEV_DBI_NOP_MAX 400u
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -34,10 +49,12 @@ typedef struct {
   uint8_t *wire[2];
   size_t filled[2]; // the bytes in each wire buffer waiting to be sent, or 0
 
-  // The area being sent, and the next of its rows to copy
+  // The area being sent, and the next of its rows to copy - its columns, if
+  // it's transposed
   pix_point_t origin;
   pix_size_t size;
   uint16_t row;
+  uint16_t nops; // the chunks of no-operations sent, waiting for the tearing signal
   int sending_buf; // the wire buffer being sent
 
   sys_atomic_t sending; // 1 from the first transfer until the last's callback
@@ -62,24 +79,27 @@ static _dev_dbi_display_t *_dev_dbi_d_get(pix_display_t *display) {
 }
 
 // Copies as many of the area's rows as fit into a wire buffer, each pixel
-// big-endian, and returns the bytes copied, or 0 once they're all copied
+// big-endian, and returns the bytes copied, or 0 once they're all copied. The
+// shadow and wire buffers are from the heap, and the pixels in them at even
+// offsets, so they're read and written 16 bits at a time.
 static size_t _dev_dbi_d_fill(_dev_dbi_display_t *d, int buf) {
-  size_t row_bytes = (size_t)d->size.w * 2;
-  size_t rows = DEV_DBI_WIRE_BYTES / row_bytes;
-  uint8_t *out = d->wire[buf];
+  bool transpose = d->dbi->transpose;
+  uint16_t count = transpose ? d->size.w : d->size.h; // rows sent
+  uint16_t length = transpose ? d->size.h : d->size.w;
+  size_t step = transpose ? d->stride / 2 : 1; // from one pixel sent to the next
+  size_t rows = DEV_DBI_WIRE_BYTES / ((size_t)length * 2);
+  uint16_t *out = (uint16_t *)d->wire[buf];
   size_t n = 0;
-  for (size_t r = 0; r < rows && d->row < d->size.h; r++, d->row++) {
-    const uint8_t *in = d->shadow + (size_t)(d->origin.y + d->row) * d->stride +
-                        (size_t)d->origin.x * 2;
-    for (uint16_t x = 0; x < d->size.w; x++) {
-      uint16_t pixel;
-      memcpy(&pixel, in + (size_t)x * 2, sizeof(pixel));
-      out[n++] = (uint8_t)(pixel >> 8);
-      out[n++] = (uint8_t)pixel;
+  for (size_t r = 0; r < rows && d->row < count; r++, d->row++) {
+    uint16_t x = (uint16_t)d->origin.x + (transpose ? d->row : 0);
+    uint16_t y = (uint16_t)d->origin.y + (transpose ? 0 : d->row);
+    const uint16_t *in = (const uint16_t *)(d->shadow + (size_t)y * d->stride) + x;
+    for (uint16_t i = 0; i < length; i++, in += step) {
+      out[n++] = __builtin_bswap16(*in);
     }
   }
-  d->filled[buf] = n;
-  return n;
+  d->filled[buf] = n * 2;
+  return n * 2;
 }
 
 // The area's finished, or failed: the chip select's released, and then it's
@@ -108,12 +128,62 @@ static void _dev_dbi_d_sent(hw_deviceio_t *device, size_t transferred, void *use
     _dev_dbi_d_finish(d, false);
     return;
   }
+#ifdef SYSTEM_NAME_PICO
+  // On a Pico the next callback is the same interrupt's, which can't run until
+  // this one returns, so the one sent is filled while the other's sent
+  d->sending_buf = next;
+  if (!hw_deviceio_xfr_async(device, d->wire[next], d->filled[next], 0, _dev_dbi_d_sent, d)) {
+    _dev_dbi_d_finish(d, true);
+    return;
+  }
+  _dev_dbi_d_fill(d, done);
+#else
   _dev_dbi_d_fill(d, done);
   d->sending_buf = next;
   if (!hw_deviceio_xfr_async(device, d->wire[next], d->filled[next], 0, _dev_dbi_d_sent, d)) {
     _dev_dbi_d_finish(d, true);
   }
+#endif
 }
+
+#ifdef SYSTEM_NAME_PICO
+// Once memory write's sent, the pixels, from the first wire buffer
+static void _dev_dbi_d_written(hw_deviceio_t *device, size_t transferred, void *userdata) {
+  _dev_dbi_display_t *d = userdata;
+  if (transferred != 1) {
+    _dev_dbi_d_finish(d, true);
+    return;
+  }
+  hw_gpio_set(d->dbi->dc_pin, true);
+  d->sending_buf = 0;
+  if (!hw_deviceio_xfr_async(device, d->wire[0], d->filled[0], 0, _dev_dbi_d_sent, d)) {
+    _dev_dbi_d_finish(d, true);
+  }
+}
+
+// No-operations, until the tearing signal's risen, at the start of a refresh,
+// and then memory write. The panel refreshes from its top as the pixels are
+// written from it, more slowly than they're written, so it shows the old ones
+// or the new, and doesn't tear.
+static void _dev_dbi_d_waited(hw_deviceio_t *device, size_t transferred, void *userdata) {
+  static uint8_t nops[DEV_DBI_NOP_BYTES]; // DEV_DBI_NOP, which is zero
+  _dev_dbi_display_t *d = userdata;
+  if (transferred != 0 && transferred != sizeof(nops)) {
+    _dev_dbi_d_finish(d, true);
+    return;
+  }
+  if (!hw_gpio_rising_edge(d->dbi->te_pin) && d->nops++ < DEV_DBI_NOP_MAX) {
+    if (!hw_deviceio_xfr_async(device, nops, sizeof(nops), 0, _dev_dbi_d_waited, d)) {
+      _dev_dbi_d_finish(d, true);
+    }
+    return;
+  }
+  static uint8_t ramwr = DEV_DBI_RAMWR;
+  if (!hw_deviceio_xfr_async(device, &ramwr, 1, 0, _dev_dbi_d_written, d)) {
+    _dev_dbi_d_finish(d, true);
+  }
+}
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // OPS
@@ -138,7 +208,29 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   d->origin = display->drawn_origin;
   d->size = display->drawn_size;
   d->row = 0;
+  d->nops = 0;
   d->failed = false;
+  hw_deviceio_t *device = d->dbi->device;
+
+#ifdef SYSTEM_NAME_PICO
+  // With a tearing signal, memory write's sent in the background once it
+  // rises, by a chain which starts by waiting for it
+  if (d->dbi->te_pin != NULL) {
+    if (!_dev_dbi_window(d->dbi, (uint16_t)d->origin.x, (uint16_t)d->origin.y, d->size.w,
+                         d->size.h)) {
+      d->failed = true;
+      return;
+    }
+    hw_gpio_rising_edge(d->dbi->te_pin); // forget one from before
+    _dev_dbi_d_fill(d, 0);
+    _dev_dbi_d_fill(d, 1);
+    sys_atomic_set(&d->sending, 1);
+    _dev_dbi_d_waited(device, 0, d);
+    hw_deviceio_unlock(device); // held by the chain, if it started
+    return;
+  }
+#endif
+
   if (!_dev_dbi_set_window(d->dbi, (uint16_t)d->origin.x, (uint16_t)d->origin.y,
                            d->size.w, d->size.h)) {
     d->failed = true;
@@ -146,7 +238,6 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   }
 
   // The first two buffers, and the first sent while the second waits
-  hw_deviceio_t *device = d->dbi->device;
   _dev_dbi_d_fill(d, 0);
   _dev_dbi_d_fill(d, 1);
   d->sending_buf = 0;

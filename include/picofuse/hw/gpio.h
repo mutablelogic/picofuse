@@ -180,6 +180,24 @@ void hw_gpio_set_mode(hw_gpio_t *gpio, hw_gpio_mode_t mode);
 bool hw_gpio_get(const hw_gpio_t *gpio);
 
 /**
+ * @brief Return whether a pin's risen since this was last called, and forget
+ * it.
+ * @ingroup GPIO
+ *
+ * A pulse too short to be seen by reading the pin from time to time, such as
+ * a display's tearing signal, is caught without an interrupt: on a Pico, the
+ * edge is latched by the hardware, and this is safe from an interrupt. The
+ * pin's mode is @ref hw_gpio_none, which can be read: an input mode's
+ * interrupt, for hw_gpio_set_callback(), takes the edge first. Call it once
+ * first, to forget an edge from before.
+ *
+ * @param gpio Pointer to the GPIO structure.
+ * @retval true The pin's risen since the last call. Only on a Pico.
+ * @retval false It hasn't, or it isn't a Pico.
+ */
+bool hw_gpio_rising_edge(hw_gpio_t *gpio);
+
+/**
  * @brief Set the state of a GPIO pin.
  * @ingroup GPIO
  *

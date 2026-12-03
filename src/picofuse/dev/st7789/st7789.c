@@ -34,6 +34,7 @@
 #define ST7789_MADCTL_MY 0x80u
 #define ST7789_MADCTL_MX 0x40u
 #define ST7789_MADCTL_MV 0x20u
+#define ST7789_MADCTL_ML 0x10u // refreshed from the bottom
 
 // 16 bits a pixel
 #define ST7789_COLMOD_RGB565 0x05u
@@ -105,15 +106,18 @@ static bool _st7789_set(_dev_dbi_t *dbi, uint8_t cmd, const char *args, size_t a
 
 // The panel's voltages, porch and gamma, which depend on the panel: from
 // Pimoroni's ST7789 driver (pimoroni-pico, drivers/st7789, MIT licence), for
-// the 240x240, 320x240 and 240x135 panels it knows
+// the 240x240, 320x240 and 240x135 panels it knows. It refreshes at 60 Hz, or,
+// for a 240x320 panel synchronised with its tearing signal, at 39 Hz, which is
+// more slowly than a whole screen's written at 62.5 MHz.
 static bool _st7789_panel(_dev_dbi_t *dbi, uint16_t w, uint16_t h) {
+  bool slow = dbi->te_pin != NULL && w == ST7789_MEMORY_WIDTH && h == ST7789_MEMORY_HEIGHT;
   bool ok = _st7789_set(dbi, ST7789_PORCTRL, "\x0c\x0c\x00\x33\x33", 5) &&
             _st7789_set(dbi, ST7789_LCMCTRL, "\x2c", 1) &&
             _st7789_set(dbi, ST7789_VDVVRHEN, "\x01", 1) &&
             _st7789_set(dbi, ST7789_VRHS, "\x12", 1) &&
             _st7789_set(dbi, ST7789_VDVS, "\x20", 1) &&
             _st7789_set(dbi, ST7789_PWCTRL1, "\xa4\xa1", 2) &&
-            _st7789_set(dbi, ST7789_FRCTRL2, "\x0f", 1) &&
+            _st7789_set(dbi, ST7789_FRCTRL2, slow ? "\x1f" : "\x0f", 1) &&
             _st7789_set(dbi, ST7789_RAMCTRL, "\x00\xc0", 2);
   if (w == 240 && h == 240) {
     ok = ok && _st7789_set(dbi, ST7789_GCTRL, "\x14", 1) &&
@@ -154,6 +158,28 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
     return NULL;
   }
 
+  // Synchronised with its tearing signal, the pixels are sent in the order the
+  // panel refreshes: it doesn't exchange rows and columns itself, as they'd
+  // cross its refresh, so they're sent transposed, and with its rows mirrored
+  // it refreshes from the bottom. The mirroring's then of the panel's own
+  // rows and columns, at the offsets they have in portrait.
+  bool transpose = false;
+  if (config->te_pin != NULL) {
+    if ((madctl & ST7789_MADCTL_MV) != 0) {
+      uint16_t margin_x = (uint16_t)(ST7789_MEMORY_WIDTH - config->width);
+      uint16_t margin_y = (uint16_t)(ST7789_MEMORY_HEIGHT - config->height);
+      madctl &= (uint8_t)~ST7789_MADCTL_MV;
+      transpose = true;
+      x_offset = (madctl & ST7789_MADCTL_MX) != 0 ? (uint16_t)(margin_x - margin_x / 2)
+                                                  : margin_x / 2;
+      y_offset = (madctl & ST7789_MADCTL_MY) != 0 ? (uint16_t)(margin_y - margin_y / 2)
+                                                  : margin_y / 2;
+    }
+    if ((madctl & ST7789_MADCTL_MY) != 0) {
+      madctl |= ST7789_MADCTL_ML;
+    }
+  }
+
   dev_st7789_t *st7789 = sys_calloc(1, sizeof(*st7789));
   if (st7789 == NULL) {
     return NULL;
@@ -163,11 +189,16 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
                       .cs_pin = cs_pin,
                       .dc_pin = dc_pin,
                       .rst_pin = rst_pin,
+                      .te_pin = config->te_pin,
                       .size = size,
+                      .transpose = transpose,
                       .x_offset = x_offset,
                       .y_offset = y_offset};
 
   hw_gpio_set_mode(dc_pin, hw_gpio_output);
+  if (config->te_pin != NULL) {
+    hw_gpio_set_mode(config->te_pin, hw_gpio_none); // read, without an interrupt
+  }
   if (cs_pin != NULL) {
     hw_gpio_set_mode(cs_pin, hw_gpio_output);
     hw_gpio_set(cs_pin, true);
@@ -183,11 +214,12 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
   }
   sys_sleep_ms(150);
 
-  // Its frame signal, 16-bit pixels, the panel's settings, inverted, as these
+  // Its tearing signal, at each vertical blank, 16-bit pixels, the panel's settings, inverted, as these
   // panels' colours are, out of sleep, on, and the rotation, as Pimoroni's
   // driver starts it
   uint8_t colmod = ST7789_COLMOD_RGB565;
-  bool ok = _dev_dbi_command(dbi, ST7789_TEON, NULL, 0) &&
+  uint8_t te_mode = 0; // vertical blanks only
+  bool ok = _dev_dbi_command(dbi, ST7789_TEON, &te_mode, 1) &&
             _dev_dbi_command(dbi, ST7789_COLMOD, &colmod, 1) &&
             _st7789_panel(dbi, config->width, config->height) &&
             _dev_dbi_command(dbi, ST7789_INVON, NULL, 0) &&

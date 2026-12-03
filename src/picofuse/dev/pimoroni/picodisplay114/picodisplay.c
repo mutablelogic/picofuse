@@ -16,13 +16,14 @@
 #define PICODISPLAY_SCK 18u
 #define PICODISPLAY_MOSI 19u
 #define PICODISPLAY_BACKLIGHT 20u
+#define PICODISPLAY_TE 21u
 #define PICODISPLAY_PWM_PERIOD_NS 1000000u // 1 kHz
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
 struct dev_picodisplay_t {
-  hw_gpio_t *sck, *mosi, *miso, *cs, *dc;
+  hw_gpio_t *sck, *mosi, *miso, *cs, *dc, *te;
   hw_deviceio_t *spi;
   dev_st7789_t *st7789;
   pix_display_t *display;
@@ -69,7 +70,7 @@ static void _picodisplay_free(dev_picodisplay_t *pack) {
   pix_display_deinit(pack->display);
   dev_st7789_deinit(pack->st7789);
   hw_deviceio_deinit(pack->spi);
-  hw_gpio_t *pins[] = {pack->dc, pack->cs, pack->miso, pack->mosi, pack->sck};
+  hw_gpio_t *pins[] = {pack->te, pack->dc, pack->cs, pack->miso, pack->mosi, pack->sck};
   for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
     hw_gpio_deinit(pins[i]);
   }
@@ -114,7 +115,9 @@ dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
     }
     pack->cs = hw_gpio_init(0, PICODISPLAY_CS, hw_gpio_none);
     pack->dc = hw_gpio_init(0, PICODISPLAY_DC, hw_gpio_none);
+    pack->te = hw_gpio_init(0, PICODISPLAY_TE, hw_gpio_none);
     ok = pack->sck != NULL && pack->mosi != NULL && pack->cs != NULL && pack->dc != NULL &&
+         pack->te != NULL &&
          (pack->miso != NULL || model->miso == _DEV_PICODISPLAY_NO_MISO);
   }
   if (ok) {
@@ -126,7 +129,7 @@ dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
   }
   if (ok) {
     dev_st7789_config_t config = {
-        .width = model->width, .height = model->height, .rotation = rotation};
+        .width = model->width, .height = model->height, .rotation = rotation, .te_pin = pack->te};
     pack->st7789 = dev_st7789_init(pack->spi, pack->cs, pack->dc, NULL, &config);
     ok = pack->st7789 != NULL;
   }

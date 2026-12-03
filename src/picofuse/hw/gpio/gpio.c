@@ -123,6 +123,12 @@ bool hw_gpio_get(const hw_gpio_t *gpio) {
   return gpio->ops->get((hw_gpio_t *)gpio);
 }
 
+// Only a Pico latches an edge
+bool hw_gpio_rising_edge(hw_gpio_t *gpio) {
+  (void)gpio;
+  return false;
+}
+
 void hw_gpio_set(hw_gpio_t *gpio, bool value) {
   if (!_hw_gpio_valid(gpio) || gpio->ops->set == NULL) {
     return;

@@ -278,6 +278,18 @@ Tests also run when cross-compiling for a Pico board (i.e. with
 make PICO_BOARD=pico2 BUILD_DIR=build-pico test
 ```
 
+Tests for a display run only when `PICO_DISPLAY` names the one attached:
+
+| Board | `PICO_DISPLAY` |
+| --- | --- |
+| A Pico | `inkypack`, `picodisplay114` or `picodisplay280`; `presto` on a Presto |
+| A host | `pitft` (Linux), `sdl` or `drm` (Linux), ignored without the library |
+
+```sh
+make PICO_BOARD=pimoroni_picolipo_16mb BUILD_DIR=build-picolipo PICO_DISPLAY=picodisplay280 test
+make PICO_DISPLAY=sdl test
+```
+
 Each test is flashed and run through [`testrunner`](src/testrunner/README.md),
 which drives a debug probe via OpenOCD and reports pass/fail from the
 device's own output - see its README for the required OpenOCD build, how

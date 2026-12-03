@@ -11,6 +11,7 @@
 // and pixels written with memory write (2Ch), RGB565 big-endian. Private to
 // the drivers in src/picofuse/dev.
 
+#define DEV_DBI_NOP 0x00u
 #define DEV_DBI_CASET 0x2Au
 #define DEV_DBI_RASET 0x2Bu
 #define DEV_DBI_RAMWR 0x2Cu
@@ -22,9 +23,15 @@ typedef struct {
                       // command and its arguments, and the pixels after a window
   hw_gpio_t *dc_pin;
   hw_gpio_t *rst_pin; // or NULL
+  hw_gpio_t *te_pin;  // the tearing signal, or NULL: with it, on a Pico, a
+                      // display's pixels are sent from the start of a refresh
   pix_size_t size;    // at its rotation
+  bool transpose;     // its rows sent as the controller's columns, and its
+                      // columns as rows, as the controller isn't exchanging them
+                      // itself: so they're sent in the order it refreshes
   uint16_t x_offset;  // of the panel's pixels in the controller's memory, at its
-  uint16_t y_offset;  // rotation, for a panel smaller than the controller's
+  uint16_t y_offset;  // rotation (transposed, if it is), for a panel smaller
+                      // than the controller's
 } _dev_dbi_t;
 
 // Writes a command, and its arguments if there are any, in pieces Linux's
@@ -34,8 +41,12 @@ bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t 
 // Sets the window which the pixels written next fill, at the panel's offset,
 // ending with memory write, so /DC is high and the controller's ready for them,
 // with the chip select, and the device, held until _dev_dbi_end(), or by a
-// chain of transfers in the background which sends the pixels
+// chain of transfers in the background which sends the pixels. If it's
+// transposed, so is the window, and they're sent a column at a time.
 bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+
+// The same, without memory write, which the chain sends: /DC's low
+bool _dev_dbi_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 
 // Ends the pixels after a window, from the thread which set it: the chip
 // select released, and the device let go

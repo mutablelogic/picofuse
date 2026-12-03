@@ -326,6 +326,18 @@ bool hw_gpio_get(const hw_gpio_t *gpio) {
   return gpio_get(gpio->pin);
 }
 
+// The raw interrupt status, which latches an edge whether or not its interrupt
+// is enabled, read and cleared for the one pin
+bool hw_gpio_rising_edge(hw_gpio_t *gpio) {
+  sys_assert(_hw_gpio_valid(gpio));
+  uint32_t shift = 4u * (gpio->pin % 8u);
+  if ((io_bank0_hw->intr[gpio->pin / 8u] & (GPIO_IRQ_EDGE_RISE << shift)) == 0) {
+    return false;
+  }
+  io_bank0_hw->intr[gpio->pin / 8u] = GPIO_IRQ_EDGE_RISE << shift;
+  return true;
+}
+
 /**
  * @brief Set the state of a GPIO pin.
  */

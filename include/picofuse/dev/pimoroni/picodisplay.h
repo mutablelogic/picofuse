@@ -8,7 +8,9 @@
  * Pimoroni's Pico Display Packs on a Pico: an ST7789 panel (see @ref ST7789)
  * on SPI0, its backlight, an RGB LED, and buttons A, B, X and Y, at the pack's
  * own pins. The 1.14" (dev_picodisplay_init()) is 135x240, and the 2.8"
- * (dev_picodisplay28_init()) 240x320. Both are the same pack after they start.
+ * (dev_picodisplay28_init()) 240x320. Both are the same pack after they start,
+ * and synchronise with the panel's tearing signal, so they don't tear (see
+ * dev_st7789_config_t's `te_pin`).
  *
  * | Pin | 1.14" | 2.8" |
  * |---|---|---|
@@ -19,7 +21,7 @@
  * | GP17 | `/CS` | The same |
  * | GP18, GP19 | SPI0 SCK and MOSI | The same |
  * | GP20 | The backlight | The same |
- * | GP21 | Free | The panel's tearing signal, left free |
+ * | GP21 | The panel's tearing signal, so it doesn't tear | The same |
  * | GP26, GP27, GP28 | Free | The RGB LED's red, green and blue, lit low |
  *
  * @code
