@@ -1,0 +1,182 @@
+#include <picofuse/hw.h>
+#include <picofuse/sys.h>
+#include <test/test.h>
+
+// Infrared: refused without a pin, or with the same one twice, and
+// elsewhere than a Pico. On a Pico, with nothing attached to GP2 and GP3:
+// a receiver's pin is pulled up, and its edges, made by switching its pull,
+// are marks and spaces as long as they were, then a timeout, with no space
+// reported after a timeout; transmitting takes as long as its durations,
+// and leaves the LED's pin low, whichever it ends on; deinitializing
+// releases the pins; and the pool has HW_INFRARED_CAPACITY handles.
+
+#if defined(SYSTEM_NAME_PICO)
+#include <hardware/gpio.h>
+#include <hardware/structs/timer.h>
+#include <pico/time.h>
+#define PIN_RX 2
+#define PIN_TX 3
+#define MARK_US 5000
+#define SPACE_US 3000
+#define TIMEOUT_US 20000
+#define SLACK_US 100 // between a pull's switched, and the CPU's timing of it
+#else
+#define PIN_RX 0
+#endif
+
+#define EVENTS 8
+
+typedef struct {
+  hw_infrared_event_t event[EVENTS];
+  uint32_t duration_us[EVENTS];
+  sys_atomic_t count;
+} events_t;
+
+static void on_event(hw_infrared_t *ir, hw_infrared_event_t event, uint32_t duration_us,
+                     void *userdata) {
+  (void)ir;
+  events_t *e = userdata;
+  uint32_t i = sys_atomic_get(&e->count);
+  if (i < EVENTS) {
+    e->event[i] = event;
+    e->duration_us[i] = duration_us;
+    sys_atomic_set(&e->count, i + 1);
+  }
+}
+
+#if defined(SYSTEM_NAME_PICO)
+// With nothing attached, pulled down it's low, which is a mark. Returns how
+// long it was the other way, by the CPU's timer, then waits.
+static uint64_t _since;
+static uint32_t set_mark(bool mark, uint32_t then_us) {
+  uint64_t now = time_us_64();
+  uint32_t lasted = (uint32_t)(now - _since);
+  gpio_set_pulls(PIN_RX, !mark, mark);
+  _since = now;
+  busy_wait_us(then_us);
+  return lasted;
+}
+
+static bool about(uint32_t measured, uint32_t expected) {
+  return measured + SLACK_US >= expected && measured <= expected + SLACK_US;
+}
+
+// How long a transmission takes, in microseconds, or 0 if it fails
+static uint64_t transmit_us(hw_infrared_t *ir, const uint32_t *durations, size_t count) {
+  uint64_t start = time_us_64();
+  if (!hw_infrared_transmit(ir, durations, count)) {
+    return 0;
+  }
+  return time_us_64() - start;
+}
+#endif
+
+test_main_hw(0) {
+  test_assert(hw_infrared_init(NULL, NULL, NULL) == NULL);
+  hw_infrared_deinit(NULL);
+  test_assert(!hw_infrared_can_receive(NULL));
+  test_assert(!hw_infrared_can_send(NULL));
+  test_assert(!hw_infrared_set_callback(NULL, on_event, NULL));
+  test_assert(!hw_infrared_transmit(NULL, NULL, 0));
+  if (hw_gpio_count(0) == 0) {
+    return;
+  }
+
+  hw_gpio_t *rx = hw_gpio_init(0, PIN_RX, hw_gpio_none);
+  test_assert(rx != NULL);
+  test_assert(hw_infrared_init(rx, rx, NULL) == NULL);
+
+#if defined(SYSTEM_NAME_PICO)
+  // The timer pauses while a debugger halts the core, as the test runner's
+  // does at the start, but PIO doesn't: so that they agree, it doesn't
+  timer_hw->dbgpause = 0;
+
+  // A receiver: its pin pulled up, and a mark, then a timeout
+  hw_infrared_config_t config = {.timeout_us = TIMEOUT_US};
+  hw_infrared_t *ir = hw_infrared_init(rx, NULL, &config);
+  test_assert(ir != NULL);
+  test_assert(hw_infrared_can_receive(ir) && !hw_infrared_can_send(ir));
+  test_assert(hw_gpio_get_mode(rx) == hw_gpio_pullup);
+  test_assert(!hw_infrared_transmit(ir, (const uint32_t[]){100}, 1));
+
+  events_t e = {0};
+  test_assert(hw_infrared_set_callback(ir, on_event, &e));
+  set_mark(true, MARK_US);
+  uint32_t mark = set_mark(false, TIMEOUT_US + 5000);
+  test_assert(sys_atomic_get(&e.count) == 2);
+  test_assert(e.event[0] == hw_infrared_event_mark && about(e.duration_us[0], mark));
+  test_assert(e.event[1] == hw_infrared_event_timeout && e.duration_us[1] == TIMEOUT_US);
+
+  // After a timeout, the next mark has no space before it, and a space
+  // between two marks is reported
+  sys_atomic_set(&e.count, 0);
+  set_mark(true, MARK_US);
+  uint32_t mark1 = set_mark(false, SPACE_US);
+  uint32_t space = set_mark(true, MARK_US);
+  uint32_t mark2 = set_mark(false, TIMEOUT_US + 5000);
+  test_assert(sys_atomic_get(&e.count) == 4);
+  test_assert(e.event[0] == hw_infrared_event_mark && about(e.duration_us[0], mark1));
+  test_assert(e.event[1] == hw_infrared_event_space && about(e.duration_us[1], space));
+  test_assert(e.event[2] == hw_infrared_event_mark && about(e.duration_us[2], mark2));
+  test_assert(e.event[3] == hw_infrared_event_timeout);
+
+  // No callback, no events
+  sys_atomic_set(&e.count, 0);
+  test_assert(hw_infrared_set_callback(ir, NULL, NULL));
+  set_mark(true, MARK_US);
+  set_mark(false, TIMEOUT_US + 5000);
+  test_assert(sys_atomic_get(&e.count) == 0);
+  hw_infrared_deinit(ir);
+  rx = hw_gpio_init(0, PIN_RX, hw_gpio_none);
+  test_assert(rx != NULL); // released
+
+  // Both sides: transmitting takes as long as its durations, ending on a
+  // mark or a space, and leaves the LED's pin low
+  hw_gpio_t *tx = hw_gpio_init(0, PIN_TX, hw_gpio_none);
+  test_assert(tx != NULL);
+  ir = hw_infrared_init(rx, tx, NULL);
+  test_assert(ir != NULL);
+  test_assert(hw_infrared_can_receive(ir) && hw_infrared_can_send(ir));
+  test_assert(!hw_gpio_get(tx));
+  test_assert(hw_infrared_transmit(ir, NULL, 0));
+  test_assert(!hw_infrared_transmit(ir, NULL, 1));
+
+  const uint32_t nec[] = {9000, 4500, 560, 560, 560, 1690, 560}; // 17.43 ms
+  uint64_t us = transmit_us(ir, nec, 7);
+  test_assert(us > 17300 && us < 17700);
+  test_assert(!hw_gpio_get(tx));
+  us = transmit_us(ir, nec, 6); // ending on a space, 16.87 ms
+  test_assert(us > 16700 && us < 17100);
+  test_assert(!hw_gpio_get(tx));
+  us = transmit_us(ir, nec, 7); // and from a mark again
+  test_assert(us > 17300 && us < 17700);
+  test_assert(!hw_gpio_get(tx));
+
+  // The pool, once it's full: the pin's still the caller's
+  hw_infrared_t *more[HW_INFRARED_CAPACITY] = {NULL};
+  hw_gpio_t *pins[HW_INFRARED_CAPACITY] = {NULL};
+  for (size_t i = 0; i + 1 < HW_INFRARED_CAPACITY; i++) {
+    pins[i] = hw_gpio_init(0, (uint8_t)(PIN_TX + 1 + i), hw_gpio_none);
+    more[i] = hw_infrared_init(NULL, pins[i], NULL);
+    test_assert(more[i] != NULL);
+  }
+  hw_gpio_t *spare = hw_gpio_init(0, (uint8_t)(PIN_TX + HW_INFRARED_CAPACITY), hw_gpio_none);
+  test_assert(spare != NULL);
+  test_assert(hw_infrared_init(NULL, spare, NULL) == NULL);
+  hw_gpio_deinit(spare);
+  for (size_t i = 0; i + 1 < HW_INFRARED_CAPACITY; i++) {
+    hw_infrared_deinit(more[i]);
+  }
+  hw_infrared_deinit(ir);
+  tx = hw_gpio_init(0, PIN_TX, hw_gpio_none);
+  test_assert(tx != NULL); // released
+  rx = hw_gpio_init(0, PIN_RX, hw_gpio_none);
+  test_assert(rx != NULL);
+  hw_gpio_deinit(tx);
+  hw_gpio_deinit(rx);
+#else
+  // Not here yet: the pin's still the caller's
+  test_assert(hw_infrared_init(rx, NULL, NULL) == NULL);
+  hw_gpio_deinit(rx);
+#endif
+}

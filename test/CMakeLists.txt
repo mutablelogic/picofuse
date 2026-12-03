@@ -731,6 +731,16 @@ if(NOT APPLE)
 	)
 endif()
 
+# hw_infrared_*: one side or both, receiving edges made by a pin's pull,
+# transmitting's timing, the pins released, and the pool - see hw_041/main.c
+picofuse_test(hw_041
+	hw_041/main.c
+	LIBRARIES picofuse-hw
+)
+if(DEFINED PICO_BOARD)
+	target_link_libraries(hw_041 PRIVATE hardware_gpio_headers pico_time_headers)
+endif()
+
 # hw_gpio_count/_init argument validation
 picofuse_test(hw_002
 	hw_002/main.c
