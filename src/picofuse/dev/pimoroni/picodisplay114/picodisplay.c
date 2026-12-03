@@ -1,25 +1,21 @@
 #include <picofuse/dev/pimoroni/picodisplay.h>
 #include <picofuse/sys.h>
+#include "private.h"
 
-// Pimoroni's Pico Display Pack: its ST7789 on SPI0, the backlight and RGB LED
-// on PWM, and its buttons, which pull their pins low, as HID inputs.
+// Pimoroni's Pico Display Packs, 1.14" and 2.8": their ST7789 on SPI0, the
+// backlight and RGB LED on PWM, and their buttons, which pull their pins low,
+// as HID inputs. The 2.8" is in ../picodisplay280.
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
 
 #define PICODISPLAY_SPI 0u
 #define PICODISPLAY_SPI_HZ 62500000u
-#define PICODISPLAY_MISO 4u
-#define PICODISPLAY_LED_R 6u
-#define PICODISPLAY_LED_G 7u
-#define PICODISPLAY_LED_B 8u
 #define PICODISPLAY_DC 16u
 #define PICODISPLAY_CS 17u
 #define PICODISPLAY_SCK 18u
 #define PICODISPLAY_MOSI 19u
 #define PICODISPLAY_BACKLIGHT 20u
-#define PICODISPLAY_WIDTH 135u
-#define PICODISPLAY_HEIGHT 240u
 #define PICODISPLAY_PWM_PERIOD_NS 1000000u // 1 kHz
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -37,6 +33,10 @@ struct dev_picodisplay_t {
   hw_pwm_t *led_pwm[3];
   hw_led_t *led;
 };
+
+// The 1.14": GP4 is MISO, which it doesn't use, as an SPI needed one
+static const _dev_picodisplay_model_t _picodisplay_114 = {
+    .width = 135, .height = 240, .miso = 4, .led = {6, 7, 8}};
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -80,6 +80,11 @@ static void _picodisplay_free(dev_picodisplay_t *pack) {
 // LIFECYCLE
 
 dev_picodisplay_t *dev_picodisplay_init(uint16_t rotation) {
+  return _dev_picodisplay_init(&_picodisplay_114, rotation);
+}
+
+dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
+                                         uint16_t rotation) {
   if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
     return NULL;
   }
@@ -89,11 +94,10 @@ dev_picodisplay_t *dev_picodisplay_init(uint16_t rotation) {
   }
 
   // The backlight and LED first, so they're off while the panel starts
-  static const uint8_t led_pins[3] = {PICODISPLAY_LED_R, PICODISPLAY_LED_G, PICODISPLAY_LED_B};
   bool ok = _picodisplay_pwm(PICODISPLAY_BACKLIGHT, false, &pack->backlight_pin,
                              &pack->backlight_pwm);
   for (int i = 0; ok && i < 3; i++) {
-    ok = _picodisplay_pwm(led_pins[i], true, &pack->led_pin[i], &pack->led_pwm[i]);
+    ok = _picodisplay_pwm(model->led[i], true, &pack->led_pin[i], &pack->led_pwm[i]);
   }
   if (ok) {
     pack->backlight = hw_led_init_pwm(pack->backlight_pwm);
@@ -105,11 +109,13 @@ dev_picodisplay_t *dev_picodisplay_init(uint16_t rotation) {
   if (ok) {
     pack->sck = hw_gpio_init(0, PICODISPLAY_SCK, hw_gpio_spi);
     pack->mosi = hw_gpio_init(0, PICODISPLAY_MOSI, hw_gpio_spi);
-    pack->miso = hw_gpio_init(0, PICODISPLAY_MISO, hw_gpio_spi);
+    if (model->miso != _DEV_PICODISPLAY_NO_MISO) {
+      pack->miso = hw_gpio_init(0, model->miso, hw_gpio_spi);
+    }
     pack->cs = hw_gpio_init(0, PICODISPLAY_CS, hw_gpio_none);
     pack->dc = hw_gpio_init(0, PICODISPLAY_DC, hw_gpio_none);
-    ok = pack->sck != NULL && pack->mosi != NULL && pack->miso != NULL && pack->cs != NULL &&
-         pack->dc != NULL;
+    ok = pack->sck != NULL && pack->mosi != NULL && pack->cs != NULL && pack->dc != NULL &&
+         (pack->miso != NULL || model->miso == _DEV_PICODISPLAY_NO_MISO);
   }
   if (ok) {
     hw_spi_config_t spi_config = {
@@ -120,7 +126,7 @@ dev_picodisplay_t *dev_picodisplay_init(uint16_t rotation) {
   }
   if (ok) {
     dev_st7789_config_t config = {
-        .width = PICODISPLAY_WIDTH, .height = PICODISPLAY_HEIGHT, .rotation = rotation};
+        .width = model->width, .height = model->height, .rotation = rotation};
     pack->st7789 = dev_st7789_init(pack->spi, pack->cs, pack->dc, NULL, &config);
     ok = pack->st7789 != NULL;
   }

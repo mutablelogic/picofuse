@@ -11,6 +11,13 @@
 // until all four are pressed, or for 4 seconds. With nothing attached it
 // still runs. Pico-only.
 
+// The 2.8" pack's test includes this one, with these
+#ifndef PICODISPLAY_INIT
+#define PICODISPLAY_INIT dev_picodisplay_init
+#define PICODISPLAY_LANDSCAPE_W 240
+#define PICODISPLAY_LANDSCAPE_H 135
+#endif
+
 #define RUN_MS 4000
 #define STEP_MS 500
 
@@ -31,7 +38,7 @@ static void _wait(uint32_t ms) {
 }
 
 test_main_hw(0) {
-  test_assert(dev_picodisplay_init(45) == NULL);
+  test_assert(PICODISPLAY_INIT(45) == NULL);
   test_assert(dev_picodisplay_display(NULL) == NULL);
   test_assert(dev_picodisplay_led(NULL) == NULL);
   test_assert(dev_picodisplay_backlight(NULL) == NULL);
@@ -42,14 +49,14 @@ test_main_hw(0) {
   hid_t *hid = hid_init(queue);
   test_assert(hid != NULL);
 
-  dev_picodisplay_t *pack = dev_picodisplay_init(90);
+  dev_picodisplay_t *pack = PICODISPLAY_INIT(90);
   test_assert(pack != NULL);
-  test_assert(dev_picodisplay_init(90) == NULL); // its pins are in use
+  test_assert(PICODISPLAY_INIT(90) == NULL); // its pins are in use
   pix_display_t *display = dev_picodisplay_display(pack);
   test_assert(display != NULL);
   pix_size_t size;
   dev_st7789_size(dev_picodisplay_st7789(pack), &size);
-  test_assert(size.w == 240 && size.h == 135);
+  test_assert(size.w == PICODISPLAY_LANDSCAPE_W && size.h == PICODISPLAY_LANDSCAPE_H);
   pix_display_set_callback(display, _draw, NULL);
   _wait(STEP_MS);
 

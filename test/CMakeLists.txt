@@ -806,6 +806,16 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_picodisplay28_init() on a Pimoroni Pico Display Pack 2.8" - see
+# dev_picodisplay28/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_picodisplay28
+		dev_picodisplay28/main.c
+		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 20
+	)
+endif()
+
 # dev_presto_init() on a Pimoroni Presto - see dev_presto/main.c
 if(PICO_BOARD STREQUAL "pimoroni_presto")
 	picofuse_test(dev_presto
