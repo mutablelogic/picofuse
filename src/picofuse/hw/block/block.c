@@ -75,6 +75,19 @@ void _hw_block_poll(void) {
   }
 }
 
+bool _hw_block_hold(hw_block_t *block) {
+  if (!_hw_block_valid(block)) {
+    return false;
+  }
+  return block->callbacks->hold == NULL || block->callbacks->hold(block, block->userdata);
+}
+
+void _hw_block_release(hw_block_t *block) {
+  if (_hw_block_valid(block) && block->callbacks->release != NULL) {
+    block->callbacks->release(block, block->userdata);
+  }
+}
+
 void *_hw_block_context(const hw_block_t *block) {
   return _hw_block_allocated(block) ? (void *)block->context : NULL;
 }

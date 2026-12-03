@@ -191,6 +191,9 @@ test_main_sys(0) {
   // removed, and refuses characters FAT doesn't allow, or more than 11
   fs_volume_t *volume = fs_volume_format(block, fs_volume_fat, "PICOFUSE");
   test_assert(volume != NULL && fs_volume_type(volume) == fs_volume_fat);
+  // Not mounted, or formatted, twice
+  test_assert(fs_volume_init(block) == NULL);
+  test_assert(fs_volume_format(block, fs_volume_littlefs, NULL) == NULL);
   volume = _again(volume, block, fs_volume_fat);
   _labelled(volume, "PICOFUSE");
   _spacious(volume, SECTORS * SECTOR / 2);

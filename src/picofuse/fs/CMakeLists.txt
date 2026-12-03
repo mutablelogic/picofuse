@@ -1,6 +1,6 @@
 # Volumes, with FAT through FatFs (vendored in third_party/fatfs), and LittleFS
 # (the third_party/littlefs submodule), each with its option
-set(_fs_sources volume.c)
+set(_fs_sources volume.c file.c)
 set(_fs_definitions)
 set(_fs_includes)
 if(PICOFUSE_FATFS)

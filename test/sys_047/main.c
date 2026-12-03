@@ -8,7 +8,7 @@
 static sys_atomic_t _sys_iostream_callback_events;
 
 static void _sys_iostream_callback(sys_iostream_t *stream,
-                                   sys_iostream_event_t events,
+                                   sys_iostream_mode_t events,
                                    void *userdata) {
   (void)stream;
   (void)userdata;

@@ -6,6 +6,9 @@
 // FAT, through FatFs: a volume's one of FatFs's drives, "0:" to "3:", which its
 // disk functions, below, map back to the volume. See ffconf.h.
 
+// Formatted exFAT above this, as SD cards are, and FAT32 or smaller up to it
+#define FS_FATFS_EXFAT_FROM (32ull << 30)
+
 _Static_assert(FS_VOLUME_CAPACITY <= FF_VOLUMES, "FS_VOLUME_CAPACITY is more than FatFs's FF_VOLUMES");
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -14,6 +17,9 @@ _Static_assert(FS_VOLUME_CAPACITY <= FF_VOLUMES, "FS_VOLUME_CAPACITY is more tha
 // Each drive's volume, or NULL: under the module's mutex, as is everything
 // FatFs does
 static fs_volume_t *_fs_fatfs_drive[FF_VOLUMES];
+
+// Paths with their drive, "0:/a/b", for FatFs: two, for a move
+static char _fs_fatfs_paths[2][2 + FS_PATH_MAX + 1];
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -62,6 +68,25 @@ static bool _fs_fatfs_mounted(fs_volume_t *volume) {
   return true;
 }
 
+// A path on the volume's drive, in one of the buffers
+static const char *_fs_fatfs_path(const fs_volume_t *volume, const char *path, size_t buffer) {
+  char *buf = _fs_fatfs_paths[buffer];
+  memcpy(buf, volume->state.fat.path, 2);
+  strcpy(buf + 2, path);
+  return buf;
+}
+
+// A description from FatFs's: its time's local, in 2-second steps, or none
+static void _fs_fatfs_describe(const FILINFO *info, fs_file_t *file) {
+  file->dir = (info->fattrib & AM_DIR) != 0;
+  file->size = file->dir ? 0 : info->fsize > UINT32_MAX ? UINT32_MAX : (uint32_t)info->fsize;
+  if (info->fdate != 0) {
+    _fs_date_local(&file->modified, 1980u + (info->fdate >> 9), (info->fdate >> 5) & 15u,
+                   info->fdate & 31u, info->ftime >> 11, (info->ftime >> 5) & 63u,
+                   (info->ftime & 31u) * 2u);
+  }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // BACKEND
 
@@ -78,8 +103,10 @@ static bool _fs_fatfs_format(fs_volume_t *volume) {
   if (volume->sector < FF_MIN_SS || volume->sector > FF_MAX_SS || !_fs_fatfs_claim(volume)) {
     return false;
   }
-  // Its work area's the volume's scratch, of FF_MAX_SS
-  const MKFS_PARM parm = {.fmt = FM_ANY};
+  // exFAT above 32 GB, chosen here, as FatFs goes by sectors, not bytes; and
+  // its work area's the volume's scratch, of FF_MAX_SS
+  uint64_t bytes = (uint64_t)hw_block_count(volume->block) * volume->sector;
+  const MKFS_PARM parm = {.fmt = bytes > FS_FATFS_EXFAT_FROM ? FM_EXFAT : FM_FAT | FM_FAT32};
   if (f_mkfs(volume->state.fat.path, &parm, volume->scratch, sizeof(volume->scratch)) != FR_OK) {
     _fs_fatfs_release(volume);
     return false;
@@ -131,6 +158,96 @@ static bool _fs_fatfs_space(fs_volume_t *volume, uint64_t *total, uint64_t *free
   return true;
 }
 
+static bool _fs_fatfs_stat(fs_volume_t *volume, const char *path, fs_file_t *file) {
+  FILINFO info;
+  if (f_stat(_fs_fatfs_path(volume, path, 0), &info) != FR_OK) {
+    return false;
+  }
+  _fs_fatfs_describe(&info, file);
+  return true;
+}
+
+static bool _fs_fatfs_mkdir(fs_volume_t *volume, const char *path) {
+  return f_mkdir(_fs_fatfs_path(volume, path, 0)) == FR_OK;
+}
+
+// Not a directory with anything in it
+static bool _fs_fatfs_remove(fs_volume_t *volume, const char *path) {
+  return f_unlink(_fs_fatfs_path(volume, path, 0)) == FR_OK;
+}
+
+// Not onto something that's there
+static bool _fs_fatfs_move(fs_volume_t *volume, const char *path, const char *new_path) {
+  return f_rename(_fs_fatfs_path(volume, path, 0), _fs_fatfs_path(volume, new_path, 1)) == FR_OK;
+}
+
+// Emptied, after it's opened, if it's not made empty; and appended to by each
+// write seeking to its end
+static bool _fs_fatfs_open(fs_file_slot_t *slot, const char *path, sys_iostream_mode_t mode) {
+  FIL *fil = &slot->state.fil;
+  bool create = (mode & sys_iostream_event_create) != 0;
+  bool truncate = (mode & sys_iostream_event_truncate) != 0;
+  BYTE flags = ((mode & sys_iostream_event_read) ? FA_READ : 0) |
+               ((mode & sys_iostream_event_write) ? FA_WRITE : 0) |
+               (create ? (truncate ? FA_CREATE_ALWAYS : FA_OPEN_ALWAYS) : FA_OPEN_EXISTING);
+  if (f_open(fil, _fs_fatfs_path(slot->volume, path, 0), flags) != FR_OK) {
+    return false;
+  }
+  if (f_size(fil) > FS_FILE_SIZE_MAX || (truncate && !create && f_truncate(fil) != FR_OK)) {
+    f_close(fil);
+    return false;
+  }
+  return true;
+}
+
+static void _fs_fatfs_close(fs_file_slot_t *slot) { f_close(&slot->state.fil); }
+
+static size_t _fs_fatfs_read(fs_file_slot_t *slot, void *data, size_t n) {
+  UINT read = 0;
+  f_read(&slot->state.fil, data, (UINT)n, &read);
+  return read;
+}
+
+static size_t _fs_fatfs_write(fs_file_slot_t *slot, const void *data, size_t n) {
+  FIL *fil = &slot->state.fil;
+  UINT written = 0;
+  if ((slot->mode & sys_iostream_event_append) && f_lseek(fil, f_size(fil)) != FR_OK) {
+    return 0;
+  }
+  f_write(fil, data, (UINT)n, &written);
+  return written;
+}
+
+static bool _fs_fatfs_seek(fs_file_slot_t *slot, uint32_t position) {
+  return f_lseek(&slot->state.fil, position) == FR_OK;
+}
+
+static uint32_t _fs_fatfs_tell(fs_file_slot_t *slot) { return (uint32_t)f_tell(&slot->state.fil); }
+
+static uint32_t _fs_fatfs_size(fs_file_slot_t *slot) { return (uint32_t)f_size(&slot->state.fil); }
+
+static bool _fs_fatfs_opendir(fs_file_slot_t *slot) {
+  return f_opendir(&slot->state.fatdir.dir, _fs_fatfs_path(slot->volume, slot->path, 0)) == FR_OK;
+}
+
+static int _fs_fatfs_readdir(fs_file_slot_t *slot, fs_file_t *entry) {
+  FILINFO *info = &slot->state.fatdir.info;
+  while (true) {
+    if (f_readdir(&slot->state.fatdir.dir, info) != FR_OK) {
+      return -1;
+    }
+    if (info->fname[0] == '\0') {
+      return 0;
+    }
+    if (_fs_path_join(slot->path, info->fname, entry->path)) {
+      _fs_fatfs_describe(info, entry);
+      return 1;
+    }
+  }
+}
+
+static void _fs_fatfs_closedir(fs_file_slot_t *slot) { f_closedir(&slot->state.fatdir.dir); }
+
 const fs_volume_backend_t _fs_fatfs_backend = {
     .type = fs_volume_fat,
     .mount = _fs_fatfs_mount,
@@ -139,6 +256,20 @@ const fs_volume_backend_t _fs_fatfs_backend = {
     .label = _fs_fatfs_label,
     .set_label = _fs_fatfs_set_label,
     .space = _fs_fatfs_space,
+    .stat = _fs_fatfs_stat,
+    .mkdir = _fs_fatfs_mkdir,
+    .remove = _fs_fatfs_remove,
+    .move = _fs_fatfs_move,
+    .open = _fs_fatfs_open,
+    .close = _fs_fatfs_close,
+    .read = _fs_fatfs_read,
+    .write = _fs_fatfs_write,
+    .seek = _fs_fatfs_seek,
+    .tell = _fs_fatfs_tell,
+    .size = _fs_fatfs_size,
+    .opendir = _fs_fatfs_opendir,
+    .readdir = _fs_fatfs_readdir,
+    .closedir = _fs_fatfs_closedir,
 };
 
 ///////////////////////////////////////////////////////////////////////////////

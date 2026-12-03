@@ -10,7 +10,6 @@
 
 #define FS_LITTLEFS_BLOCK 4096u         // its blocks, unless the device's are larger
 #define FS_LITTLEFS_BLOCK_MAX 65536u    // the largest it looks for, mounting
-#define FS_LITTLEFS_LABEL 'L'           // the root's attribute with the label
 #define FS_LITTLEFS_MAGIC "littlefs"    // at the start of its first blocks
 #define FS_LITTLEFS_MAGIC_AT 8u         // after a revision and a tag
 
@@ -35,12 +34,7 @@ static int _fs_littlefs_prog(const struct lfs_config *c, lfs_block_t block, lfs_
 static int _fs_littlefs_erase(const struct lfs_config *c, lfs_block_t block) {
   fs_volume_t *volume = c->context;
   size_t per = c->block_size / volume->sector;
-  for (size_t i = 0; i < per; i++) {
-    if (_fs_volume_lost(volume) || !hw_block_erase(volume->block, (size_t)block * per + i)) {
-      return LFS_ERR_IO;
-    }
-  }
-  return LFS_ERR_OK;
+  return _fs_volume_erase(volume, (uint64_t)block * per, per) ? LFS_ERR_OK : LFS_ERR_IO;
 }
 
 static int _fs_littlefs_sync(const struct lfs_config *c) {
@@ -86,6 +80,23 @@ static bool _fs_littlefs_try(fs_volume_t *volume, size_t block_size) {
   _fs_littlefs_configure(volume, block_size, 0);
   _fs_littlefs_t *fs = &volume->state.littlefs;
   return lfs_mount(&fs->lfs, &fs->config) == LFS_ERR_OK;
+}
+
+// When it was modified, from its attribute, if it has one
+static void _fs_littlefs_modified(fs_volume_t *volume, const char *path, fs_file_t *file) {
+  int64_t seconds = 0;
+  if (lfs_getattr(&volume->state.littlefs.lfs, path, FS_LITTLEFS_MODIFIED, &seconds,
+                  sizeof(seconds)) == (lfs_ssize_t)sizeof(seconds) &&
+      seconds != 0) {
+    _fs_date_utc(&file->modified, seconds);
+  }
+}
+
+static void _fs_littlefs_describe(fs_volume_t *volume, const struct lfs_info *info,
+                                  const char *path, fs_file_t *file) {
+  file->dir = info->type == LFS_TYPE_DIR;
+  file->size = file->dir ? 0 : (uint32_t)info->size;
+  _fs_littlefs_modified(volume, path, file);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -176,6 +187,116 @@ static bool _fs_littlefs_space(fs_volume_t *volume, uint64_t *total, uint64_t *f
   return true;
 }
 
+static bool _fs_littlefs_stat(fs_volume_t *volume, const char *path, fs_file_t *file) {
+  struct lfs_info info;
+  if (lfs_stat(&volume->state.littlefs.lfs, path, &info) != LFS_ERR_OK) {
+    return false;
+  }
+  _fs_littlefs_describe(volume, &info, path, file);
+  return true;
+}
+
+// With when it was made, if the clock's set
+static bool _fs_littlefs_mkdir(fs_volume_t *volume, const char *path) {
+  lfs_t *lfs = &volume->state.littlefs.lfs;
+  if (lfs_mkdir(lfs, path) != LFS_ERR_OK) {
+    return false;
+  }
+  int64_t now = _fs_date_now();
+  if (now != 0) {
+    lfs_setattr(lfs, path, FS_LITTLEFS_MODIFIED, &now, sizeof(now));
+  }
+  return true;
+}
+
+// Not a directory with anything in it
+static bool _fs_littlefs_remove(fs_volume_t *volume, const char *path) {
+  return lfs_remove(&volume->state.littlefs.lfs, path) == LFS_ERR_OK;
+}
+
+// Which would replace what's at new_path, so that's checked first
+static bool _fs_littlefs_move(fs_volume_t *volume, const char *path, const char *new_path) {
+  return lfs_rename(&volume->state.littlefs.lfs, path, new_path) == LFS_ERR_OK;
+}
+
+// With its attribute for when it was modified, which is read when it's opened
+// to read, and written as it's closed, if it's been changed: so it's the time
+// it was opened to write
+static bool _fs_littlefs_file_open(fs_file_slot_t *slot, const char *path, sys_iostream_mode_t mode) {
+  lfs_t *lfs = &slot->volume->state.littlefs.lfs;
+  __typeof__(slot->state.lfile) *lfile = &slot->state.lfile;
+  lfile->attr = (struct lfs_attr){
+      .type = FS_LITTLEFS_MODIFIED, .buffer = &lfile->modified, .size = sizeof(lfile->modified)};
+  lfile->config = (struct lfs_file_config){
+      .buffer = lfile->cache, .attrs = &lfile->attr, .attr_count = 1};
+  bool read = (mode & sys_iostream_event_read) != 0, write = (mode & sys_iostream_event_write) != 0;
+  int flags = (read && write ? LFS_O_RDWR : write ? LFS_O_WRONLY : LFS_O_RDONLY) |
+              ((mode & sys_iostream_event_create) ? LFS_O_CREAT : 0) |
+              ((mode & sys_iostream_event_truncate) ? LFS_O_TRUNC : 0) |
+              ((mode & sys_iostream_event_append) ? LFS_O_APPEND : 0);
+  if (lfs_file_opencfg(lfs, &lfile->file, path, flags, &lfile->config) != LFS_ERR_OK) {
+    return false;
+  }
+  if (write) {
+    lfile->modified = _fs_date_now();
+  }
+  return true;
+}
+
+static void _fs_littlefs_file_close(fs_file_slot_t *slot) {
+  lfs_file_close(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file);
+}
+
+static size_t _fs_littlefs_file_read(fs_file_slot_t *slot, void *data, size_t n) {
+  lfs_ssize_t read = lfs_file_read(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file,
+                                   data, (lfs_size_t)n);
+  return read > 0 ? (size_t)read : 0;
+}
+
+static size_t _fs_littlefs_file_write(fs_file_slot_t *slot, const void *data, size_t n) {
+  lfs_ssize_t written = lfs_file_write(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file,
+                                       data, (lfs_size_t)n);
+  return written > 0 ? (size_t)written : 0;
+}
+
+static bool _fs_littlefs_file_seek(fs_file_slot_t *slot, uint32_t position) {
+  return lfs_file_seek(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file,
+                       (lfs_soff_t)position, LFS_SEEK_SET) >= 0;
+}
+
+static uint32_t _fs_littlefs_file_tell(fs_file_slot_t *slot) {
+  lfs_soff_t at = lfs_file_tell(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file);
+  return at > 0 ? (uint32_t)at : 0;
+}
+
+static uint32_t _fs_littlefs_file_size(fs_file_slot_t *slot) {
+  lfs_soff_t size = lfs_file_size(&slot->volume->state.littlefs.lfs, &slot->state.lfile.file);
+  return size > 0 ? (uint32_t)size : 0;
+}
+
+static bool _fs_littlefs_opendir(fs_file_slot_t *slot) {
+  return lfs_dir_open(&slot->volume->state.littlefs.lfs, &slot->state.ldir.dir, slot->path) ==
+         LFS_ERR_OK;
+}
+
+static int _fs_littlefs_readdir(fs_file_slot_t *slot, fs_file_t *entry) {
+  struct lfs_info *info = &slot->state.ldir.info;
+  while (true) {
+    int next = lfs_dir_read(&slot->volume->state.littlefs.lfs, &slot->state.ldir.dir, info);
+    if (next <= 0) {
+      return next < 0 ? -1 : 0;
+    }
+    if (_fs_path_join(slot->path, info->name, entry->path)) {
+      _fs_littlefs_describe(slot->volume, info, entry->path, entry);
+      return 1;
+    }
+  }
+}
+
+static void _fs_littlefs_closedir(fs_file_slot_t *slot) {
+  lfs_dir_close(&slot->volume->state.littlefs.lfs, &slot->state.ldir.dir);
+}
+
 const fs_volume_backend_t _fs_littlefs_backend = {
     .type = fs_volume_littlefs,
     .mount = _fs_littlefs_mount,
@@ -184,4 +305,18 @@ const fs_volume_backend_t _fs_littlefs_backend = {
     .label = _fs_littlefs_label,
     .set_label = _fs_littlefs_set_label,
     .space = _fs_littlefs_space,
+    .stat = _fs_littlefs_stat,
+    .mkdir = _fs_littlefs_mkdir,
+    .remove = _fs_littlefs_remove,
+    .move = _fs_littlefs_move,
+    .open = _fs_littlefs_file_open,
+    .close = _fs_littlefs_file_close,
+    .read = _fs_littlefs_file_read,
+    .write = _fs_littlefs_file_write,
+    .seek = _fs_littlefs_file_seek,
+    .tell = _fs_littlefs_file_tell,
+    .size = _fs_littlefs_file_size,
+    .opendir = _fs_littlefs_opendir,
+    .readdir = _fs_littlefs_readdir,
+    .closedir = _fs_littlefs_closedir,
 };

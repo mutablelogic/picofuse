@@ -67,6 +67,8 @@ static bool _hw_sdcard_erase(hw_block_t *block, void *userdata, size_t index);
 static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, const void *src);
 static void _hw_sdcard_deinit(hw_block_t *block, void *userdata);
 static void _hw_sdcard_poll(hw_block_t *block, void *userdata);
+static bool _hw_sdcard_hold(hw_block_t *block, void *userdata);
+static void _hw_sdcard_release(hw_block_t *block, void *userdata);
 
 static const hw_block_callbacks_t _hw_sdcard_callbacks = {
     .read = _hw_sdcard_read,
@@ -74,6 +76,8 @@ static const hw_block_callbacks_t _hw_sdcard_callbacks = {
     .write = _hw_sdcard_write,
     .deinit = _hw_sdcard_deinit,
     .poll = _hw_sdcard_poll,
+    .hold = _hw_sdcard_hold,
+    .release = _hw_sdcard_release,
 };
 
 // SPI mode 0, sending 0xFF while reading, which keeps the card's data input
@@ -495,6 +499,22 @@ static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
   _hw_sdcard_select(sd, false);
   sys_mutex_deinit(sd->lock);
   sd->lock = NULL;
+}
+
+// Its SPI device, which polling takes before it changes the card: so the card
+// stays the same until it's released, as the device's lock is re-entrant
+static bool _hw_sdcard_hold(hw_block_t *block, void *userdata) {
+  (void)userdata;
+  _hw_sdcard_t *sd = _hw_sdcard_context(block);
+  return sd != NULL && hw_deviceio_lock(sd->deviceio);
+}
+
+static void _hw_sdcard_release(hw_block_t *block, void *userdata) {
+  (void)userdata;
+  _hw_sdcard_t *sd = _hw_sdcard_context(block);
+  if (sd != NULL) {
+    hw_deviceio_unlock(sd->deviceio);
+  }
 }
 
 // From hw_poll(): every HW_SDCARD_POLL_MS, whether a card that's ready still

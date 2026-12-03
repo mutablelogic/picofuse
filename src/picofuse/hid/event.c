@@ -276,7 +276,7 @@ bool hid_event_queue_usb(hid_device_t *device, hw_usb_event_t event_type,
 }
 
 bool hid_event_queue_iostream(hid_device_t *device,
-                              sys_iostream_event_t events) {
+                              sys_iostream_mode_t events) {
   if (device == NULL || events == sys_iostream_event_none) {
     return false;
   }

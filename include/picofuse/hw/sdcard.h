@@ -89,7 +89,8 @@ typedef enum {
  *
  * Called from hw_poll() when a card's inserted and initialised, or removed,
  * and from the read or write which fails, or first succeeds after a failure.
- * It may read and write the card itself.
+ * It may read and write the card itself, but from a read or write, not use a
+ * filesystem volume on it (see fs/volume.h), whose call that is.
  */
 typedef void (*hw_sdcard_callback_t)(hw_block_t *sdcard,
                                      hw_sdcard_status_t status,

@@ -173,10 +173,10 @@ typedef struct {
  * @ingroup HIDEvents
  */
 typedef struct {
-  sys_iostream_event_t events; ///< Readiness event(s) that occurred - see
-                               ///< sys_iostream_event_t; may combine
-                               ///< sys_iostream_event_read and
-                               ///< sys_iostream_event_write.
+  sys_iostream_mode_t events; ///< Readiness event(s) that occurred - see
+                              ///< sys_iostream_mode_t; may combine
+                              ///< sys_iostream_event_read and
+                              ///< sys_iostream_event_write.
   void *userdata;              ///< The device's userdata when the event was
                                ///< queued, as for hid_metric_t.
 } hid_iostream_t;
@@ -321,12 +321,12 @@ bool hid_event_queue_usb(hid_device_t *device, hw_usb_event_t event,
  * queue.
  * @ingroup HIDEvents
  * @param device HID device associated with the event.
- * @param events Readiness event(s) to publish - see sys_iostream_event_t.
+ * @param events Readiness event(s) to publish - see sys_iostream_mode_t.
  * @retval true Event queued successfully.
  * @retval false Queueing failed.
  */
 bool hid_event_queue_iostream(hid_device_t *device,
-                              sys_iostream_event_t events);
+                              sys_iostream_mode_t events);
 
 /**
  * @brief Queue a custom HID event, from a backend outside the HID module.

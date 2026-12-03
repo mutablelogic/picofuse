@@ -22,6 +22,7 @@ picofuse_library(
         init.c
         ../memory/memory.c
         ../block/block.c
+        ../block/arena.c
         ../posix/block.c
         ../sdcard/sdcard.c
         ../deviceio/deviceio.c

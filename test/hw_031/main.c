@@ -14,7 +14,7 @@
 static sys_atomic_t calls;
 static sys_atomic_t seen;
 
-static void on_ready(sys_iostream_t *stream, sys_iostream_event_t events,
+static void on_ready(sys_iostream_t *stream, sys_iostream_mode_t events,
                      void *userdata) {
   (void)stream;
   (void)userdata;
@@ -28,7 +28,7 @@ static sys_atomic_t drains;
 static char drained[16];
 static size_t drained_length = 0;
 
-static void on_drain(sys_iostream_t *stream, sys_iostream_event_t events,
+static void on_drain(sys_iostream_t *stream, sys_iostream_mode_t events,
                      void *userdata) {
   (void)events;
   (void)userdata;

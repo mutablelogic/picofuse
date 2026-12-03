@@ -365,7 +365,7 @@ hid_device_t *hid_register_wifi(hid_t *instance, hw_wifi_t *wifi,
  *
  * Attaches a callback to @p stream via sys_iostream_set_callback() and
  * emits a hid_event_type_iostream event whenever it becomes ready for
- * reading and/or writing (see sys_iostream_event_t) - most usefully, when
+ * reading and/or writing (see sys_iostream_mode_t) - most usefully, when
  * there is data available to read without blocking. Like
  * hid_register_wifi(), sys_iostream_set_callback() replaces whatever
  * callback @p stream already had attached, if any.

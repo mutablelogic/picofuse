@@ -70,6 +70,7 @@ digraph modules {
   HIDKeycodes [label="Keycodes",                 URL="\ref HIDKeycodes"];
   Filesystem  [label="Filesystem",               URL="\ref Filesystem"];
   Volume      [label="Volumes",                  URL="\ref Volume"];
+  File        [label="Files",                    URL="\ref File"];
   Network     [label="Network",                  URL="\ref Network"];
   NTP         [label="NTP",                      URL="\ref NetworkNTP"];
   MQTT        [label="MQTT",                     URL="\ref NetworkMQTT"];
@@ -134,6 +135,7 @@ digraph modules {
   HID -> HIDEvents;
   HID -> HIDKeycodes;
   Filesystem -> Volume;
+  Filesystem -> File;
   Network -> NTP;
   Network -> MQTT;
 }

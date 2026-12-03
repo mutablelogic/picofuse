@@ -1,3 +1,4 @@
+#include "../hw/block/private.h"
 #include "private.h"
 #include <string.h>
 
@@ -36,30 +37,51 @@ bool _fs_volume_lost(const fs_volume_t *volume) {
          hw_block_count(volume->block) == 0;
 }
 
-bool _fs_volume_read(const fs_volume_t *volume, uint64_t index, void *data, size_t count) {
-  uint8_t *bytes = data;
-  for (size_t i = 0; i < count; i++) {
-    if (_fs_volume_lost(volume) ||
-        !hw_block_read(volume->block, (size_t)(index + i), bytes + i * volume->sector)) {
-      return false;
+// What a read, write or erase does to each block
+typedef enum { _fs_volume_reading, _fs_volume_writing, _fs_volume_erasing } _fs_volume_io_t;
+
+// Count blocks from index, all on the device, with it held, so its medium
+// can't change between checking it's not lost and using it
+static bool _fs_volume_io(const fs_volume_t *volume, _fs_volume_io_t io, uint64_t index,
+                          uint8_t *data, size_t count) {
+  hw_block_t *block = volume->block;
+  if (!_hw_block_hold(block)) {
+    return false;
+  }
+  uint64_t blocks = hw_block_count(block);
+  bool ok = !_fs_volume_lost(volume) && index <= blocks && count <= blocks - index;
+  for (size_t i = 0; ok && i < count; i++) {
+    size_t at = (size_t)(index + i); // within the device, so a size_t
+    switch (io) {
+    case _fs_volume_reading:
+      ok = hw_block_read(block, at, data + i * volume->sector);
+      break;
+    case _fs_volume_writing:
+      ok = hw_block_write(block, at, data + i * volume->sector);
+      break;
+    case _fs_volume_erasing:
+      ok = hw_block_erase(block, at);
+      break;
     }
   }
-  return true;
+  _hw_block_release(block);
+  return ok;
+}
+
+bool _fs_volume_read(const fs_volume_t *volume, uint64_t index, void *data, size_t count) {
+  return _fs_volume_io(volume, _fs_volume_reading, index, data, count);
 }
 
 bool _fs_volume_write(fs_volume_t *volume, uint64_t index, const void *data, size_t count) {
-  const uint8_t *bytes = data;
-  for (size_t i = 0; i < count; i++) {
-    if (_fs_volume_lost(volume) ||
-        !hw_block_write(volume->block, (size_t)(index + i), bytes + i * volume->sector)) {
-      return false;
-    }
-  }
-  return true;
+  return _fs_volume_io(volume, _fs_volume_writing, index, (uint8_t *)data, count);
+}
+
+bool _fs_volume_erase(fs_volume_t *volume, uint64_t index, size_t count) {
+  return _fs_volume_io(volume, _fs_volume_erasing, index, NULL, count);
 }
 
 // The module's mutex, held, made by whichever thread gets here first
-static bool _fs_volume_lock(void) {
+bool _fs_volume_lock(void) {
   sys_mutex_t *mutex = __atomic_load_n(&_fs_volume_mutex, __ATOMIC_ACQUIRE);
   if (mutex == NULL) {
     sys_mutex_t *made = sys_mutex_init();
@@ -76,16 +98,21 @@ static bool _fs_volume_lock(void) {
   return sys_mutex_lock(mutex);
 }
 
-static void _fs_volume_unlock(void) { sys_mutex_unlock(_fs_volume_mutex); }
+void _fs_volume_unlock(void) { sys_mutex_unlock(_fs_volume_mutex); }
 
 // A volume from the pool for the device, with the mutex held, not yet mounted:
 // the medium's taken first, so one that's changed while it's mounted is
-// noticed. NULL if there's no medium, its blocks are too large, or the pool's
-// full.
+// noticed. NULL if there's no medium, its blocks are too large, it's mounted
+// already, or the pool's full.
 static fs_volume_t *_fs_volume_alloc(hw_block_t *block, const fs_volume_backend_t *backend) {
   size_t sector = hw_block_size(block);
   if (hw_block_count(block) == 0 || sector == 0 || sector > FS_VOLUME_SECTOR_MAX) {
     return NULL;
+  }
+  for (size_t i = 0; i < FS_VOLUME_CAPACITY; i++) {
+    if (_fs_volume_pool[i].backend != NULL && _fs_volume_pool[i].block == block) {
+      return NULL; // mounted already: each would have its own caches
+    }
   }
   for (size_t i = 0; i < FS_VOLUME_CAPACITY; i++) {
     fs_volume_t *volume = &_fs_volume_pool[i];
@@ -109,7 +136,7 @@ static bool _fs_volume_wipe(fs_volume_t *volume) {
   size_t count = hw_block_count(volume->block);
   size_t blocks = (FS_VOLUME_WIPE_BYTES + volume->sector - 1) / volume->sector;
   for (size_t i = 0; i < blocks && i < count; i++) {
-    if (!hw_block_erase(volume->block, i) || !_fs_volume_write(volume, i, volume->scratch, 1)) {
+    if (!_fs_volume_erase(volume, i, 1) || !_fs_volume_write(volume, i, volume->scratch, 1)) {
       return false;
     }
   }
@@ -117,7 +144,7 @@ static bool _fs_volume_wipe(fs_volume_t *volume) {
 }
 
 // Takes the mutex, unless the volume's invalid, or lost: false then
-static bool _fs_volume_take(fs_volume_t *volume) {
+bool _fs_volume_take(fs_volume_t *volume) {
   if (volume == NULL || !_fs_volume_lock()) {
     return false;
   }
@@ -180,6 +207,7 @@ void fs_volume_deinit(fs_volume_t *volume) {
     return;
   }
   if (volume->backend != NULL) {
+    _fs_file_close_all(volume);
     volume->backend->unmount(volume);
     _fs_volume_free(volume);
   }

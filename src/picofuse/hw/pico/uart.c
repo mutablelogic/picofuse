@@ -458,7 +458,7 @@ bool hw_uart_flush(sys_iostream_t *uart, uint32_t timeout_ms) {
 static void _hw_uart_irq_handler(_hw_uart_ctx_t *ctx) {
   uint32_t status = uart_get_hw(ctx->instance)->mis;
   uint32_t clear_mask = 0;
-  sys_iostream_event_t events = sys_iostream_event_none;
+  sys_iostream_mode_t events = sys_iostream_event_none;
 
   if ((status & (UART_UARTMIS_RXMIS_BITS | UART_UARTMIS_RTMIS_BITS)) != 0) {
     clear_mask |= UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;

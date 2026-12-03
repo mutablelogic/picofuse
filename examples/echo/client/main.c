@@ -21,7 +21,7 @@ static void _on_signal(sys_env_signal_t signal) {
   sys_atomic_set(&g_shutdown, 1);
 }
 
-static void _on_recv(sys_iostream_t *stream, sys_iostream_event_t events,
+static void _on_recv(sys_iostream_t *stream, sys_iostream_mode_t events,
                      void *userdata) {
   (void)userdata;
   if (!(events & sys_iostream_event_read)) {
@@ -34,7 +34,7 @@ static void _on_recv(sys_iostream_t *stream, sys_iostream_event_t events,
   }
 }
 
-static void _on_stdin(sys_iostream_t *stream, sys_iostream_event_t events,
+static void _on_stdin(sys_iostream_t *stream, sys_iostream_mode_t events,
                       void *userdata) {
   sys_iostream_t *conn = (sys_iostream_t *)userdata;
   if (!(events & sys_iostream_event_read)) {

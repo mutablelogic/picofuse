@@ -11,7 +11,7 @@
 // we passed there, not the caller's own userdata (there is none: HID only
 // observes).
 static void _hid_iostream_callback(sys_iostream_t *stream,
-                                   sys_iostream_event_t events,
+                                   sys_iostream_mode_t events,
                                    void *userdata) {
   (void)stream;
   hid_device_t *device = (hid_device_t *)userdata;

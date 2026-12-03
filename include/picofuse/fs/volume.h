@@ -18,6 +18,11 @@
  * (hw_block_generation()), even if it's put back: every call on it then fails,
  * without touching the device, until it's deinitialized, and another volume
  * initialized on the device. Whatever wasn't written to it before is lost.
+ * An SD card's callback (hw_sdcard_set_callback()) mustn't use a volume when
+ * it's called from a read or write which fails, as that's from inside a
+ * call on a volume, which would wait for itself: deinitialize the volume once
+ * the card's removed, which is reported from hw_poll(), or from a thread of
+ * your own.
  *
  * Volumes can be used from any thread: calls on them are made one at a time,
  * across all of them.
@@ -102,7 +107,8 @@ typedef enum {
  * volume.
  * @return The volume, or `NULL` if there's no medium, no filesystem picofuse
  * is built with is on it, its blocks are larger than 512 bytes on a Pico (4 KB
- * on a host), or @ref FS_VOLUME_CAPACITY are mounted.
+ * on a host), a volume's mounted on it already, or @ref FS_VOLUME_CAPACITY
+ * are mounted.
  *
  * FAT is looked for first, then LittleFS. A FAT filesystem which says it's
  * larger than the device isn't mounted, as writing to it would fail part way:
@@ -120,7 +126,8 @@ fs_volume_t *fs_volume_init(hw_block_t *block);
  * @param label Its label, or `NULL` or `""` for none.
  * @return The volume, or `NULL` if the type isn't one picofuse is built with,
  * the label's too long, the device can't be written, or has blocks which are
- * too large, @ref FS_VOLUME_CAPACITY are mounted, or the label can't be set, such as a FAT label with characters FAT doesn't
+ * too large, a volume's mounted on it, @ref FS_VOLUME_CAPACITY are mounted,
+ * or the label can't be set, such as a FAT label with characters FAT doesn't
  * allow, when the device is formatted without one.
  *
  * FAT is FAT12, FAT16 or FAT32 up to 32 GB, as suits its size, and exFAT
