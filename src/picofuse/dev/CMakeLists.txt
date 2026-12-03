@@ -48,6 +48,7 @@ picofuse_library(
         ft6236/ft6236.c
         ft6236/hid.c
         ili9341/ili9341.c
+        it8951/it8951.c
         dbi/dbi.c
         dbi/display.c
         st7789/st7789.c

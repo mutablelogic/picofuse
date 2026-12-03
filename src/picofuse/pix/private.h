@@ -241,7 +241,7 @@ bool _pix_display_due(pix_display_t *display, uint64_t now);
 
 /**
  * @brief Direct-memory pixel get/set, one pair per pix_format_t - see
- * src/picofuse/pix/{rgba32,rgb888,rgb565,mono,xrgb8888}.c. Only ever called by
+ * src/picofuse/pix/{rgba32,rgb888,rgb565,mono,gray4,xrgb8888}.c. Only ever called by
  * bitmap.c's own pix_bitmap_get_pixel()/pix_bitmap_set_pixel(), once
  * @p bitmap is already known in-bounds and `bitmap->ops` has been checked
  * and ruled out - not public API, and not bounds-checked here.
@@ -266,10 +266,14 @@ pix_color_t _pix_bitmap_mono_get_pixel(const pix_bitmap_t *bitmap,
                                        pix_point_t point);
 void _pix_bitmap_mono_set_pixel(pix_bitmap_t *bitmap, pix_point_t point,
                                 pix_color_t color);
+pix_color_t _pix_bitmap_gray4_get_pixel(const pix_bitmap_t *bitmap,
+                                        pix_point_t point);
+void _pix_bitmap_gray4_set_pixel(pix_bitmap_t *bitmap, pix_point_t point,
+                                 pix_color_t color);
 
 /**
  * @brief Direct-memory rect fill, one per pix_format_t - see
- * src/picofuse/pix/{rgba32,rgb888,rgb565,mono,xrgb8888}.c. Only ever called by
+ * src/picofuse/pix/{rgba32,rgb888,rgb565,mono,gray4,xrgb8888}.c. Only ever called by
  * bitmap.c's own pix_bitmap_fill_rect(), once @p origin/@p size are already
  * clipped to @p bitmap's own bounds and `bitmap->ops`/`bitmap->data` have
  * both been checked - not public API, and not bounds-checked here. Free to
@@ -286,3 +290,5 @@ void _pix_bitmap_rgb565_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
                                   pix_size_t size, pix_color_t color);
 void _pix_bitmap_mono_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
                                 pix_size_t size, pix_color_t color);
+void _pix_bitmap_gray4_fill_rect(pix_bitmap_t *bitmap, pix_point_t origin,
+                                 pix_size_t size, pix_color_t color);
