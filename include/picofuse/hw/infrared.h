@@ -81,7 +81,7 @@ typedef enum {
  *
  * Called in an interrupt on a Pico, and on a thread of its own on Linux, so
  * it's short, and doesn't wait. It doesn't set the callback, or deinitialize
- * the handle, which on Linux wait for it.
+ * the handle, which wait for it.
  *
  * @param ir The handle the event occurred on.
  * @param event Which kind of event this is.

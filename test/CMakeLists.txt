@@ -738,7 +738,7 @@ picofuse_test(hw_041
 	LIBRARIES picofuse-hw
 )
 if(DEFINED PICO_BOARD)
-	target_link_libraries(hw_041 PRIVATE hardware_gpio_headers pico_time_headers)
+	target_link_libraries(hw_041 PRIVATE hardware_gpio_headers pico_time_headers hardware_irq_headers hardware_pio_headers)
 endif()
 
 # hw_gpio_count/_init argument validation
