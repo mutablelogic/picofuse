@@ -3,12 +3,12 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// hid_register_gpio_input(): NULL on a platform with no GPIO hardware at
-// all (Darwin's stub backend - hw_gpio_count() reports 0, same guard as
-// test/hw_001), and a full register/handle/userdata/deregister round trip
-// on a platform that does have one, and hid_register_gpio_pullup()/
-// _pulldown()'s modes, inverted or not. Edge delivery itself needs a real
-// driven pin to observe.
+// hid_register_gpio(): NULL on a platform with no GPIO hardware at all
+// (Darwin's stub backend - hw_gpio_count() reports 0, same guard as
+// test/hw_001), and a full register/handle/userdata/deregister round trip on
+// a platform that does have one, with its defaults, and its modes, inverted
+// or not, and a mode which isn't an input's refused. Edge delivery itself
+// needs a real driven pin to observe.
 test_main_hw(0) {
   uint8_t bank = 0;
   uint8_t pin = 0;
@@ -23,16 +23,14 @@ test_main_hw(0) {
   uint8_t count = hw_gpio_count(bank);
   sys_debugf("hid_005", "hw_gpio_count(%u) = %u", bank, count);
   if (count == 0) {
-    test_assert(hid_register_gpio_input(instance, bank, pin, KEYCODE_A,
-                                        NULL) == NULL);
+    test_assert(hid_register_gpio(instance, pin, KEYCODE_A, NULL, NULL) == NULL);
     hid_deinit(instance);
     sys_event_queue_deinit(queue);
     return;
   }
 
-  hid_device_t *device = hid_register_gpio_input(instance, bank, pin,
-                                                 KEYCODE_A,
-                                                 &userdata_sentinel);
+  hid_device_t *device =
+      hid_register_gpio(instance, pin, KEYCODE_A, NULL, &userdata_sentinel);
   test_assert(device != NULL);
 
   const char *name = NULL;
@@ -57,13 +55,22 @@ test_main_hw(0) {
   test_assert(hid_deregister(instance, device));
   test_assert(!hid_device_info(device, NULL, NULL, NULL, NULL));
 
+  // Not with a mode which isn't an input's
+  test_assert(hid_register_gpio(instance, pin, KEYCODE_A,
+                                &(hid_gpio_config_t){.mode = hw_gpio_output}, NULL) == NULL);
+
   // Pulled up or down, either way round, on the same pin in turn
   for (int invert = 0; invert < 2; invert++) {
-    device = hid_register_gpio_pullup(instance, bank, pin, KEYCODE_A, invert, NULL);
+    device = hid_register_gpio(instance, pin, KEYCODE_A,
+                               &(hid_gpio_config_t){.mode = hw_gpio_pullup, .invert = invert,
+                                                    .debounce_ms = HID_GPIO_DEBOUNCE_NONE},
+                               NULL);
     test_assert(device != NULL);
     test_assert(hw_gpio_get_mode((hw_gpio_t *)hid_device_handle(device)) == hw_gpio_pullup);
     test_assert(hid_deregister(instance, device));
-    device = hid_register_gpio_pulldown(instance, bank, pin, KEYCODE_A, invert, NULL);
+    device = hid_register_gpio(instance, pin, KEYCODE_A,
+                               &(hid_gpio_config_t){.mode = hw_gpio_pulldown, .invert = invert},
+                               NULL);
     test_assert(device != NULL);
     test_assert(hw_gpio_get_mode((hw_gpio_t *)hid_device_handle(device)) == hw_gpio_pulldown);
     test_assert(hid_deregister(instance, device));

@@ -30,10 +30,13 @@ struct hid_device_t {
   // tick is skipped - see timer.c's _hid_timer_callback()
   bool timer_pending;
 
-  // GPIO state - see hid_register_gpio_input()/_pullup()/_pulldown() in
-  // gpio.c. When true, a falling edge reports hid_state_on and a rising
-  // edge hid_state_off (for a pull-up-wired, active-low input).
+  // GPIO state - see hid_register_gpio() in gpio.c. When true, a falling
+  // edge reports hid_state_on and a rising edge hid_state_off (for a
+  // pull-up-wired, active-low input).
   bool gpio_invert;
+  // Edges closer than this to the last are ignored, or none are if 0 - see
+  // hid_gpio_config_t
+  uint16_t gpio_debounce_ms;
 
   // The caller's own opaque pointer, from whichever hid_register*()
   // function's `userdata` parameter created this device - always this and
@@ -97,12 +100,12 @@ bool _hid_event_push(hid_event_t *event);
 
 // Defined in gpio.c. Wraps an already-initialized gpio handle as a HID
 // device; `invert` controls whether a rising or falling edge reports
-// hid_state_on (see hid_device_t.gpio_invert). `userdata` is the caller's
-// own opaque pointer (see hid_device_t.userdata) - gpio itself is stored
-// in the new device's context instead (see hid_device_t.context). Used by
-// hid_register_gpio_input()/_pullup()/_pulldown()'s own internal helper
-// and by userbutton.c's hid_register_user_button(), which gets its handle
-// from hw_gpio_init_userbutton() instead of calling hw_gpio_init() itself.
+// hid_state_on (see hid_device_t.gpio_invert), and the config, which may be
+// NULL, its debounce. `userdata` is the caller's own opaque pointer (see
+// hid_device_t.userdata) - gpio itself is stored in the new device's context
+// (see hid_device_t.context). Used by hid_register_gpio() and by
+// userbutton.c's hid_register_user_button(), which gets its handle from
+// hw_gpio_init_userbutton() instead of calling hw_gpio_init() itself.
 hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
                                  uint16_t keycode, bool invert,
-                                 void *userdata);
+                                 const hid_gpio_config_t *config, void *userdata);

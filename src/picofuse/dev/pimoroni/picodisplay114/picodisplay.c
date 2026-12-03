@@ -183,10 +183,11 @@ bool dev_picodisplay_register_hid(dev_picodisplay_t *pack, hid_t *instance, void
       {DEV_PICODISPLAY_BUTTON_Y, KEYCODE_Y},
   };
   hid_device_t *devices[4] = {NULL};
+  hid_gpio_config_t config = {.mode = hw_gpio_pullup, .invert = true};
   for (size_t i = 0; i < 4; i++) {
     // Pressed low, so a falling edge is a press
-    devices[i] = hid_register_gpio_pullup(instance, 0, buttons[i].pin, buttons[i].keycode, true,
-                                          userdata);
+    devices[i] = hid_register_gpio(instance, buttons[i].pin, buttons[i].keycode, &config,
+                                   userdata);
     if (devices[i] == NULL) {
       while (i-- > 0) {
         hid_deregister(instance, devices[i]);

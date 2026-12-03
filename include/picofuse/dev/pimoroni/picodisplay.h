@@ -145,8 +145,8 @@ hw_led_t *dev_picodisplay_led(dev_picodisplay_t *pack);
  *
  * A press reports @ref KEYCODE_A, @ref KEYCODE_B, @ref KEYCODE_X or @ref
  * KEYCODE_Y with `hid_state_on`, and a release the same with `hid_state_off`.
- * Each is its own HID device, as hid_register_gpio_pullup() registers with
- * `invert` set, named "gpio-input", whose id is its pin.
+ * Each is its own HID device, as hid_register_gpio() registers pulled up and
+ * inverted, named "gpio-input", whose id is its pin.
  */
 bool dev_picodisplay_register_hid(dev_picodisplay_t *pack, hid_t *instance, void *userdata);
 
