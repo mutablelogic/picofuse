@@ -88,8 +88,18 @@ typedef struct hw_block_t hw_block_t;
 hw_block_t *hw_block_init_device(const char *path, bool write);
 
 /**
- * @brief Make a block device in memory: a RAM disk.
+ * @defgroup BlockArena Arena
  * @ingroup Block
+ * @brief Block devices in memory, from an arena or the heap.
+ *
+ * A RAM disk, for a filesystem which needn't outlive the program, or for
+ * testing one: its blocks come from an arena (see sys/arena.h), such as
+ * PSRAM's, or the heap.
+ */
+
+/**
+ * @brief Make a block device in memory: a RAM disk.
+ * @ingroup BlockArena
  * @param arena Where its memory comes from, such as sys_mem_psram(), or
  * `NULL` for the heap (sys_malloc()).
  * @param count How many blocks it has.

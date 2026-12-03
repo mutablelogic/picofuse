@@ -2,7 +2,7 @@
  * @file inkypack.h
  * @brief Pimoroni Pico Inky Pack: its e-ink display and three buttons.
  * @defgroup InkyPack Inky Pack
- * @ingroup Display
+ * @ingroup UC8151
  *
  * Pimoroni's Pico Inky Pack on a Pico: a 296x128 UC8151 e-ink panel (see
  * @ref UC8151) on SPI0, and buttons A, B and C, at the pack's own pins:

@@ -41,6 +41,7 @@ digraph modules {
   BlockIO     [label="Block I/O",                URL="\ref Block"];
   Flash       [label="Flash",                    URL="\ref Flash"];
   SDCard      [label="SD Card",                  URL="\ref SDCARD"];
+  BlockArena  [label="Arena",                    URL="\ref BlockArena"];
   HardwareMemory [label="Memory",                URL="\ref Memory"];
   Watchdog    [label="Watchdog",                 URL="\ref Watchdog"];
   USB         [label="USB",                      URL="\ref USB"];
@@ -71,8 +72,11 @@ digraph modules {
   Filesystem  [label="Filesystem",               URL="\ref Filesystem"];
   Volume      [label="Volumes",                  URL="\ref Volume"];
   File        [label="Files",                    URL="\ref File"];
+  FatFs       [label="FatFs"];
+  LittleFS    [label="LittleFS"];
   Network     [label="Network",                  URL="\ref Network"];
   NTP         [label="NTP",                      URL="\ref NetworkNTP"];
+  DNS         [label="DNS",                      URL="\ref NetworkDNS"];
   MQTT        [label="MQTT",                     URL="\ref NetworkMQTT"];
 
   System -> Memory;
@@ -115,18 +119,20 @@ digraph modules {
   DeviceIO -> I2C;
   BlockIO -> Flash;
   BlockIO -> SDCard;
+  BlockIO -> BlockArena;
   Device -> Touch;
   Device -> Sensor;
   Device -> Display;
   Touch -> FT6236;
   Touch -> STMPE610;
+  FT6236 -> Presto;
   Sensor -> BME680;
   Display -> ILI9341;
   Display -> ST7789;
   Display -> DRM;
   Display -> UC8151;
-  Display -> InkyPack;
-  Display -> PicoDisplay;
+  UC8151 -> InkyPack;
+  ST7789 -> PicoDisplay;
   Display -> Presto;
   Display -> SDL;
   Pixels -> PixelDisplay;
@@ -136,7 +142,10 @@ digraph modules {
   HID -> HIDKeycodes;
   Filesystem -> Volume;
   Filesystem -> File;
+  Volume -> FatFs;
+  Volume -> LittleFS;
   Network -> NTP;
+  Network -> DNS;
   Network -> MQTT;
 }
 \enddot

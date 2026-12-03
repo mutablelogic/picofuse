@@ -3,7 +3,7 @@
  * @brief Pimoroni Pico Display Pack: its display, backlight, RGB LED and four
  * buttons.
  * @defgroup PicoDisplay Pico Display Pack
- * @ingroup Display
+ * @ingroup ST7789
  *
  * Pimoroni's Pico Display Pack (1.14") on a Pico: a 135x240 ST7789 panel (see
  * @ref ST7789) on SPI0, its backlight, an RGB LED, and buttons A, B, X and Y,
