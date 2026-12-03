@@ -33,10 +33,10 @@ endif()
 
 # The Presto's ST7701 - only on its own board, as it needs the RP2350B's pins
 # and the SDK's PIO and DMA
-set(_presto_src pimoroni/presto_stub.c)
+set(_presto_src pimoroni/presto/stub.c)
 set(_presto_sdk)
 if(PICO_BOARD STREQUAL "pimoroni_presto")
-    set(_presto_src pimoroni/presto.c st7701/st7701.c)
+    set(_presto_src pimoroni/presto/presto.c st7701/st7701.c)
     set(_presto_sdk LIBRARIES picosdk HEADERS pico_stdlib_headers)
 endif()
 
@@ -52,8 +52,9 @@ picofuse_library(
         dbi/display.c
         st7789/st7789.c
         uc8151/uc8151.c
-        pimoroni/inkypack.c
-        pimoroni/picodisplay.c
+        pimoroni/inkypack/inkypack.c
+        pimoroni/picodisplay114/picodisplay.c
+        pimoroni/picodisplay280/picodisplay28.c
         ${_presto_src}
         stmpe610/stmpe610.c
         stmpe610/hid.c

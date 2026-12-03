@@ -90,7 +90,9 @@ hw_deviceio_t *hw_spi_init_default(uint32_t baud_rate,
  * @param index SPI adapter index to use.
  * @param sck_pin GPIO handle for SCK.
  * @param tx_pin GPIO handle for MOSI.
- * @param rx_pin GPIO handle for MISO.
+ * @param rx_pin GPIO handle for MISO, or `NULL` for a device which is only
+ * written to, such as a display, leaving the pin free: what's read then is
+ * meaningless.
  * @param cs_pin Optional GPIO handle for CS. Pass NULL to leave CS unmanaged.
  * It's asserted for each transfer, or, while the device is locked
  * (hw_deviceio_lock()), from the lock until the unlock.

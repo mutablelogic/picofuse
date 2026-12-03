@@ -638,8 +638,7 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
                            hw_gpio_t *rx_pin, hw_gpio_t *cs_pin,
                            uint32_t baud_rate, const hw_spi_config_t *config) {
   sys_debugf("hw", "spi_init: index=%u baud=%u", index, baud_rate);
-  if (index >= hw_spi_count() || sck_pin == NULL || tx_pin == NULL ||
-      rx_pin == NULL || baud_rate == 0) {
+  if (index >= hw_spi_count() || sck_pin == NULL || tx_pin == NULL || baud_rate == 0) {
     return NULL;
   }
 
@@ -670,7 +669,9 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
   spi_inst_t *instance = spi_get_instance(index);
   hw_gpio_set_mode(sck_pin, hw_gpio_spi);
   hw_gpio_set_mode(tx_pin, hw_gpio_spi);
-  hw_gpio_set_mode(rx_pin, hw_gpio_spi);
+  if (rx_pin != NULL) {
+    hw_gpio_set_mode(rx_pin, hw_gpio_spi);
+  }
   if (cs_pin != NULL) {
     hw_gpio_set_mode(cs_pin, hw_gpio_output);
   }

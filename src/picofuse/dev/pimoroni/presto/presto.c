@@ -1,6 +1,6 @@
-#include "../../hid/private.h"
-#include "../../pix/private.h"
-#include "../st7701/st7701.h"
+#include "../../../hid/private.h"
+#include "../../../pix/private.h"
+#include "../../st7701/st7701.h"
 #include <picofuse/dev/ft6236.h>
 #include <picofuse/dev/pimoroni/presto.h>
 #include <picofuse/sys.h>

@@ -9,7 +9,8 @@
  * optional `/RESET`. It's the same command set as the ILI9341. A panel
  * smaller than the controller's 240x320 memory sits at an offset within it,
  * which differs from one panel to another, so the panels it knows are 240x320,
- * which fills it, and Pimoroni's Pico Display Pack (135x240). Others, such as
+ * which fills it, as on Pimoroni's Pico Display Pack 2.8", and the 1.14"
+ * Pico Display Pack's 135x240. Others, such as
  * 240x240 panels, are refused. Pixels are RGB565.
  *
  * The backlight isn't the controller's, so it's the caller's: on a Pico
