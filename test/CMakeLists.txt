@@ -1343,7 +1343,7 @@ picofuse_test(hid_004
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
-# hid_register_gpio_input(): NULL when there's no GPIO hardware at all, and
+# hid_register_gpio(): NULL when there's no GPIO hardware at all, and
 # a register/userdata-unwrap/deregister round trip when there is. Skips on
 # Darwin (stub GPIO backend), same as hw_001/hw_012.
 if(NOT APPLE)

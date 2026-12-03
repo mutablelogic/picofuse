@@ -4,6 +4,7 @@
  * @ingroup HID
  */
 #pragma once
+#include <picofuse/hw/gpio.h>
 #include <picofuse/hw/wifi.h>
 #include <picofuse/sys.h>
 #include <stdbool.h>
@@ -79,6 +80,31 @@ typedef struct {
                                                         ///< from
                                                         ///< hid_deregister().
 } hid_device_callbacks_t;
+
+/**
+ * @brief A GPIO input's `debounce_ms` for every edge, however close together
+ * (see hid_gpio_config_t).
+ * @ingroup HID
+ */
+#define HID_GPIO_DEBOUNCE_NONE UINT16_MAX
+
+/**
+ * @brief A GPIO input's options, for hid_register_gpio() and
+ * hid_register_user_button(). Zero for each is its default.
+ * @ingroup HID
+ */
+typedef struct {
+  uint8_t bank;         ///< The pin's bank, which is 0 on a Pico
+  hw_gpio_mode_t mode;  ///< @ref hw_gpio_input (or @ref hw_gpio_none, for it),
+                        ///< @ref hw_gpio_pullup or @ref hw_gpio_pulldown
+  bool invert;          ///< `hid_state_on` on a falling edge and `hid_state_off`
+                        ///< on a rising one, as for a button which connects the
+                        ///< pin to ground, rather than the reverse
+  uint16_t debounce_ms; ///< An edge this soon after the last is ignored, as a
+                        ///< button's contacts bounce: 0 for 20ms, or
+                        ///< @ref HID_GPIO_DEBOUNCE_NONE for every edge, as for
+                        ///< a signal from a chip
+} hid_gpio_config_t;
 
 /**
  * @brief Coarse semantic classification of a HID device.
@@ -158,56 +184,20 @@ hid_device_t *hid_register(hid_t *instance, const char *name, uint32_t id,
                            hid_device_callbacks_t callbacks);
 
 /**
- * @brief Register a GPIO pin as HID input.
+ * @brief Register a GPIO pin as HID input: its edges are key events.
  * @ingroup HID
  * @param instance HID instance that owns the GPIO registration.
- * @param bank GPIO bank index.
- * @param pin GPIO pin index.
+ * @param pin GPIO pin index, in the config's bank.
  * @param keycode HID keycode reported for this input.
- * @param userdata Opaque user data retrievable via hid_device_userdata() on
- * the returned device. To reach the backing hw_gpio_t* handle instead
- * (e.g. to call hw_gpio_set_mode() directly), use hid_device_handle().
- * @return Registered HID device descriptor, or NULL on failure.
+ * @param config Its bank, pull, inversion and debounce, or `NULL` for the
+ * defaults.
+ * @param userdata Opaque user data retrievable via hid_device_userdata(). To
+ * reach the backing hw_gpio_t* handle instead, use hid_device_handle().
+ * @return Registered HID device descriptor, or NULL on failure, including a
+ * mode other than an input's.
  */
-hid_device_t *hid_register_gpio_input(hid_t *instance, uint8_t bank,
-                                      uint8_t pin, uint16_t keycode,
-                                      void *userdata);
-
-/**
- * @brief Register a GPIO pin as HID input with pull-up.
- * @ingroup HID
- * @param instance HID instance that owns the GPIO registration.
- * @param bank GPIO bank index.
- * @param pin GPIO pin index.
- * @param keycode HID keycode reported for this input.
- * @param invert `false` to report `hid_state_on` on a rising edge and
- * `hid_state_off` on a falling one, or `true` for the reverse, as for a
- * button which connects the pin to ground, so is pressed low.
- * @param userdata Opaque user data retrievable via hid_device_userdata() -
- * see hid_register_gpio_input()'s own doc.
- * @return Registered HID device descriptor, or NULL on failure.
- */
-hid_device_t *hid_register_gpio_pullup(hid_t *instance, uint8_t bank,
-                                       uint8_t pin, uint16_t keycode,
-                                       bool invert, void *userdata);
-
-/**
- * @brief Register a GPIO pin as HID input with pull-down.
- * @ingroup HID
- * @param instance HID instance that owns the GPIO registration.
- * @param bank GPIO bank index.
- * @param pin GPIO pin index.
- * @param keycode HID keycode reported for this input.
- * @param invert `false` to report `hid_state_on` on a rising edge, as for a
- * button which connects the pin to 3.3V, and `hid_state_off` on a falling
- * one, or `true` for the reverse.
- * @param userdata Opaque user data retrievable via hid_device_userdata() -
- * see hid_register_gpio_input()'s own doc.
- * @return Registered HID device descriptor, or NULL on failure.
- */
-hid_device_t *hid_register_gpio_pulldown(hid_t *instance, uint8_t bank,
-                                         uint8_t pin, uint16_t keycode,
-                                         bool invert, void *userdata);
+hid_device_t *hid_register_gpio(hid_t *instance, uint8_t pin, uint16_t keycode,
+                                const hid_gpio_config_t *config, void *userdata);
 
 /**
  * @brief Register an ADC channel as a polling HID metric source.
@@ -265,16 +255,19 @@ hid_device_t *hid_register_temperature(hid_t *instance,
                                        void *userdata);
 
 /**
- * @brief Register a user button as a HID input source.
+ * @brief Register the board's user button as HID input: pressed is
+ * `hid_state_on`, and released `hid_state_off`.
  * @ingroup HID
- * @param instance HID instance that owns the user-button registration.
+ * @param instance HID instance that owns the registration.
  * @param keycode HID keycode reported for this input.
- * @param userdata Opaque user data retrievable via hid_device_userdata() -
- * see hid_register_gpio_input()'s own doc.
- * @return Registered HID device descriptor, or NULL on failure.
+ * @param config Its debounce, or `NULL` for the default. Its bank, mode and
+ * inversion are the board's.
+ * @param userdata Opaque user data retrievable via hid_device_userdata().
+ * @return Registered HID device descriptor, or NULL on failure, or if the
+ * board has no user button which is a GPIO.
  */
 hid_device_t *hid_register_user_button(hid_t *instance, uint16_t keycode,
-                                       void *userdata);
+                                       const hid_gpio_config_t *config, void *userdata);
 
 /**
  * @brief Register a timer-backed HID source.

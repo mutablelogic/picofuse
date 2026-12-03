@@ -7,14 +7,12 @@
 
 /**
  * @def HID_GPIO_DEBOUNCE_MS
- * @brief Minimum time between accepted edges on the same gpio-backed HID
- * device. A mechanical switch's contacts bounce for a few milliseconds
- * around each physical transition, generating many rapid rising/falling
- * IRQs for what is really a single press or release - well under any real
- * human press/release cadence, so filtering edges this close together
- * loses nothing but bounce. Override at compile time if a specific input
- * needs otherwise, e.g. `-DHID_GPIO_DEBOUNCE_MS=5` for a clean (non-bouncy)
- * logic-level input.
+ * @brief Each gpio-backed HID device's minimum time between accepted edges,
+ * unless its config sets otherwise (see hid_gpio_config_t). A mechanical
+ * switch's contacts bounce for a few milliseconds around each physical
+ * transition, generating many rapid rising/falling IRQs for what is really a
+ * single press or release - well under any real human press/release cadence,
+ * so filtering edges this close together loses nothing but bounce.
  */
 #ifndef HID_GPIO_DEBOUNCE_MS
 #define HID_GPIO_DEBOUNCE_MS 20u
@@ -66,8 +64,8 @@ static void _hid_gpio_callback(hw_gpio_t *gpio, hw_gpio_event_t event, void *use
   _HID_LOCK();
   bool invert = device->gpio_invert;
   uint16_t keycode = device->keycode;
-  bool debounced = device->last_event_ms != 0 &&
-                   (now - device->last_event_ms) < HID_GPIO_DEBOUNCE_MS;
+  bool debounced = device->gpio_debounce_ms != 0 && device->last_event_ms != 0 &&
+                   (now - device->last_event_ms) < device->gpio_debounce_ms;
   if (!debounced) {
     device->last_event_ms = now;
   }
@@ -97,13 +95,16 @@ static bool _hid_gpio_device_deinit(hid_device_t *device, void *userdata) {
   return true;
 }
 
-// Wrap an already-initialized gpio handle as a HID device. Shared tail for
-// _hid_register_gpio_mode() below (which creates the handle itself from
-// bank/pin/mode) and userbutton.c's hid_register_user_button() (which gets
-// an already-initialized handle from hw_gpio_init_userbutton()).
+// Wrap an already-initialized gpio handle as a HID device, for
+// hid_register_gpio() below and userbutton.c's hid_register_user_button(),
+// which gets its handle from hw_gpio_init_userbutton().
 hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
                                  uint16_t keycode, bool invert,
-                                 void *userdata) {
+                                 const hid_gpio_config_t *config, void *userdata) {
+  hid_gpio_config_t defaults = {0};
+  if (config == NULL) {
+    config = &defaults;
+  }
   uint32_t id =
       ((uint32_t)hw_gpio_bank(gpio) << 16) | (uint32_t)hw_gpio_pin(gpio);
   hid_device_t *device = hid_register(instance, _hid_gpio_name, id,
@@ -123,6 +124,9 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   _HID_LOCK();
   device->keycode = keycode;
   device->gpio_invert = invert;
+  device->gpio_debounce_ms = config->debounce_ms == 0                      ? HID_GPIO_DEBOUNCE_MS
+                             : config->debounce_ms == HID_GPIO_DEBOUNCE_NONE ? 0
+                                                                           : config->debounce_ms;
   memcpy(device->context, &gpio, sizeof(gpio));
   _HID_UNLOCK();
 
@@ -133,40 +137,24 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   return device;
 }
 
-// Shared by hid_register_gpio_input()/_pullup()/_pulldown() below.
-static hid_device_t *_hid_register_gpio_mode(hid_t *instance, uint8_t bank,
-                                             uint8_t pin, uint16_t keycode,
-                                             hw_gpio_mode_t mode, bool invert,
-                                             void *userdata) {
-  hw_gpio_t *gpio = hw_gpio_init(bank, pin, mode);
-  if (gpio == NULL) {
-    sys_debugf("hid", "gpio register failed: bank=%u pin=%u mode=%u",
-               (unsigned)bank, (unsigned)pin, (unsigned)mode);
-    return NULL;
-  }
-  return _hid_register_gpio(instance, gpio, keycode, invert, userdata);
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-hid_device_t *hid_register_gpio_input(hid_t *instance, uint8_t bank,
-                                      uint8_t pin, uint16_t keycode,
-                                      void *userdata) {
-  return _hid_register_gpio_mode(instance, bank, pin, keycode, hw_gpio_input,
-                                 false, userdata);
-}
-
-hid_device_t *hid_register_gpio_pullup(hid_t *instance, uint8_t bank,
-                                       uint8_t pin, uint16_t keycode,
-                                       bool invert, void *userdata) {
-  return _hid_register_gpio_mode(instance, bank, pin, keycode, hw_gpio_pullup,
-                                 invert, userdata);
-}
-
-hid_device_t *hid_register_gpio_pulldown(hid_t *instance, uint8_t bank,
-                                         uint8_t pin, uint16_t keycode,
-                                         bool invert, void *userdata) {
-  return _hid_register_gpio_mode(instance, bank, pin, keycode,
-                                 hw_gpio_pulldown, invert, userdata);
+hid_device_t *hid_register_gpio(hid_t *instance, uint8_t pin, uint16_t keycode,
+                                const hid_gpio_config_t *config, void *userdata) {
+  hid_gpio_config_t defaults = {0};
+  if (config == NULL) {
+    config = &defaults;
+  }
+  hw_gpio_mode_t mode = config->mode == hw_gpio_none ? hw_gpio_input : config->mode;
+  if (mode != hw_gpio_input && mode != hw_gpio_pullup && mode != hw_gpio_pulldown) {
+    return NULL;
+  }
+  hw_gpio_t *gpio = hw_gpio_init(config->bank, pin, mode);
+  if (gpio == NULL) {
+    sys_debugf("hid", "gpio register failed: bank=%u pin=%u mode=%u",
+               (unsigned)config->bank, (unsigned)pin, (unsigned)mode);
+    return NULL;
+  }
+  return _hid_register_gpio(instance, gpio, keycode, config->invert, config, userdata);
 }

@@ -19,7 +19,7 @@ test_main_hw(0) {
 
   int userdata_sentinel = 0;
   hid_device_t *device =
-      hid_register_user_button(instance, KEYCODE_ENTER, &userdata_sentinel);
+      hid_register_user_button(instance, KEYCODE_ENTER, NULL, &userdata_sentinel);
   if (device == NULL) {
     // Pico W exposes no GPIO-mappable user button. Other Pico board headers
     // may define PICO_USER_SW_PIN, in which case the lifecycle below runs.

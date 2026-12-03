@@ -10,16 +10,18 @@
 // hw_gpio_set_callback(): a callback for each pin. Everywhere, a NULL pin's
 // refused. On a Pico, with nothing attached to GP2 and GP3, a pin's pulled
 // down and up again, which its edges follow: each pin's callback is called
-// for its own edges, with its own userdata; one which is stopped isn't; one set while
-// the pin's an output is called once it's an input again; and a HID button's
-// presses and releases arrive as its key; and one set on the second core,
-// and stopped on the first, no longer interrupts the second. Elsewhere,
-// setting and stopping one on a pin, if there's GPIO.
+// for its own edges, with its own userdata; one which is stopped isn't; one
+// set while the pin's an output is called once it's an input again; a HID
+// button's presses and releases arrive as its key, those close together only
+// once it's not debounced; and one set on the second core, and stopped on the
+// first, no longer interrupts the second. Elsewhere, setting and stopping one
+// on a pin, if there's GPIO.
 
 #define PIN_A 2 // on a Pico, which doesn't use them
 #define PIN_B 3
 #define PIN_HOST 0 // elsewhere, as hw_001 uses, which a Raspberry Pi doesn't
 #define SETTLE_MS 30 // longer than HID's debounce
+#define QUICK_MS 5   // shorter
 
 typedef struct {
   hw_gpio_t *gpio;
@@ -40,9 +42,29 @@ static void _callback(hw_gpio_t *gpio, hw_gpio_event_t event, void *userdata) {
 
 #if defined(SYSTEM_NAME_PICO)
 // With nothing attached, pulled up it's high, and pulled down, low
-static void _flip(uint8_t pin, bool low) {
+static void _flip_ms(uint8_t pin, bool low, uint32_t ms) {
   gpio_set_pulls(pin, !low, low);
-  sys_sleep_ms(SETTLE_MS);
+  sys_sleep_ms(ms);
+}
+
+static void _flip(uint8_t pin, bool low) {
+  _flip_ms(pin, low, SETTLE_MS);
+}
+
+// The states of a HID button's key events, up to two, in the order they came
+static int _keys(sys_event_queue_t *queue, hid_t *hid, hid_state_t states[2]) {
+  int n = 0;
+  sys_event_t event;
+  while (n < 2 && (event = sys_event_queue_timed_pop(queue, 100)) != NULL) {
+    if (hid_event_owned(hid, event)) {
+      hid_event_t *e = (hid_event_t *)event;
+      if (e->type == hid_event_type_keycode && e->data.keycode.keycode == KEYCODE_A) {
+        states[n++] = e->data.keycode.state;
+      }
+      hid_event_free(e);
+    }
+  }
+  return n;
 }
 
 static void _test_edges(void) {
@@ -130,25 +152,29 @@ static void _test_hid(void) {
   test_assert(queue != NULL);
   hid_t *hid = hid_init(queue);
   test_assert(hid != NULL);
-  test_assert(hid_register_gpio_pullup(hid, 0, PIN_A, KEYCODE_A, true, NULL) != NULL);
+  hid_gpio_config_t config = {.mode = hw_gpio_pullup, .invert = true};
+  hid_device_t *button = hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL);
+  test_assert(button != NULL);
 
   _flip(PIN_A, true);
   _flip(PIN_A, false);
   hid_state_t states[2];
-  int n = 0;
-  sys_event_t event;
-  while (n < 2 && (event = sys_event_queue_timed_pop(queue, 100)) != NULL) {
-    if (hid_event_owned(hid, event)) {
-      hid_event_t *e = (hid_event_t *)event;
-      if (e->type == hid_event_type_keycode && e->data.keycode.keycode == KEYCODE_A) {
-        states[n++] = e->data.keycode.state;
-      }
-      hid_event_free(e);
-    }
-  }
-  test_assert(n == 2);
+  test_assert(_keys(queue, hid, states) == 2);
   test_assert((states[0] & hid_state_on) != 0);
   test_assert((states[1] & hid_state_on) == 0);
+
+  // Pressed and released quickly, which is only a press while it's debounced, and
+  // both when it isn't
+  _flip_ms(PIN_A, true, QUICK_MS);
+  _flip(PIN_A, false);
+  test_assert(_keys(queue, hid, states) == 1 && (states[0] & hid_state_on) != 0);
+  test_assert(hid_deregister(hid, button));
+  config.debounce_ms = HID_GPIO_DEBOUNCE_NONE;
+  test_assert(hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL) != NULL);
+  _flip_ms(PIN_A, true, QUICK_MS);
+  _flip(PIN_A, false);
+  test_assert(_keys(queue, hid, states) == 2);
+  test_assert((states[0] & hid_state_on) != 0 && (states[1] & hid_state_on) == 0);
 
   hid_deinit(hid);
   sys_event_queue_deinit(queue);
