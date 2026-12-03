@@ -5,9 +5,11 @@
 #include <test/test.h>
 
 // dev_uc8151_display() on a Pimoroni Pico Inky Pack: a border, a checkerboard
-// on the left, stripes on the right and a cross between, refreshed once, which
-// can be looked at, and which stays. With nothing attached BUSY's pulled up, so
-// it still runs, and only the refresh's timing differs. Pico-only.
+// on the left, stripes on the right and a cross between, refreshed once at the
+// default speed. Then at each faster speed, rotated, a block refreshed in full
+// and moved with partial refreshes, the last of which stays. With nothing
+// attached BUSY's pulled up, so it still runs, and only the refreshes' timing
+// differs. Pico-only.
 
 #define CHECK 16
 
@@ -50,6 +52,43 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
                        PIX_COLOR_BLACK);
 }
 
+// A block, which moves a step each redraw, on white
+static int _step = 0;
+
+static void _draw_block(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
+  (void)display;
+  (void)userdata;
+  _draws++;
+  pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, bitmap->size, PIX_COLOR_WHITE);
+  pix_bitmap_fill_rect(bitmap, (pix_point_t){.x = (int16_t)(16 + _step * 48), .y = 44},
+                       (pix_size_t){.w = 40, .h = 40}, PIX_COLOR_BLACK);
+}
+
+// A redraw, of the whole panel or the strip the block moves along, and its
+// refresh waited for, and how long it took, and a poll after it, so it's
+// ready again
+static uint32_t _refresh(pix_display_t *display, dev_uc8151_t *uc8151, bool all) {
+  int draws = _draws;
+  uint64_t start = sys_timestamp_ms();
+  if (all) {
+    pix_display_invalidate_all(display);
+  } else {
+    pix_display_invalidate(display, (pix_point_t){.y = 44},
+                           (pix_size_t){.w = DEV_UC8151_WIDTH, .h = 40});
+  }
+  while (_draws == draws && sys_timestamp_ms() - start < 1000) {
+    pix_poll();
+  }
+  test_assert(_draws == draws + 1);
+  while (dev_uc8151_busy(uc8151) && sys_timestamp_ms() - start < 10000) {
+    sys_sleep_ms(5);
+  }
+  uint32_t ms = (uint32_t)(sys_timestamp_ms() - start);
+  test_assert(!dev_uc8151_busy(uc8151));
+  pix_poll();
+  return ms;
+}
+
 test_main_hw(0) {
   test_assert(dev_uc8151_display(NULL) == NULL);
   test_assert(dev_uc8151_init(NULL, NULL, NULL, NULL, NULL) == NULL);
@@ -73,6 +112,7 @@ test_main_hw(0) {
   test_assert(dev_uc8151_init(spi, dc, rst, busy, &(dev_uc8151_config_t){.rotation = 90}) ==
               NULL);
   test_assert(dev_uc8151_init(spi, NULL, rst, busy, NULL) == NULL);
+  test_assert(dev_uc8151_init(spi, dc, rst, busy, &(dev_uc8151_config_t){.speed = 4}) == NULL);
   uint64_t start = sys_timestamp_ms();
   dev_uc8151_t *uc8151 = dev_uc8151_init(spi, dc, rst, busy, NULL);
   test_assert(uc8151 != NULL);
@@ -107,9 +147,31 @@ test_main_hw(0) {
     sys_sleep_ms(10);
   }
   test_assert(!dev_uc8151_busy(uc8151) && _draws == (redrawn ? 2 : 1));
-
   pix_display_deinit(display);
   dev_uc8151_deinit(uc8151);
+
+  // Each faster speed, rotated: a full refresh, and then partial ones as the
+  // block moves, which on the panel is from right to left
+  static const char *speeds[] = {"default", "medium", "fast", "turbo"};
+  for (dev_uc8151_speed_t speed = dev_uc8151_speed_medium; speed <= dev_uc8151_speed_turbo;
+       speed++) {
+    uc8151 = dev_uc8151_init(spi, dc, rst, busy,
+                             &(dev_uc8151_config_t){.rotation = 180, .speed = speed, .partial = 2});
+    test_assert(uc8151 != NULL);
+    display = dev_uc8151_display(uc8151);
+    test_assert(display != NULL);
+    pix_display_set_callback(display, _draw_block, NULL);
+    _step = 0;
+    uint32_t full = _refresh(display, uc8151, true);
+    _step = 1;
+    uint32_t partial1 = _refresh(display, uc8151, false);
+    _step = 2;
+    uint32_t partial2 = _refresh(display, uc8151, false);
+    sys_printf("[dev_uc8151] %s: full refresh in %ums, partial in %ums and %ums\n", speeds[speed],
+               (unsigned)full, (unsigned)partial1, (unsigned)partial2);
+    pix_display_deinit(display);
+    dev_uc8151_deinit(uc8151);
+  }
   hw_deviceio_deinit(spi);
   hw_gpio_deinit(busy);
   hw_gpio_deinit(rst);

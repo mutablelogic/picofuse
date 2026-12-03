@@ -7,11 +7,14 @@
  * Driver for 296x128 black and white e-ink panels with a UC8151 controller,
  * such as Pimoroni's Pico Inky Pack, over SPI: `SCL`, `SDA` and `/CS`, which
  * are the SPI device's, `/DC` (data/command), `/RESET`, and `BUSY`, which is
- * low while the panel is busy. A refresh takes about four and a half seconds, with the
- * controller's own waveforms, and the panel keeps its picture without power.
+ * low while the panel is busy. The panel keeps its picture without power. A
+ * refresh takes about four and a half seconds with the controller's own
+ * waveforms, and less with faster ones, which leave a little more of what was
+ * there. A partial refresh changes only the part of the panel which was
+ * redrawn.
  *
- * Its start-up and refresh follow Pimoroni's UC8151 driver (pimoroni-pico,
- * drivers/uc8151, MIT licence).
+ * Its start-up, waveforms and refreshes follow Pimoroni's UC8151 driver
+ * (pimoroni-pico, drivers/uc8151, MIT licence).
  *
  * @code
  * // Pimoroni Pico Inky Pack: SCK GP18, MOSI GP19, CS GP17, /DC GP20, /RESET
@@ -48,11 +51,28 @@
 typedef struct dev_uc8151_t dev_uc8151_t;
 
 /**
- * @brief UC8151 options.
+ * @brief How fast a UC8151 refreshes: faster leaves a little more of what was
+ * there.
+ * @ingroup UC8151
+ */
+typedef enum {
+  dev_uc8151_speed_default = 0, ///< the controller's own waveforms, about 4.5s
+  dev_uc8151_speed_medium,      ///< about 2s
+  dev_uc8151_speed_fast,        ///< about 0.8s
+  dev_uc8151_speed_turbo,       ///< about 0.25s
+} dev_uc8151_speed_t;
+
+/**
+ * @brief UC8151 options. Zero for each is its default.
  * @ingroup UC8151
  */
 typedef struct {
-  uint16_t rotation; ///< 0, the default, or 180 degrees
+  uint16_t rotation;        ///< 0, the default, or 180 degrees
+  dev_uc8151_speed_t speed; ///< how fast it refreshes
+  uint8_t partial;          ///< partial refreshes between full ones: 0 for none,
+                            ///< so every refresh is full. The first is always
+                            ///< full. A partial one refreshes the columns which
+                            ///< were redrawn, and the rows round them, in eights.
 } dev_uc8151_config_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -70,9 +90,10 @@ typedef struct {
  * @param dc_pin GPIO handle for `/DC`. Required.
  * @param rst_pin GPIO handle for `/RESET`, or `NULL` if it's reset already.
  * @param busy_pin GPIO handle for `BUSY`, which is pulled up. Required.
- * @param config Its rotation, or `NULL` for none.
- * @return UC8151 handle, or `NULL` on failure, including a rotation other than 0
- * or 180, or a panel which stays busy.
+ * @param config Its rotation, speed and partial refreshes, or `NULL` for the
+ * defaults.
+ * @return UC8151 handle, or `NULL` on failure, including a speed which isn't
+ * one, a rotation other than 0 or 180, or a panel which stays busy.
  */
 dev_uc8151_t *dev_uc8151_init(hw_deviceio_t *device, hw_gpio_t *dc_pin, hw_gpio_t *rst_pin,
                               hw_gpio_t *busy_pin, const dev_uc8151_config_t *config);
@@ -112,9 +133,9 @@ bool dev_uc8151_busy(const dev_uc8151_t *uc8151);
  * @return A 296x128 display, @ref PIX_FMT_MONO, or `NULL`.
  *
  * The display is drawn into a bitmap in ordinary memory, which keeps what's
- * drawn, and each redraw sends the whole bitmap and refreshes the panel, which
- * takes about four and a half seconds. It's ready to be redrawn once the panel
- * isn't busy, and only redrawn when it's changed (see pix_display_invalidate()),
+ * drawn, and each redraw sends the whole bitmap and refreshes the panel, or
+ * for a partial refresh what was redrawn, at its config's speed. It's ready to
+ * be redrawn once the panel isn't busy, and only redrawn when it's changed (see pix_display_invalidate()),
  * so it's best changed all at once.
  */
 pix_display_t *dev_uc8151_display(dev_uc8151_t *uc8151);
