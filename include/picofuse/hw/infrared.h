@@ -76,7 +76,8 @@ typedef enum {
  * @brief Infrared receive callback.
  * @ingroup Infrared
  *
- * Called in an interrupt on a Pico, so it's short, and doesn't wait.
+ * Called in an interrupt on a Pico, so it's short, and doesn't wait. It
+ * doesn't set the callback, or deinitialize the handle, which wait for it.
  *
  * @param ir The handle the event occurred on.
  * @param event Which kind of event this is.

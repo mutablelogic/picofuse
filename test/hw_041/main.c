@@ -12,6 +12,8 @@
 
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/gpio.h>
+#include <hardware/irq.h>
+#include <hardware/pio.h>
 #include <hardware/structs/timer.h>
 #include <pico/time.h>
 #define PIN_RX 2
@@ -20,6 +22,18 @@
 #define SPACE_US 3000
 #define TIMEOUT_US 20000
 #define SLACK_US 100 // between a pull's switched, and the CPU's timing of it
+
+// Whether any PIO's second interrupt, which receivers use, has a handler
+static bool pio_irq_handled(void) {
+  for (uint i = 0; i < NUM_PIOS; i++) {
+    if (irq_has_handler((uint)pio_get_irq_num(pio_get_instance(i), 1))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void someone_elses(void) {}
 #else
 #define PIN_RX 0
 #endif
@@ -93,10 +107,12 @@ test_main_hw(0) {
 
   // A receiver: its pin pulled up, and a mark, then a timeout
   hw_infrared_config_t config = {.timeout_us = TIMEOUT_US};
+  test_assert(!pio_irq_handled());
   hw_infrared_t *ir = hw_infrared_init(rx, NULL, &config);
   test_assert(ir != NULL);
   test_assert(hw_infrared_can_receive(ir) && !hw_infrared_can_send(ir));
   test_assert(hw_gpio_get_mode(rx) == hw_gpio_pullup);
+  test_assert(pio_irq_handled());
   test_assert(!hw_infrared_transmit(ir, (const uint32_t[]){100}, 1));
 
   events_t e = {0};
@@ -127,8 +143,24 @@ test_main_hw(0) {
   set_mark(false, TIMEOUT_US + 5000);
   test_assert(sys_atomic_get(&e.count) == 0);
   hw_infrared_deinit(ir);
+  test_assert(!pio_irq_handled()); // the interrupt's free for others again
   rx = hw_gpio_init(0, PIN_RX, hw_gpio_none);
   test_assert(rx != NULL); // released
+
+  // When the interrupt's someone else's alone, it's refused, before either
+  // pin's touched
+  hw_gpio_t *led = hw_gpio_init(0, PIN_TX, hw_gpio_input);
+  test_assert(led != NULL);
+  hw_gpio_set_mode(rx, hw_gpio_pulldown);
+  for (uint i = 0; i < NUM_PIOS; i++) {
+    irq_set_exclusive_handler((uint)pio_get_irq_num(pio_get_instance(i), 1), someone_elses);
+  }
+  test_assert(hw_infrared_init(rx, led, NULL) == NULL);
+  test_assert(hw_gpio_get_mode(rx) == hw_gpio_pulldown && hw_gpio_get_mode(led) == hw_gpio_input);
+  for (uint i = 0; i < NUM_PIOS; i++) {
+    irq_remove_handler((uint)pio_get_irq_num(pio_get_instance(i), 1), someone_elses);
+  }
+  hw_gpio_deinit(led);
 
   // Both sides: transmitting takes as long as its durations, ending on a
   // mark or a space, and leaves the LED's pin low
