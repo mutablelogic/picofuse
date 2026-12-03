@@ -309,12 +309,17 @@ static void *_hw_deviceio_worker(void *arg) {
   return NULL;
 }
 
-// Starts one, on a thread of its own, unless a blocking call, or another, is
-// running
+// Starts one, on a thread of its own, once a blocking call which is running
+// finishes, so a chain isn't broken by one coming between its transfers.
+// Another in the background can't be running: it's refused before this, until
+// its callback's called.
 static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx,
                                     size_t rx) {
   _HW_DEVICEIO_LOCK();
-  if (device->busy || device->closing) {
+  while (device->busy && !device->closing) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  if (device->closing) {
     _HW_DEVICEIO_UNLOCK();
     return false;
   }

@@ -92,7 +92,7 @@ static void *_intruder(void *arg) {
 
 static uint8_t _links[3][2] = {{'1', 5}, {'2', 5}, {'3', 5}};
 static volatile int _link = 0;
-static volatile bool _chained = false;
+static bool _chained = false; // set by a callback, so atomic
 
 static void _next(hw_deviceio_t *device, size_t transferred, void *userdata) {
   (void)userdata;
@@ -102,18 +102,18 @@ static void _next(hw_deviceio_t *device, size_t transferred, void *userdata) {
   } else {
     test_assert(!hw_deviceio_lock(device)); // it can't wait for itself
     hw_deviceio_unlock(device);             // or let go of it
-    _chained = true;
+    __atomic_store_n(&_chained, true, __ATOMIC_RELEASE);
   }
 }
 
 // A callback which takes a while to return
-static volatile bool _returned = false;
+static bool _returned = false; // set by a callback, so atomic
 static void _slow(hw_deviceio_t *device, size_t transferred, void *userdata) {
   (void)device;
   (void)transferred;
   (void)userdata;
   sys_sleep_ms(30);
-  _returned = true;
+  __atomic_store_n(&_returned, true, __ATOMIC_RELEASE);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -161,7 +161,7 @@ test_main_sys(0) {
   test_assert(hw_deviceio_lock(_device));
   test_assert(hw_deviceio_xfr_async(_device, _links[0], 2, 0, _next, NULL));
   test_assert(pthread_create(&thread, NULL, _other, NULL) == 0);
-  while (!_chained) {
+  while (!__atomic_load_n(&_chained, __ATOMIC_ACQUIRE)) {
     sys_sleep_ms(1);
   }
   sys_sleep_ms(20);
@@ -175,12 +175,12 @@ test_main_sys(0) {
   // even the same thread waits
   _clear();
   _link = 0;
-  _chained = false;
+  __atomic_store_n(&_chained, false, __ATOMIC_RELAXED);
   test_assert(hw_deviceio_lock(_device));
   test_assert(hw_deviceio_xfr_async(_device, _links[0], 2, 0, _next, NULL));
   hw_deviceio_unlock(_device);
   test_assert(hw_deviceio_lock(_device));
-  test_assert(_chained);
+  test_assert(__atomic_load_n(&_chained, __ATOMIC_ACQUIRE));
   test_assert(_send(_device, 'A', 0) == 2);
   hw_deviceio_unlock(_device);
   test_assert(_logged_as("123A"));
@@ -191,7 +191,7 @@ test_main_sys(0) {
   test_assert(hw_deviceio_xfr_async(_device, _bg, 2, 0, _slow, NULL));
   sys_sleep_ms(5); // sent, and in its callback
   test_assert(hw_deviceio_lock(_device));
-  test_assert(_returned);
+  test_assert(__atomic_load_n(&_returned, __ATOMIC_ACQUIRE));
   hw_deviceio_unlock(_device);
   sys_printf("[hw_039] locking waits for a callback\n");
 

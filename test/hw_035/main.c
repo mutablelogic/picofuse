@@ -296,6 +296,16 @@ static void _ignore(hw_deviceio_t *device, size_t transferred, void *userdata) {
   (void)transferred;
   (void)userdata;
 }
+// Another thread's read
+static hw_block_t *_reader_card;
+static bool _reader_ok = false;
+static void *_reader(void *arg) {
+  (void)arg;
+  static uint8_t block[BLOCK];
+  _reader_ok = hw_block_read(_reader_card, 1, block);
+  return NULL;
+}
+
 static void *_try_async(void *arg) {
   static uint8_t byte = 0xFF;
   _async = hw_deviceio_xfr_async(arg, &byte, 1, 0, _ignore, NULL);
@@ -378,6 +388,22 @@ test_main_sys(0) {
   hw_deviceio_unlock(device);
   hw_block_deinit(card);
   sys_printf("[hw_035] a failed application command, while it's held\n");
+
+  // Held by a thread which reads, while another's waiting to: the device's
+  // taken before the card, so neither waits for the other
+  _insert(true, true, false);
+  card = hw_sdcard_init(device, NULL);
+  test_assert(card != NULL && (hw_sdcard_status(card) & hw_sdcard_ready));
+  test_assert(hw_deviceio_lock(device));
+  _reader_card = card;
+  test_assert(pthread_create(&thread, NULL, _reader, NULL) == 0);
+  sys_sleep_ms(20); // waiting for the device
+  test_assert(hw_block_read(card, 2, block));
+  hw_deviceio_unlock(device);
+  pthread_join(thread, NULL);
+  test_assert(_reader_ok);
+  hw_block_deinit(card);
+  sys_printf("[hw_035] read while it's held, and another thread waits\n");
 
   // SDSC, version 1: addressed by byte
   _insert(true, false, true);

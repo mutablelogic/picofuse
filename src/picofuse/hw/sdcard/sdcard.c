@@ -405,10 +405,29 @@ static void _hw_sdcard_notify(const hw_block_t *block, const _hw_sdcard_change_t
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - BLOCK DEVICE
 
+// Takes the card for a read or write: the SPI device first, then the card's
+// mutex, always in that order, so a thread which holds the device already
+// (hw_deviceio_lock()) can use the card while another waits for it
+static bool _hw_sdcard_take(_hw_sdcard_t *sd) {
+  if (sd == NULL || !hw_deviceio_lock(sd->deviceio)) {
+    return false;
+  }
+  if (!sys_mutex_lock(sd->lock)) {
+    hw_deviceio_unlock(sd->deviceio);
+    return false;
+  }
+  return true;
+}
+
+static void _hw_sdcard_give(_hw_sdcard_t *sd) {
+  sys_mutex_unlock(sd->lock);
+  hw_deviceio_unlock(sd->deviceio);
+}
+
 static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t index, void *dst) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
-  if (sd == NULL || !sys_mutex_lock(sd->lock)) {
+  if (!_hw_sdcard_take(sd)) {
     return false;
   }
   const hw_block_t *card = block;
@@ -423,7 +442,7 @@ static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t inde
     _hw_sdcard_end(sd);
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, tried, ok);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(card, &change);
   return ok;
 }
@@ -431,7 +450,7 @@ static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t inde
 static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, const void *src) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
-  if (sd == NULL || !sys_mutex_lock(sd->lock)) {
+  if (!_hw_sdcard_take(sd)) {
     return false;
   }
   uint8_t before = sd->status;
@@ -456,7 +475,7 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
     }
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, tried, ok);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(block, &change);
   return ok;
 }
@@ -479,20 +498,25 @@ static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
 
 // From hw_poll(): every HW_SDCARD_POLL_MS, whether a card that's ready still
 // answers, and otherwise whether one's been inserted. A card that's being
-// read or written is left to that.
+// read or written is left to that. The SPI device's taken before the card's
+// mutex, as by reads and writes.
 static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
   sys_mutex_t *lock = sd != NULL ? __atomic_load_n(&sd->lock, __ATOMIC_ACQUIRE) : NULL;
-  if (lock == NULL || !sys_mutex_trylock(lock)) {
-    return; // not initialised yet, or in use, which shows the card's there
+  if (lock == NULL) {
+    return; // not initialised yet
   }
   uint32_t now = (uint32_t)sys_timestamp_ms();
-  if (now - sd->polled_ms < HW_SDCARD_POLL_MS) {
-    sys_mutex_unlock(lock);
+  if (now - __atomic_load_n(&sd->polled_ms, __ATOMIC_RELAXED) < HW_SDCARD_POLL_MS ||
+      !hw_deviceio_lock(sd->deviceio)) {
     return;
   }
-  sd->polled_ms = now;
+  if (!sys_mutex_trylock(lock)) {
+    hw_deviceio_unlock(sd->deviceio);
+    return; // in use, which shows the card's there
+  }
+  __atomic_store_n(&sd->polled_ms, now, __ATOMIC_RELAXED);
   uint8_t before = sd->status;
   if (!_hw_sdcard_ready(sd)) {
     _hw_sdcard_insert(block, sd);
@@ -504,7 +528,7 @@ static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
     sd->status = hw_sdcard_removed;
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, false, true);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(block, &change);
 }
 

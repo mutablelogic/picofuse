@@ -36,7 +36,9 @@ static bool _dev_dbi_send(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, siz
 // The device's held from a command to its arguments, so no one else's
 // transfers come between them, with /DC set for the wrong one
 bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t argc) {
-  hw_deviceio_lock(dbi->device);
+  if (!hw_deviceio_lock(dbi->device)) {
+    return false; // in an interrupt, or a callback: the pins are someone else's
+  }
   _dev_dbi_select(dbi, true);
   bool ok = _dev_dbi_send(dbi, cmd, args, argc);
   _dev_dbi_select(dbi, false);
@@ -56,7 +58,9 @@ bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, ui
   uint16_t y0 = (uint16_t)(y + dbi->y_offset), y1 = (uint16_t)(y0 + h - 1);
   uint8_t xa[4] = {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1};
   uint8_t ya[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
-  hw_deviceio_lock(dbi->device); // until _dev_dbi_end()
+  if (!hw_deviceio_lock(dbi->device)) { // until _dev_dbi_end()
+    return false;
+  }
   bool ok = _dev_dbi_command(dbi, DEV_DBI_CASET, xa, sizeof(xa)) &&
             _dev_dbi_command(dbi, DEV_DBI_RASET, ya, sizeof(ya));
   _dev_dbi_select(dbi, true);

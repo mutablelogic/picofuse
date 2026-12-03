@@ -195,7 +195,8 @@ typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred
  *
  * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. On
  * Linux and a Mac, any device does, on a thread of its own which makes the
- * blocking transfer, when the callback is called from that thread. The bus is
+ * blocking transfer, when the callback is called from that thread; it starts
+ * once a blocking call that's running finishes, so one can't break a chain. The bus is
  * the device's until it's finished: the device's other methods wait for it, as
  * does hw_deviceio_deinit().
  */
