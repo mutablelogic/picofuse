@@ -133,6 +133,7 @@ static const pix_display_ops_t _dev_presto_ops = {
 // Whether it's started, as there's one, and the system clock isn't changed for
 // a second
 static bool _dev_presto_started = false;
+static dev_presto_t _dev_presto; // the one, while it's started
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -245,7 +246,6 @@ static void _dev_presto_free(dev_presto_t *presto) {
   hw_gpio_deinit(presto->backlight_pin);
   pix_display_deinit(presto->display);
   _dev_st7701_deinit(presto->st7701);
-  sys_free(presto);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -274,11 +274,8 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
     _dev_presto_clock(previous_hz);
     return NULL;
   }
-  dev_presto_t *presto = sys_calloc(1, sizeof(dev_presto_t));
-  if (presto == NULL) {
-    _dev_presto_clock(previous_hz);
-    return NULL;
-  }
+  dev_presto_t *presto = &_dev_presto; // the one, while it's started
+  *presto = (dev_presto_t){0};
   presto->size = size;
   presto->rotation = config->rotation;
 

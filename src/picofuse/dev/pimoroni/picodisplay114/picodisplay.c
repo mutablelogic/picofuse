@@ -39,6 +39,11 @@ struct dev_picodisplay_t {
 static const _dev_picodisplay_model_t _picodisplay_114 = {
     .width = 135, .height = 240, .miso = 4, .led = {6, 7, 8}};
 
+// The one pack, of either size, which a board can only have one of, and
+// whether it's in use
+static dev_picodisplay_t _picodisplay;
+static sys_atomic_t _picodisplay_used = {0};
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -74,7 +79,7 @@ static void _picodisplay_free(dev_picodisplay_t *pack) {
   for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
     hw_gpio_deinit(pins[i]);
   }
-  sys_free(pack);
+  sys_atomic_set(&_picodisplay_used, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -89,10 +94,12 @@ dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
   if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
     return NULL;
   }
-  dev_picodisplay_t *pack = sys_calloc(1, sizeof(*pack));
-  if (pack == NULL) {
-    return NULL;
+  uint32_t unused = 0;
+  if (!sys_atomic_compare_swap(&_picodisplay_used, &unused, 1)) {
+    return NULL; // there's one already, of either size
   }
+  dev_picodisplay_t *pack = &_picodisplay;
+  *pack = (dev_picodisplay_t){0};
 
   // The backlight and LED first, so they're off while the panel starts
   bool ok = _picodisplay_pwm(PICODISPLAY_BACKLIGHT, false, &pack->backlight_pin,

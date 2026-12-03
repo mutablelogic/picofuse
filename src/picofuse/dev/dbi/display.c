@@ -44,9 +44,7 @@
 
 typedef struct {
   _dev_dbi_t *dbi;
-  uint8_t *shadow; // what's drawn into, in the CPU's byte order
   size_t stride;
-  uint8_t *wire[2];
   size_t filled[2]; // the bytes in each wire buffer waiting to be sent, or 0
 
   // The area being sent, and the next of its rows to copy - its columns, if
@@ -59,6 +57,11 @@ typedef struct {
 
   sys_atomic_t sending; // 1 from the first transfer until the last's callback
   bool failed;          // a transfer failed, so the area's sent again
+
+  // The pixels sent, and what's drawn into, in the CPU's byte order, all in the
+  // same allocation
+  _Alignas(4) uint8_t wire[2][DEV_DBI_WIRE_BYTES];
+  _Alignas(4) uint8_t shadow[];
 } _dev_dbi_display_t;
 
 typedef struct {
@@ -80,8 +83,8 @@ static _dev_dbi_display_t *_dev_dbi_d_get(pix_display_t *display) {
 
 // Copies as many of the area's rows as fit into a wire buffer, each pixel
 // big-endian, and returns the bytes copied, or 0 once they're all copied. The
-// shadow and wire buffers are from the heap, and the pixels in them at even
-// offsets, so they're read and written 16 bits at a time.
+// shadow and wire buffers are aligned, and the pixels in them at even offsets,
+// so they're read and written 16 bits at a time.
 static size_t _dev_dbi_d_fill(_dev_dbi_display_t *d, int buf) {
   bool transpose = d->dbi->transpose;
   uint16_t count = transpose ? d->size.w : d->size.h; // rows sent
@@ -284,9 +287,6 @@ static void _dev_dbi_d_free(_dev_dbi_display_t *d) {
   while (sys_atomic_get(&d->sending) != 0) {
     sys_sleep_ms(1);
   }
-  sys_free(d->wire[0]);
-  sys_free(d->wire[1]);
-  sys_free(d->shadow);
   sys_free(d);
 }
 
@@ -316,19 +316,13 @@ pix_display_t *_dev_dbi_display(_dev_dbi_t *dbi) {
   }
   pix_size_t size = dbi->size;
 
-  _dev_dbi_display_t *d = sys_calloc(1, sizeof(_dev_dbi_display_t));
+  size_t stride = (size_t)size.w * 2;
+  _dev_dbi_display_t *d = sys_calloc(1, sizeof(_dev_dbi_display_t) + stride * size.h);
   if (d == NULL) {
     return NULL;
   }
   d->dbi = dbi;
-  d->stride = (size_t)size.w * 2;
-  d->shadow = sys_calloc(size.h, d->stride);
-  d->wire[0] = sys_malloc(DEV_DBI_WIRE_BYTES);
-  d->wire[1] = sys_malloc(DEV_DBI_WIRE_BYTES);
-  if (d->shadow == NULL || d->wire[0] == NULL || d->wire[1] == NULL) {
-    _dev_dbi_d_free(d);
-    return NULL;
-  }
+  d->stride = stride;
 
   pix_display_t *display = _pix_display_alloc(&_dev_dbi_d_ops, size, PIX_FMT_RGB565);
   if (display == NULL) {
