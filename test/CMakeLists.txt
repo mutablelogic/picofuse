@@ -27,7 +27,7 @@ elseif(TEST_DISPLAY STREQUAL "sdl")
 			pkg_check_modules(TEST_SDL3 QUIET IMPORTED_TARGET sdl3)
 		endif()
 	endif()
-	if(NOT TEST_SDL3_FOUND)
+	if(NOT PICOFUSE_SDL OR NOT TEST_SDL3_FOUND)
 		message(STATUS "PICO_DISPLAY=sdl, without PICOFUSE_SDL and SDL3, is ignored")
 		set(TEST_DISPLAY "")
 	endif()
@@ -959,8 +959,9 @@ if(PICO_BOARD STREQUAL "pimoroni_presto")
 endif()
 
 # An SD card in a Pimoroni Presto's slot, watched for a minute while it's
-# pulled out and pushed in, each change reported - see hw_037/main.c
-if(PICO_BOARD STREQUAL "pimoroni_presto")
+# pulled out and pushed in, each change reported, and shown on its screen, with
+# PICO_DISPLAY=presto - see hw_037/main.c
+if(TEST_DISPLAY STREQUAL "presto")
 	picofuse_test(hw_037
 		hw_037/main.c
 		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
