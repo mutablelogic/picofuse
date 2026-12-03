@@ -92,6 +92,8 @@ hw_deviceio_t *hw_spi_init_default(uint32_t baud_rate,
  * @param tx_pin GPIO handle for MOSI.
  * @param rx_pin GPIO handle for MISO.
  * @param cs_pin Optional GPIO handle for CS. Pass NULL to leave CS unmanaged.
+ * It's asserted for each transfer, or, while the device is locked
+ * (hw_deviceio_lock()), from the lock until the unlock.
  * @param baud_rate Desired SPI clock rate in Hz.
  * @param config Optional pointer to extended SPI configuration. Pass `NULL`
  * to use default mode and frame size.
@@ -126,6 +128,11 @@ bool hw_spi_set_config(hw_deviceio_t *device, uint32_t baud_rate,
  * @brief Initialize an SPI interface from a platform-specific device path.
  * @ingroup SPI
  * @param device Device identifier such as `/dev/spidev0.0`.
+ * @param cs_pin Optional GPIO handle for CS, an output, which stays the
+ * caller's; or `NULL` for the device's own (on a Raspberry Pi, `CE0` for
+ * `spidev0.0`). With one, it's asserted for each transfer, or, while the
+ * device is locked (hw_deviceio_lock()), from the lock until the unlock, as
+ * on a Pico, which the device's own can't be.
  * @param baud_rate Desired SPI clock rate in Hz.
  * @param config Optional pointer to extended SPI configuration. Pass `NULL`
  * to use default mode and frame size.
@@ -134,10 +141,13 @@ bool hw_spi_set_config(hw_deviceio_t *device, uint32_t baud_rate,
  * hw_spi_deinit().
  *
  * This entry point is intended for platforms where SPI buses are exposed as
- * named devices rather than a fixed, enumerable set of adapters.
+ * named devices rather than a fixed, enumerable set of adapters. With
+ * @p cs_pin, the device's own chip select isn't used, where its controller
+ * allows (`SPI_NO_CS`); where it doesn't, it's still driven, but needn't be
+ * wired.
  */
-hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
-                                  const hw_spi_config_t *config);
+hw_deviceio_t *hw_spi_init_device(const char *device, hw_gpio_t *cs_pin,
+                                  uint32_t baud_rate, const hw_spi_config_t *config);
 
 /** @} */
 

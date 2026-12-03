@@ -35,7 +35,32 @@ static size_t _xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx, uint
   return tx + rx;
 }
 
-static const hw_deviceio_ops_t _ops = {.xfr = _xfr};
+// What the backend's told of being held ('H') and let go of ('R')
+static char _holds[16];
+static size_t _held = 0;
+static void _hold(hw_deviceio_t *device, bool held) {
+  (void)device;
+  pthread_mutex_lock(&_mutex);
+  if (_held < sizeof(_holds) - 1) {
+    _holds[_held++] = held ? 'H' : 'R';
+    _holds[_held] = '\0';
+  }
+  pthread_mutex_unlock(&_mutex);
+}
+
+static bool _held_as(const char *want) {
+  pthread_mutex_lock(&_mutex);
+  bool same = strcmp(_holds, want) == 0;
+  if (!same) {
+    sys_printf("[hw_039] held \"%s\", not \"%s\"\n", _holds, want);
+  }
+  _held = 0;
+  _holds[0] = '\0';
+  pthread_mutex_unlock(&_mutex);
+  return same;
+}
+
+static const hw_deviceio_ops_t _ops = {.xfr = _xfr, .hold = _hold};
 
 static void _clear(void) {
   pthread_mutex_lock(&_mutex);
@@ -172,18 +197,23 @@ test_main_sys(0) {
   sys_printf("[hw_039] a chain, continued by its callbacks\n");
 
   // Let go of while its chain's running: the chain holds it until it ends, so
-  // even the same thread waits
+  // even the same thread waits; and the backend's told it's let go of once
+  // the chain's ended, not as it's unlocked, which doesn't wait
   _clear();
   _link = 0;
   __atomic_store_n(&_chained, false, __ATOMIC_RELAXED);
+  _held_as(_holds); // forget what's gone before
   test_assert(hw_deviceio_lock(_device));
   test_assert(hw_deviceio_xfr_async(_device, _links[0], 2, 0, _next, NULL));
+  uint64_t start = sys_timestamp_ms();
   hw_deviceio_unlock(_device);
+  test_assert(sys_timestamp_ms() - start < 5);
+  test_assert(!__atomic_load_n(&_chained, __ATOMIC_ACQUIRE) && _held_as("H"));
   test_assert(hw_deviceio_lock(_device));
   test_assert(__atomic_load_n(&_chained, __ATOMIC_ACQUIRE));
   test_assert(_send(_device, 'A', 0) == 2);
   hw_deviceio_unlock(_device);
-  test_assert(_logged_as("123A"));
+  test_assert(_logged_as("123A") && _held_as("RHR"));
   sys_printf("[hw_039] a chain holds it, once it's let go of\n");
 
   // Locking waits for a callback to return

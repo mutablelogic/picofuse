@@ -10,7 +10,8 @@
 // (addressed by block) and SDSC (by byte, with a version 1 CSD), reads and
 // writes back, out of range, no card, a failure reported to the callback, a
 // card removed and inserted again, found by hw_poll(), and what the driver
-// must do: 400 kHz to start, 0xFF while reading, and CRCs; the device set up
+// must do: 400 kHz to start, 0xFF while reading, and CRCs; selected by holding
+// the device, and deselected for its power-up clocks; the device set up
 // again for each command, after another driver's changed it; and the device
 // let go of once, when an application command fails, while the caller holds
 // it.
@@ -48,6 +49,19 @@ static struct {
   uint8_t out[BLOCK + 32];
   size_t out_head, out_len;
 } _card;
+
+// The bus: whether the device's held (hw_deviceio_lock()), which asserts chip
+// select, and its polarity; the card's selected while it's low. What the card
+// is sent while it's deselected, before it's in SPI mode (its power-up
+// clocks), and after (as a command ends), is counted, and talking to it
+// deselected, other than with 0xFF, noted.
+static struct {
+  bool held, cs_active_low;
+  size_t clocks_before, clocks_after;
+  bool talked_deselected;
+} _bus = {.cs_active_low = true};
+
+static bool _selected(void) { return _bus.held ? _bus.cs_active_low : !_bus.cs_active_low; }
 
 static void _queue(uint8_t byte) {
   _card.out[(_card.out_head + _card.out_len++) % sizeof(_card.out)] = byte;
@@ -226,6 +240,23 @@ static size_t _xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx, uint
   (void)timeout_ms;
   uint8_t *bytes = data;
   for (size_t i = 0; i < tx + rx; i++) {
+    if (!_selected()) {
+      // Deselected, it ignores what it's sent, and lets go of MISO,
+      // abandoning a command, or its response
+      if (i < tx && bytes[i] != 0xFF) {
+        _bus.talked_deselected = true;
+      }
+      if (i >= tx) {
+        bytes[i] = 0xFF;
+      }
+      if (_card.spi) {
+        _bus.clocks_after++;
+      } else {
+        _bus.clocks_before++;
+      }
+      _card.cmd_len = _card.out_len = 0;
+      continue;
+    }
     if (!_card.present) {
       if (i >= tx) {
         bytes[i] = 0xFF;
@@ -251,12 +282,18 @@ static bool _set_config(hw_deviceio_t *device, uint32_t baud_rate, const hw_spi_
   _card.baud_rate = baud_rate;
   if (config != NULL) {
     _card.fill = config->fill;
+    _bus.cs_active_low = config->cs_active_low;
   }
   return true;
 }
 
+static void _hold(hw_deviceio_t *device, bool held) {
+  (void)device;
+  _bus.held = held;
+}
+
 static const hw_deviceio_ops_t _ops = {
-    .xfr = _xfr, .set_config = _set_config};
+    .xfr = _xfr, .set_config = _set_config, .hold = _hold};
 static const hw_deviceio_ops_t _not_spi = {.xfr = _xfr};
 
 static void _insert(bool present, bool hc, bool v1) {
@@ -355,7 +392,7 @@ test_main_sys(0) {
 
   // SDHC: addressed by block
   _insert(true, true, false);
-  hw_block_t *card = hw_sdcard_init(device, NULL);
+  hw_block_t *card = hw_sdcard_init(device);
   test_assert(card != NULL);
   test_assert(hw_block_count(card) == HC_BLOCKS && hw_block_size(card) == BLOCK);
   test_assert(hw_sdcard_status(card) == (hw_sdcard_ready | hw_sdcard_hc));
@@ -366,12 +403,21 @@ test_main_sys(0) {
   test_assert(!_card.bad_crc && !_card.bad_fill);
   sys_printf("[hw_035] SDHC: %d blocks, read and written by block\n", HC_BLOCKS);
 
+  // Selected by holding the device, from each command's start to its end;
+  // deselected for its power-up clocks, at least 74, and a byte after each
+  // command; and let go of, deselected, after
+  test_assert(_bus.clocks_before >= 10 && _bus.clocks_after > 0 && !_bus.talked_deselected);
+  test_assert(!_bus.held && !_selected());
+  sys_printf("[hw_035] selected by the lock, deselected for %u power-up bytes\n",
+             (unsigned)_bus.clocks_before);
+
   // Set up otherwise by another driver: set up again for the next command
   static const hw_spi_config_t other_config = {.mode = hw_spi_mode_3, .bits_per_word = 8, .fill = 0x00};
   test_assert(hw_spi_set_config(device, 1000000, &other_config));
   test_assert(hw_block_read(card, 3, block));
   test_assert(_card.baud_rate == HW_SDCARD_BAUD_RATE && _card.fill == 0xFF && !_card.bad_fill);
   hw_block_deinit(card);
+  test_assert(!_selected()); // left deselected
   sys_printf("[hw_035] set up again, after another driver\n");
 
   // An application command which fails, while the caller holds the device:
@@ -379,7 +425,7 @@ test_main_sys(0) {
   _insert(true, true, false);
   _card.fail_app = true;
   test_assert(hw_deviceio_lock(device));
-  card = hw_sdcard_init(device, NULL);
+  card = hw_sdcard_init(device);
   test_assert(card != NULL && !(hw_sdcard_status(card) & hw_sdcard_ready));
   pthread_t thread;
   test_assert(pthread_create(&thread, NULL, _try_async, device) == 0);
@@ -392,7 +438,7 @@ test_main_sys(0) {
   // Held by a thread which reads, while another's waiting to: the device's
   // taken before the card, so neither waits for the other
   _insert(true, true, false);
-  card = hw_sdcard_init(device, NULL);
+  card = hw_sdcard_init(device);
   test_assert(card != NULL && (hw_sdcard_status(card) & hw_sdcard_ready));
   test_assert(hw_deviceio_lock(device));
   _reader_card = card;
@@ -407,7 +453,7 @@ test_main_sys(0) {
 
   // SDSC, version 1: addressed by byte
   _insert(true, false, true);
-  card = hw_sdcard_init(device, NULL);
+  card = hw_sdcard_init(device);
   test_assert(card != NULL);
   test_assert(hw_block_count(card) == SC_BLOCKS);
   test_assert(hw_sdcard_status(card) == hw_sdcard_ready);
@@ -455,7 +501,7 @@ test_main_sys(0) {
 
   // No card at first: no blocks, until one's inserted
   _insert(false, true, false);
-  card = hw_sdcard_init(device, NULL);
+  card = hw_sdcard_init(device);
   test_assert(card != NULL);
   test_assert(hw_sdcard_status(card) == hw_sdcard_removed && hw_block_count(card) == 0);
   test_assert(!hw_block_read(card, 0, block));
@@ -471,9 +517,9 @@ test_main_sys(0) {
   // Not SPI, and not an SD card's handle
   hw_deviceio_t *other = _hw_deviceio_alloc_handle(&_not_spi, hw_deviceio_i2c);
   test_assert(other != NULL);
-  test_assert(hw_sdcard_init(other, NULL) == NULL);
+  test_assert(hw_sdcard_init(other) == NULL);
   hw_deviceio_deinit(other);
-  test_assert(hw_sdcard_init(NULL, NULL) == NULL);
+  test_assert(hw_sdcard_init(NULL) == NULL);
   test_assert(hw_sdcard_status(NULL) == 0);
 
   hw_deviceio_deinit(device);

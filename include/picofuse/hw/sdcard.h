@@ -12,10 +12,14 @@
  * and a fill of 0xFF, as SD cards must be sent 0xFF while they're read from;
  * at 400 kHz to initialise the card, then at @ref HW_SDCARD_BAUD_RATE. A
  * command keeps chip select low across its response and data, so the card's
- * chip select is driven here, as a GPIO, and the SPI device must be made
- * without one. The SPI device's held (hw_deviceio_lock()) from selecting the
- * card to the end of each command, and configured again as each begins, so it
- * can be shared with other drivers, which configure it otherwise.
+ * chip select is the SPI device's GPIO (the `cs_pin` of hw_spi_init(), or on
+ * Linux, of hw_spi_init_device()), which is held asserted while the device is
+ * locked (hw_deviceio_lock()): from the start to the end of each command.
+ * spidev's own chip select can't be held, so on Linux, the device needs a
+ * GPIO for it. The device's configured again as each begins, so it can be
+ * shared with other drivers, which configure it otherwise. Clocks the card
+ * wants deselected, at power-up and after each command, are sent with chip
+ * select's polarity reversed, which raises it.
  *
  * hw_poll() checks each card every @ref HW_SDCARD_POLL_MS: whether one that's
  * ready still answers, and whether one has been inserted, which it initialises.
@@ -26,9 +30,12 @@
  *
  * @code
  *   // On a Pimoroni Presto: SPI0, with chip select on GPIO 39
- *   hw_deviceio_t *spi = hw_spi_init_default(400000, NULL);
- *   hw_gpio_t *cs = hw_gpio_init(0, PRESTO_SD_CS_PIN, hw_gpio_output);
- *   hw_block_t *card = hw_sdcard_init(spi, cs);
+ *   hw_deviceio_t *spi = hw_spi_init(PRESTO_SD_SPI,
+ *       hw_gpio_init(0, PRESTO_SD_SCK_PIN, hw_gpio_spi),
+ *       hw_gpio_init(0, PRESTO_SD_MOSI_PIN, hw_gpio_spi),
+ *       hw_gpio_init(0, PRESTO_SD_MISO_PIN, hw_gpio_spi),
+ *       hw_gpio_init(0, PRESTO_SD_CS_PIN, hw_gpio_output), 400000, NULL);
+ *   hw_block_t *card = hw_sdcard_init(spi);
  *   if (hw_sdcard_status(card) & hw_sdcard_ready) {
  *     uint8_t block[512];
  *     hw_block_read(card, 0, block);
@@ -105,11 +112,10 @@ typedef void (*hw_sdcard_callback_t)(hw_block_t *sdcard,
 /**
  * @brief Initialise an SD card on SPI.
  * @ingroup SDCARD
- * @param deviceio The SPI device, made without a chip select. It's slowed to
- * 400 kHz to initialise the card, then sped up to @ref HW_SDCARD_BAUD_RATE,
- * and stays the caller's to deinitialise, after the card.
- * @param cs The card's chip select, an output, driven low to select it; or
- * `NULL` if it's held low elsewhere.
+ * @param deviceio The SPI device, made with the card's chip select as a GPIO.
+ * It's slowed to 400 kHz to initialise the card, then sped up to
+ * @ref HW_SDCARD_BAUD_RATE, and stays the caller's to deinitialise, after
+ * the card.
  * @return The card's slot as a block device, or `NULL` if the device isn't
  * SPI, or the block pool is full.
  *
@@ -117,7 +123,7 @@ typedef void (*hw_sdcard_callback_t)(hw_block_t *sdcard,
  * returned with no blocks, and hw_sdcard_status() says which; hw_poll() then
  * initialises a card once it's inserted.
  */
-hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio, hw_gpio_t *cs);
+hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio);
 
 /**
  * @brief Set the function called when a card's state changes.

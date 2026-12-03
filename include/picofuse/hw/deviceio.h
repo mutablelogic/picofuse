@@ -110,7 +110,11 @@ hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device);
  * For a driver which needs a run of transfers with a pin held between them,
  * such as an SD card's chip select across a command, or a display's
  * data/command pin, so another driver's transfers on the same device can't
- * come between them. Waits until no one else holds it, and for blocking calls,
+ * come between them. An SPI device's chip select GPIO (the `cs_pin` of
+ * hw_spi_init(), or of hw_spi_init_device() on Linux) is asserted from the
+ * lock until the last unlock, rather than for each transfer;
+ * hw_spi_set_config() with the opposite polarity raises it meanwhile, for
+ * clocks a device wants deselected. Waits until no one else holds it, and for blocking calls,
  * and transfers in the background and their callbacks, to finish. It's held by
  * the calling thread (on a Pico, its core), and can be locked again by it,
  * each lock needing an unlock.

@@ -25,6 +25,15 @@ typedef struct hw_spi_ctx_t {
   uint32_t baud_rate;
   uint8_t bits_per_word;
   uint8_t fill; // what's sent while reading, from the config
+
+  // A GPIO for chip select, rather than the device's own, or NULL: asserted
+  // for each transfer, or, while the device's locked (held), from the lock
+  // to the unlock. The device's own is left off, if its controller allows
+  // (no_cs). Under lock.
+  hw_gpio_t *cs_pin;
+  bool cs_active_low;
+  bool held;
+  bool no_cs;
 } hw_spi_ctx_t;
 
 static_assert(sizeof(hw_spi_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
@@ -120,6 +129,34 @@ static size_t _hw_spi_write_write(int fd, uint32_t baud_rate,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - CHIP SELECT
+
+static void _hw_spi_set_cs(const hw_spi_ctx_t *ctx, bool active) {
+  if (ctx->cs_pin != NULL) {
+    hw_gpio_set(ctx->cs_pin, ctx->cs_active_low ? !active : active);
+  }
+}
+
+// After a transfer: deasserted, unless the device's locked, when it's held
+static void _hw_spi_end_cs(const hw_spi_ctx_t *ctx) {
+  if (!ctx->held) {
+    _hw_spi_set_cs(ctx, false);
+  }
+}
+
+// spidev's mode: with a GPIO for chip select, the device's own's left off,
+// and its polarity's the GPIO's
+static uint8_t _hw_spi_mode(const hw_spi_ctx_t *ctx, const hw_spi_config_t *config) {
+  uint8_t mode = (uint8_t)config->mode;
+  if (ctx->cs_pin != NULL) {
+    mode |= ctx->no_cs ? SPI_NO_CS : 0;
+  } else if (!config->cs_active_low) {
+    mode |= SPI_CS_HIGH;
+  }
+  return mode;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - OPS
 
 static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
@@ -137,8 +174,10 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
   if (!sys_mutex_lock(ctx->lock)) {
     return 0;
   }
+  _hw_spi_set_cs(ctx, true);
   size_t transferred = _hw_spi_write_read(
       ctx->fd, ctx->baud_rate, ctx->bits_per_word, ctx->fill, bytes, tx, bytes + tx, rx);
+  _hw_spi_end_cs(ctx);
   sys_mutex_unlock(ctx->lock);
   return transferred;
 }
@@ -155,9 +194,11 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   if (!sys_mutex_lock(ctx->lock)) {
     return 0;
   }
+  _hw_spi_set_cs(ctx, true);
   size_t transferred = _hw_spi_write_read(ctx->fd, ctx->baud_rate,
                                           ctx->bits_per_word, ctx->fill, &reg, 1,
                                           data, len);
+  _hw_spi_end_cs(ctx);
   sys_mutex_unlock(ctx->lock);
 
   return transferred == len + 1 ? len : 0;
@@ -175,8 +216,10 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
   if (!sys_mutex_lock(ctx->lock)) {
     return 0;
   }
+  _hw_spi_set_cs(ctx, true);
   size_t transferred = _hw_spi_write_write(
       ctx->fd, ctx->baud_rate, ctx->bits_per_word, &reg, 1, data, len);
+  _hw_spi_end_cs(ctx);
   sys_mutex_unlock(ctx->lock);
 
   return transferred == len + 1 ? len : 0;
@@ -184,6 +227,8 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
 
 static void _hw_spi_ops_deinit(hw_deviceio_t *device) {
   hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  ctx->held = false;
+  _hw_spi_set_cs(ctx, false);
   close(ctx->fd);
   sys_mutex_deinit(ctx->lock);
 }
@@ -202,10 +247,7 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
   if (config != NULL) {
     // The mode as it was, to put back if the word size can't be set, so a
     // failure changes nothing
-    uint8_t mode = (uint8_t)config->mode, previous = 0;
-    if (!config->cs_active_low) {
-      mode |= SPI_CS_HIGH;
-    }
+    uint8_t mode = _hw_spi_mode(ctx, config), previous = 0;
     ok = ioctl(ctx->fd, SPI_IOC_RD_MODE, &previous) >= 0 &&
          ioctl(ctx->fd, SPI_IOC_WR_MODE, &mode) >= 0;
     if (ok && ioctl(ctx->fd, SPI_IOC_WR_BITS_PER_WORD, &config->bits_per_word) < 0) {
@@ -215,6 +257,8 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
     if (ok) {
       ctx->bits_per_word = config->bits_per_word;
       ctx->fill = config->fill;
+      ctx->cs_active_low = config->cs_active_low;
+      _hw_spi_set_cs(ctx, ctx->held); // at once, in its new polarity
     }
   }
   if (ok) {
@@ -224,12 +268,24 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
   return ok;
 }
 
+// A GPIO chip select, asserted from the lock until the unlock
+static void _hw_spi_ops_hold(hw_deviceio_t *device, bool held) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (ctx->cs_pin == NULL || !sys_mutex_lock(ctx->lock)) {
+    return;
+  }
+  ctx->held = held;
+  _hw_spi_set_cs(ctx, held);
+  sys_mutex_unlock(ctx->lock);
+}
+
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,
     .write_reg = _hw_spi_ops_write_reg,
     .deinit = _hw_spi_ops_deinit,
     .set_config = _hw_spi_ops_set_config,
+    .hold = _hw_spi_ops_hold,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -262,8 +318,8 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin,
   return NULL;
 }
 
-hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
-                                  const hw_spi_config_t *config) {
+hw_deviceio_t *hw_spi_init_device(const char *device, hw_gpio_t *cs_pin,
+                                  uint32_t baud_rate, const hw_spi_config_t *config) {
   sys_debugf("hw", "spi_init_device: device=%s baud=%u",
              device != NULL ? device : "(null)", baud_rate);
 
@@ -282,9 +338,13 @@ hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
     return NULL;
   }
 
-  uint8_t ioctl_mode = (uint8_t)settings.mode;
-  if (!settings.cs_active_low) {
-    ioctl_mode |= SPI_CS_HIGH;
+  // With a GPIO for chip select, the device's own's left off, if its
+  // controller allows; if it doesn't, it's driven too, but needn't be wired
+  hw_spi_ctx_t cs = {.cs_pin = cs_pin, .no_cs = true};
+  uint8_t ioctl_mode = _hw_spi_mode(&cs, &settings);
+  if (cs_pin != NULL && ioctl(fd, SPI_IOC_WR_MODE, &ioctl_mode) < 0) {
+    cs.no_cs = false;
+    ioctl_mode = _hw_spi_mode(&cs, &settings);
   }
 
   if (ioctl(fd, SPI_IOC_WR_MODE, &ioctl_mode) < 0 ||
@@ -313,5 +373,12 @@ hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
   ctx->baud_rate = baud_rate;
   ctx->bits_per_word = settings.bits_per_word;
   ctx->fill = settings.fill;
+  ctx->cs_pin = cs_pin;
+  ctx->cs_active_low = settings.cs_active_low;
+  ctx->no_cs = cs.no_cs;
+  if (cs_pin != NULL) {
+    hw_gpio_set_mode(cs_pin, hw_gpio_output);
+  }
+  _hw_spi_set_cs(ctx, false);
   return handle;
 }

@@ -159,7 +159,7 @@ test_main_hw(0) {
 
   // SPI and I2C, where there are, with whatever they return
   if (access("/dev/spidev0.0", R_OK | W_OK) == 0) {
-    hw_deviceio_t *spi = hw_spi_init_device("/dev/spidev0.0", 1000000, NULL);
+    hw_deviceio_t *spi = hw_spi_init_device("/dev/spidev0.0", NULL, 1000000, NULL);
     test_assert(spi != NULL);
     int before = _count();
     test_assert(hw_deviceio_xfr_async(spi, _buf, 32, 0, _on_done, NULL));
