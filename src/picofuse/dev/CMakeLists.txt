@@ -51,6 +51,7 @@ picofuse_library(
         dbi/dbi.c
         dbi/display.c
         st7789/st7789.c
+        ssd1677/ssd1677.c
         uc8151/uc8151.c
         pimoroni/inkypack/inkypack.c
         pimoroni/picodisplay114/picodisplay.c
