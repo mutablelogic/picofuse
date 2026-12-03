@@ -731,6 +731,18 @@ if(NOT APPLE)
 	)
 endif()
 
+# hw_gpio_set_callback(): a callback for each pin, its edges made by its pull
+# on a Pico, with nothing on GP2 and GP3, and HID's buttons on their pins'
+# callbacks - see
+# hw_040/main.c
+picofuse_test(hw_040
+	hw_040/main.c
+	LIBRARIES picofuse-hw picofuse-hid
+)
+if(DEFINED PICO_BOARD)
+	target_link_libraries(hw_040 PRIVATE hardware_gpio_headers)
+endif()
+
 # hw_gpio_count/_init argument validation
 picofuse_test(hw_002
 	hw_002/main.c

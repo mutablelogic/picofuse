@@ -20,12 +20,6 @@ struct hw_gpio_t {
 };
 
 ///////////////////////////////////////////////////////////////////////////////
-// GLOBALS
-
-static hw_gpio_callback_t _hw_gpio_callback_func;
-static void *_hw_gpio_userdata;
-
-///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
 
 /** @brief A handle only counts as usable once init has actually bound it to
@@ -55,13 +49,6 @@ hw_gpio_t *_hw_gpio_construct(const hw_gpio_ops_t *ops, void *context) {
 
 void *_hw_gpio_context(const hw_gpio_t *gpio) {
   return gpio != NULL ? gpio->context : NULL;
-}
-
-void _hw_gpio_dispatch_callback(uint8_t bank, uint8_t pin,
-                                hw_gpio_event_t event) {
-  if (_hw_gpio_callback_func != NULL) {
-    _hw_gpio_callback_func(bank, pin, event, _hw_gpio_userdata);
-  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -97,9 +84,11 @@ uint8_t hw_gpio_bank(const hw_gpio_t *gpio) {
   return gpio->ops->bank((hw_gpio_t *)gpio);
 }
 
-void hw_gpio_set_callback(hw_gpio_callback_t callback, void *userdata) {
-  _hw_gpio_callback_func = callback;
-  _hw_gpio_userdata = userdata;
+bool hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *userdata) {
+  if (!_hw_gpio_valid(gpio) || gpio->ops->set_callback == NULL) {
+    return false;
+  }
+  return gpio->ops->set_callback(gpio, callback, userdata);
 }
 
 hw_gpio_mode_t hw_gpio_get_mode(const hw_gpio_t *gpio) {
@@ -121,12 +110,6 @@ bool hw_gpio_get(const hw_gpio_t *gpio) {
     return false;
   }
   return gpio->ops->get((hw_gpio_t *)gpio);
-}
-
-// Only a Pico latches an edge
-bool hw_gpio_rising_edge(hw_gpio_t *gpio) {
-  (void)gpio;
-  return false;
 }
 
 void hw_gpio_set(hw_gpio_t *gpio, bool value) {

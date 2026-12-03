@@ -25,13 +25,6 @@
 
 static const char *_hid_gpio_name = "gpio-input";
 
-// Tracks how many gpio-backed HID devices are currently registered, so the
-// single process-wide hw_gpio_set_callback() hook is installed on the
-// first one and removed after the last - rather than hid.c itself needing
-// to know anything gpio-specific (there's no per-instance gpio lifecycle
-// to hook into, unlike hid_register_signal()'s single static device).
-static sys_atomic_t _hid_gpio_device_count = {0};
-
 ///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
 
@@ -47,18 +40,11 @@ static const hid_device_callbacks_t _hid_gpio_device_callbacks = {
 ///////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
-// The single, global GPIO edge callback shared by every gpio-backed HID
-// device - see _hid_gpio_device_count above for why there's only one. May
-// run in interrupt context (see hw_gpio_set_callback()'s own doc).
-//
-// The lookup scan and the keycode/invert reads used to be two separate
-// _HID_LOCK() acquisitions (find the device, then read its fields
-// afterward, unlocked). That left a window where a concurrent
-// _hid_register_gpio() finishing registration on this exact (bank, pin) -
-// or a concurrent hid_deregister() tearing it down - could be observed
-// mid-update. Snapshotting both fields inside the same locked scan means
-// this either sees the device fully registered or not found at all, never
-// partially filled.
+// Each gpio-backed HID device's pin's callback, with the device as its
+// userdata. May run in an interrupt (see hw_gpio_callback_t). It's stopped,
+// and any being called has finished, before the device is released, as
+// hw_gpio_deinit() in its deinit stops it; its fields are read under the lock,
+// which registration writes them under.
 //
 // Also debounces here, reusing last_event_ms (otherwise meaningless for a
 // gpio device - it has no .read callback, so hid_poll()'s own polling-
@@ -72,41 +58,22 @@ static const hid_device_callbacks_t _hid_gpio_device_callbacks = {
 // especially with only a single runloop worker draining it (see
 // hid_event_queue_keycode()'s own "event pool exhausted" log line if this
 // ever happens again).
-static void _hid_gpio_callback(uint8_t bank, uint8_t pin, hw_gpio_event_t event,
-                               void *userdata) {
-  (void)userdata;
-
-  hid_t *instance = _hid_singleton();
-  if (instance == NULL) {
-    return;
-  }
-
-  uint32_t id = ((uint32_t)bank << 16) | (uint32_t)pin;
-  hid_device_t *device = NULL;
-  bool invert = false;
-  uint16_t keycode = 0;
-  bool debounced = false;
+static void _hid_gpio_callback(hw_gpio_t *gpio, hw_gpio_event_t event, void *userdata) {
+  (void)gpio;
+  hid_device_t *device = userdata;
   uint64_t now = sys_timestamp_ms();
 
   _HID_LOCK();
-  for (size_t i = 0; i < HID_DEVICE_CAPACITY; i++) {
-    hid_device_t *candidate = &instance->devices[i];
-    if (candidate->type == hid_type_gpio && candidate->id == id) {
-      device = candidate;
-      invert = candidate->gpio_invert;
-      keycode = candidate->keycode;
-      if (candidate->last_event_ms != 0 &&
-          (now - candidate->last_event_ms) < HID_GPIO_DEBOUNCE_MS) {
-        debounced = true;
-      } else {
-        candidate->last_event_ms = now;
-      }
-      break;
-    }
+  bool invert = device->gpio_invert;
+  uint16_t keycode = device->keycode;
+  bool debounced = device->last_event_ms != 0 &&
+                   (now - device->last_event_ms) < HID_GPIO_DEBOUNCE_MS;
+  if (!debounced) {
+    device->last_event_ms = now;
   }
   _HID_UNLOCK();
 
-  if (device == NULL || debounced) {
+  if (debounced) {
     return;
   }
 
@@ -126,11 +93,7 @@ static bool _hid_gpio_device_deinit(hid_device_t *device, void *userdata) {
 
   hw_gpio_t *gpio;
   memcpy(&gpio, device->context, sizeof(gpio));
-  hw_gpio_deinit(gpio);
-
-  if (sys_atomic_dec(&_hid_gpio_device_count) == 0) {
-    hw_gpio_set_callback(NULL, NULL);
-  }
+  hw_gpio_deinit(gpio); // its callback's stopped
   return true;
 }
 
@@ -163,10 +126,10 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   memcpy(device->context, &gpio, sizeof(gpio));
   _HID_UNLOCK();
 
-  if (sys_atomic_inc(&_hid_gpio_device_count) == 1) {
-    hw_gpio_set_callback(_hid_gpio_callback, NULL);
+  if (!hw_gpio_set_callback(gpio, _hid_gpio_callback, device)) {
+    hid_deregister(instance, device); // which deinitializes the pin
+    return NULL;
   }
-
   return device;
 }
 

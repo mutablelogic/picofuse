@@ -50,16 +50,18 @@ typedef enum {
 typedef struct hw_gpio_t hw_gpio_t;
 
 /**
- * @brief GPIO interrupt callback function pointer.
+ * @brief A pin's callback, for its edges.
  * @ingroup GPIO
  *
- * @param bank The GPIO bank number that triggered the event.
- * @param pin The logical pin number that triggered the event.
- * @param event The type of GPIO event that occurred.
- * @param userdata User-defined data pointer passed when setting the callback.
+ * Called in an interrupt on a Pico, and on a thread of its own on Linux, so
+ * it's short, and doesn't wait. It doesn't set a pin's callback, or
+ * deinitialize one, which on Linux wait for it.
+ *
+ * @param gpio The pin.
+ * @param event Its edge, rising or falling.
+ * @param userdata As passed to hw_gpio_set_callback().
  */
-typedef void (*hw_gpio_callback_t)(uint8_t bank, uint8_t pin,
-                                   hw_gpio_event_t event, void *userdata);
+typedef void (*hw_gpio_callback_t)(hw_gpio_t *gpio, hw_gpio_event_t event, void *userdata);
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
@@ -113,16 +115,6 @@ void hw_gpio_deinit(hw_gpio_t *gpio);
  * chip type), because the count is simply unknown.
  */
 uint8_t hw_gpio_count(uint8_t bank);
-
-/**
- * @brief Set the global GPIO interrupt callback handler.
- * @ingroup GPIO
- *
- * @param callback Pointer to the callback function, or `NULL` to disable
- * interrupt handling.
- * @param userdata User-defined data pointer to pass to the callback.
- */
-void hw_gpio_set_callback(hw_gpio_callback_t callback, void *userdata);
 
 /** @} */
 
@@ -180,22 +172,22 @@ void hw_gpio_set_mode(hw_gpio_t *gpio, hw_gpio_mode_t mode);
 bool hw_gpio_get(const hw_gpio_t *gpio);
 
 /**
- * @brief Return whether a pin's risen since this was last called, and forget
- * it.
+ * @brief Set a pin's callback, for its edges, or stop it.
  * @ingroup GPIO
  *
- * A pulse too short to be seen by reading the pin from time to time, such as
- * a display's tearing signal, is caught without an interrupt: on a Pico, the
- * edge is latched by the hardware, and this is safe from an interrupt. The
- * pin's mode is @ref hw_gpio_none, which can be read: an input mode's
- * interrupt, for hw_gpio_set_callback(), takes the edge first. Call it once
- * first, to forget an edge from before.
+ * Each pin has its own. Its edges interrupt only while it has one, and is
+ * an input (@ref hw_gpio_input, @ref hw_gpio_pullup or @ref
+ * hw_gpio_pulldown): one set in another mode is kept, and called once the
+ * pin's an input. It's stopped when the pin's deinitialized. On Linux, one
+ * being called finishes before either returns.
  *
  * @param gpio Pointer to the GPIO structure.
- * @retval true The pin's risen since the last call. Only on a Pico.
- * @retval false It hasn't, or it isn't a Pico.
+ * @param callback Called for each rising and falling edge, or `NULL` to stop.
+ * @param userdata Passed to the callback.
+ * @retval true It's set.
+ * @retval false The pin's invalid, or there's no GPIO here.
  */
-bool hw_gpio_rising_edge(hw_gpio_t *gpio);
+bool hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *userdata);
 
 /**
  * @brief Set the state of a GPIO pin.

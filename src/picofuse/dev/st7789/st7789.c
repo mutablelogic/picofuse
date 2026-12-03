@@ -96,6 +96,14 @@ static bool _st7789_rotation(const dev_st7789_config_t *config, uint8_t *madctl,
   }
 }
 
+// The tearing signal's callback: the start of a refresh
+static void _st7789_te(hw_gpio_t *gpio, hw_gpio_event_t event, void *userdata) {
+  (void)gpio;
+  if ((event & hw_gpio_rising) != 0) {
+    sys_atomic_set(&((_dev_dbi_t *)userdata)->te, 1);
+  }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -197,7 +205,7 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
 
   hw_gpio_set_mode(dc_pin, hw_gpio_output);
   if (config->te_pin != NULL) {
-    hw_gpio_set_mode(config->te_pin, hw_gpio_none); // read, without an interrupt
+    hw_gpio_set_mode(config->te_pin, hw_gpio_input);
   }
   if (cs_pin != NULL) {
     hw_gpio_set_mode(cs_pin, hw_gpio_output);
@@ -231,10 +239,21 @@ dev_st7789_t *dev_st7789_init(hw_deviceio_t *device, hw_gpio_t *cs_pin, hw_gpio_
     sys_free(st7789);
     return NULL;
   }
+  // The tearing signal's rising edges, which a display waits for
+  if (config->te_pin != NULL &&
+      !hw_gpio_set_callback(config->te_pin, _st7789_te, &st7789->dbi)) {
+    sys_free(st7789);
+    return NULL;
+  }
   return st7789;
 }
 
-void dev_st7789_deinit(dev_st7789_t *st7789) { sys_free(st7789); }
+void dev_st7789_deinit(dev_st7789_t *st7789) {
+  if (st7789 != NULL && st7789->dbi.te_pin != NULL) {
+    hw_gpio_set_callback(st7789->dbi.te_pin, NULL, NULL);
+  }
+  sys_free(st7789);
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS

@@ -63,9 +63,9 @@ typedef struct {
                      ///< Display Pack, or 320
   uint16_t rotation; ///< Degrees clockwise from portrait - 0, 90, 180 or 270.
                      ///< 90 and 270 swap the width and height.
-  hw_gpio_t *te_pin; ///< The panel's tearing signal, `TE`, or `NULL`, which
-                     ///< is set to @ref hw_gpio_none, read without an
-                     ///< interrupt (see hw_gpio_rising_edge()). With
+  hw_gpio_t *te_pin; ///< The panel's tearing signal, `TE`, or `NULL`: an
+                     ///< input, whose callback the driver sets until it's
+                     ///< deinitialized (see hw_gpio_set_callback()). With
                      ///< it, on a Pico, the display sends its pixels from the
                      ///< start of a refresh, in the order the panel refreshes,
                      ///< so it doesn't tear, at most once a refresh: 60 Hz, or

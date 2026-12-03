@@ -1,6 +1,7 @@
 #pragma once
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
+#include <picofuse/sys.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -25,6 +26,7 @@ typedef struct {
   hw_gpio_t *rst_pin; // or NULL
   hw_gpio_t *te_pin;  // the tearing signal, or NULL: with it, on a Pico, a
                       // display's pixels are sent from the start of a refresh
+  sys_atomic_t te;    // set by its callback as it rises
   pix_size_t size;    // at its rotation
   bool transpose;     // its rows sent as the controller's columns, and its
                       // columns as rows, as the controller isn't exchanging them

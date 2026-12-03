@@ -172,7 +172,7 @@ static void _dev_dbi_d_waited(hw_deviceio_t *device, size_t transferred, void *u
     _dev_dbi_d_finish(d, true);
     return;
   }
-  if (!hw_gpio_rising_edge(d->dbi->te_pin) && d->nops++ < DEV_DBI_NOP_MAX) {
+  if (sys_atomic_get(&d->dbi->te) == 0 && d->nops++ < DEV_DBI_NOP_MAX) {
     if (!hw_deviceio_xfr_async(device, nops, sizeof(nops), 0, _dev_dbi_d_waited, d)) {
       _dev_dbi_d_finish(d, true);
     }
@@ -221,7 +221,7 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
       d->failed = true;
       return;
     }
-    hw_gpio_rising_edge(d->dbi->te_pin); // forget one from before
+    sys_atomic_set(&d->dbi->te, 0); // forget one from before
     _dev_dbi_d_fill(d, 0);
     _dev_dbi_d_fill(d, 1);
     sys_atomic_set(&d->sending, 1);
