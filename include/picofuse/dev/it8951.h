@@ -9,7 +9,8 @@
  * `SDO` and `/CS`, which are the SPI device's, `/RESET`, and `HRDY`, which is
  * high while the controller's ready for a transfer. The controller reads the
  * panel's size, and holds its picture: a full refresh of it, which flashes,
- * takes about half a second, and a partial one, of only what was redrawn, less.
+ * takes about a second, and a partial one, of only what was redrawn, about half
+ * a second in grays, or a third in black and white.
  *
  * Its commands follow ITE's IT8951 programming guide and Waveshare's driver
  * (waveshareteam/IT8951-ePaper).
