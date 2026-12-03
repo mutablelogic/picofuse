@@ -79,6 +79,16 @@ test_main_sys(0) {
   sys_sprintf(buf, sizeof(buf), "%5i", 7);
   test_assert_strequal(buf, "    7");
 
+  // The width from an argument, zero-padded, and left-aligned when negative
+  sys_sprintf(buf, sizeof(buf), "[%*d]", 5, 42);
+  test_assert_strequal(buf, "[   42]");
+  sys_sprintf(buf, sizeof(buf), "[%0*d]", 5, 42);
+  test_assert_strequal(buf, "[00042]");
+  sys_sprintf(buf, sizeof(buf), "[%*d]", -5, 42);
+  test_assert_strequal(buf, "[42   ]");
+  sys_sprintf(buf, sizeof(buf), "[%.*f]", 2, 3.14159);
+  test_assert_strequal(buf, "[3.14]");
+
   sys_sprintf(buf, sizeof(buf), "%d", -42);
   test_assert_strequal(buf, "-42");
 

@@ -41,9 +41,14 @@
  *
  *
  * The format specifiers can be modified with flags and width:
- * - Width:
+ * - Width and precision:
  *   - `%80d`: Number specifying the minimum width of the output
  *   - `%.3f`: Precision for floating-point output
+ *   - `%.3s`: The most characters of a string written
+ *   - `%*d`, `%.*s`: The width or precision from an `int` argument, before
+ *     the value. A negative width left-aligns, and a negative precision is as
+ *     if there were none. `%.*s` writes a string of a known length, which
+ *     needn't be NUL-terminated
  * - Data Type:
  *   - `%%ld`, `%%lu`: 64-bit signed/unsigned integer data type
  *   - `%%zu`, `%%zd`: size_t-sized unsigned and signed integers

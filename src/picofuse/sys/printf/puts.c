@@ -18,10 +18,11 @@ size_t _sys_printf_puts(struct sys_printf_state *state, va_list *va) {
     str = _nullstr; // Use placeholder for NULL strings
   }
 
-  // At most the precision's characters, when there is one
+  // At most the precision's characters, when there is one, checked before each
+  // is read: with "%.*s", the string needn't be NUL-terminated
   size_t len = 0;
   const char *ptr = str;
-  while (*ptr && (!(state->flags & SYS_PRINTF_FLAG_PRECISION) || len < state->precision)) {
+  while ((!(state->flags & SYS_PRINTF_FLAG_PRECISION) || len < state->precision) && *ptr) {
     len++;
     ptr++;
   }
