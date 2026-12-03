@@ -254,14 +254,9 @@ void dev_ft6236_poll(dev_ft6236_t *ft6236);
  * ft6236 was given an interrupt pin at dev_ft6236_init() time - not two,
  * and not even a different effective polling interval, per @p
  * polling_interval_ms's own doc above. A genuinely interrupt-*driven*
- * path (the controller's own INT line triggering a real GPIO edge
+ * path (the controller's own INT line triggering the pin's own edge
  * callback via hw_gpio_set_callback(), rather than HID's own timer
- * calling in on a schedule) isn't implemented - hw_gpio_set_callback()
- * is a single global slot shared system-wide, already claimed by
- * hid/gpio.c's own dispatcher the moment any GPIO-backed HID device
- * (e.g. a button, via hid_register_gpio_input()) is registered, and
- * calling it again here directly would silently steal that slot from -
- * or lose it to - whichever registers second.
+ * calling in on a schedule) isn't implemented yet.
  *
  * Replaces whatever callback @p ft6236 already had attached via
  * dev_ft6236_set_callback(), the same way hid_register_wifi() replaces

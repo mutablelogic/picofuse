@@ -31,6 +31,11 @@ typedef struct _hw_gpio_ctx_t {
   uint8_t bank;
   uint8_t pin;
   bool claimed;
+  hw_gpio_t *gpio;              // the handle which claimed it
+  hw_gpio_mode_t mode;          // as it was requested
+  hw_gpio_callback_t callback;  // or NULL, when its edges aren't asked for
+  void *userdata;
+  bool edges;                   // its line's requested with its edges
 } _hw_gpio_ctx_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -45,6 +50,7 @@ static _hw_gpio_ctx_t _hw_gpio_lines[GPIO_MAX_BANKS][GPIO_MAX_LINES];
 
 // Synchronization and event-monitoring thread state
 static sys_mutex_t *_hw_gpio_mutex;
+static sys_mutex_t *_hw_gpio_dispatch; // held while a callback's called
 static sys_waitgroup_t *_hw_gpio_event_waitgroup;
 static sys_atomic_t _hw_gpio_stop;
 static sys_atomic_t _hw_gpio_epoll_fd;
@@ -180,15 +186,64 @@ static void _hw_gpio_set_mode(hw_gpio_t *gpio, hw_gpio_mode_t mode) {
   }
 }
 
+// Whether a mode's an input, whose edges can be asked for
+static bool _hw_gpio_is_input(hw_gpio_mode_t mode) {
+  return mode == hw_gpio_input || mode == hw_gpio_pullup || mode == hw_gpio_pulldown;
+}
+
+// Its line's requested again, with its edges or without, if that's not how
+// it's requested now. Once the callback's changed, one being called
+// finishes, so none is called after this returns but the new one. If the
+// line can't be requested again, the callback's put back, and the line as
+// it was, if it can be.
+static bool _hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback,
+                                  void *userdata) {
+  _hw_gpio_ctx_t *ctx = _hw_gpio_context(gpio);
+  if (ctx == NULL) {
+    return false;
+  }
+  sys_mutex_lock(_hw_gpio_mutex);
+  hw_gpio_callback_t was_callback = ctx->callback;
+  void *was_userdata = ctx->userdata;
+  bool edges = ctx->edges;
+  ctx->callback = callback;
+  ctx->userdata = userdata;
+  hw_gpio_mode_t mode = ctx->mode;
+  sys_mutex_unlock(_hw_gpio_mutex);
+
+  sys_mutex_lock(_hw_gpio_dispatch);
+  sys_mutex_unlock(_hw_gpio_dispatch);
+
+  if (!_hw_gpio_is_input(mode) || edges == (callback != NULL)) {
+    return true;
+  }
+  if (_hw_gpio_request(ctx->bank, ctx->pin, mode)) {
+    return true;
+  }
+  sys_mutex_lock(_hw_gpio_mutex);
+  ctx->callback = was_callback;
+  ctx->userdata = was_userdata;
+  sys_mutex_unlock(_hw_gpio_mutex);
+  _hw_gpio_request(ctx->bank, ctx->pin, mode);
+  return false;
+}
+
 static void _hw_gpio_deinit(hw_gpio_t *gpio) {
   _hw_gpio_ctx_t *ctx = _hw_gpio_context(gpio);
   if (ctx == NULL) {
     return;
   }
+  sys_mutex_lock(_hw_gpio_mutex);
+  ctx->callback = NULL;
+  sys_mutex_unlock(_hw_gpio_mutex);
+  sys_mutex_lock(_hw_gpio_dispatch); // one being called finishes
+  sys_mutex_unlock(_hw_gpio_dispatch);
   _hw_gpio_release_line(ctx->bank, ctx->pin);
 
   sys_mutex_lock(_hw_gpio_mutex);
   ctx->claimed = false;
+  ctx->gpio = NULL;
+  ctx->mode = hw_gpio_none;
   sys_mutex_unlock(_hw_gpio_mutex);
 }
 
@@ -199,6 +254,7 @@ static const hw_gpio_ops_t _hw_gpio_ops = {
     .set = _hw_gpio_set,
     .get_mode = _hw_gpio_get_mode,
     .set_mode = _hw_gpio_set_mode,
+    .set_callback = _hw_gpio_set_callback,
     .deinit = _hw_gpio_deinit,
 };
 
@@ -247,9 +303,13 @@ hw_gpio_t *hw_gpio_init(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
     _hw_gpio_release_line(bank, pin);
     sys_mutex_lock(_hw_gpio_mutex);
     ctx->claimed = false;
+    ctx->mode = hw_gpio_none;
     sys_mutex_unlock(_hw_gpio_mutex);
     return NULL;
   }
+  sys_mutex_lock(_hw_gpio_mutex);
+  ctx->gpio = gpio;
+  sys_mutex_unlock(_hw_gpio_mutex);
   return gpio;
 }
 
@@ -281,15 +341,19 @@ uint8_t hw_gpio_count(uint8_t bank) {
 // PRIVATE METHODS
 
 /** @brief Request (or re-request, for a mode change) a line with the flags
- * matching `mode`. Shared by hw_gpio_init() and _hw_gpio_set_mode(). */
+ * matching `mode`, and its edges if it's an input with a callback. Shared by
+ * hw_gpio_init(), _hw_gpio_set_mode() and _hw_gpio_set_callback(). */
 static bool _hw_gpio_request(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
   // Release any existing request first - a line can't be re-requested with
   // different flags while already held open.
   _hw_gpio_release_line(bank, pin);
 
-  // Edge detection flags for all input modes
+  sys_mutex_lock(_hw_gpio_mutex);
+  _hw_gpio_lines[bank][pin].mode = mode;
+  bool edges = _hw_gpio_lines[bank][pin].callback != NULL;
+  sys_mutex_unlock(_hw_gpio_mutex);
   const uint64_t edge_flags =
-      GPIO_V2_LINE_FLAG_EDGE_RISING | GPIO_V2_LINE_FLAG_EDGE_FALLING;
+      edges ? GPIO_V2_LINE_FLAG_EDGE_RISING | GPIO_V2_LINE_FLAG_EDGE_FALLING : 0;
 
   int fd = -1;
   bool is_input_mode = false;
@@ -329,8 +393,8 @@ static bool _hw_gpio_request(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
     return false;
   }
 
-  // Add to epoll for input modes (with edge detection)
-  if (is_input_mode) {
+  // Add to epoll for input modes with edge detection
+  if (is_input_mode && edges) {
     int epoll_fd = _hw_gpio_epoll_fd_get();
     if (epoll_fd >= 0) {
       struct epoll_event ev = {0};
@@ -346,6 +410,9 @@ static bool _hw_gpio_request(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
     }
   }
 
+  sys_mutex_lock(_hw_gpio_mutex);
+  _hw_gpio_lines[bank][pin].edges = is_input_mode && edges;
+  sys_mutex_unlock(_hw_gpio_mutex);
   return true;
 }
 
@@ -360,9 +427,15 @@ bool _hw_gpio_module_init(void) {
   if (_hw_gpio_mutex == NULL) {
     return false;
   }
+  _hw_gpio_dispatch = sys_mutex_init();
+  if (_hw_gpio_dispatch == NULL) {
+    sys_mutex_deinit(_hw_gpio_mutex);
+    return false;
+  }
 
   _hw_gpio_event_waitgroup = sys_waitgroup_init();
   if (_hw_gpio_event_waitgroup == NULL) {
+    sys_mutex_deinit(_hw_gpio_dispatch);
     sys_mutex_deinit(_hw_gpio_mutex);
     return false;
   }
@@ -405,6 +478,7 @@ void _hw_gpio_module_exit(void) {
     _hw_gpio_close_chip(bank);
   }
 
+  sys_mutex_deinit(_hw_gpio_dispatch);
   sys_mutex_deinit(_hw_gpio_mutex);
   _hw_gpio_started = false;
 }
@@ -504,6 +578,9 @@ static int _hw_gpio_request_line(uint8_t bank, uint8_t pin, uint64_t flags) {
     sys_mutex_unlock(_hw_gpio_mutex);
     return -1;
   }
+  // Not blocking, so an event for a line which was requested again since,
+  // without its edges, reads nothing, rather than waiting for one
+  fcntl(req.fd, F_SETFL, fcntl(req.fd, F_GETFL) | O_NONBLOCK);
   _hw_gpio_lines[bank][pin].fd = req.fd;
   sys_mutex_unlock(_hw_gpio_mutex);
   return req.fd;
@@ -530,6 +607,7 @@ static void _hw_gpio_release_line(uint8_t bank, uint8_t pin) {
     _hw_gpio_remove_from_epoll(fd);
     close(fd);
   }
+  _hw_gpio_lines[bank][pin].edges = false;
   sys_mutex_unlock(_hw_gpio_mutex);
 }
 
@@ -567,11 +645,10 @@ static void _hw_gpio_event_thread(void *arg) {
       // slot is never freed, only reset.
       _hw_gpio_ctx_t *ctx = events[i].data.ptr;
 
-      // Locked across the read itself, not just the fd snapshot: this
-      // event was ready as of the epoll_wait() above, so the read is
-      // never going to block waiting for data - it's a quick, bounded
-      // syscall, not an unbounded one, so holding the lock across it is
-      // cheap. Doing so is also what actually closes the race: without
+      // Locked across the read itself, not just the fd snapshot: the fd's
+      // non-blocking, so the read never waits - not even for an event
+      // which is stale, as the line was requested again since without its
+      // edges - and holding the lock across it is cheap. Doing so is also what actually closes the race: without
       // it, _hw_gpio_release_line() could close(fd) - and POSIX hand the
       // same fd number to something unrelated - in the window between
       // this snapshotting fd and this calling read(fd, ...), silently
@@ -603,7 +680,18 @@ static void _hw_gpio_event_thread(void *arg) {
       sys_debugf("hw", "gpio_event_thread: bank=%u pin=%u edge=%s", ctx->bank,
                  ctx->pin, hw_event == hw_gpio_rising ? "rising" : "falling");
 
-      _hw_gpio_dispatch_callback(ctx->bank, ctx->pin, hw_event);
+      // Its callback as it is now, called holding the dispatch lock, so one
+      // which is changed, or the pin deinitialized, waits for it
+      sys_mutex_lock(_hw_gpio_dispatch);
+      sys_mutex_lock(_hw_gpio_mutex);
+      hw_gpio_callback_t callback = ctx->callback;
+      void *userdata = ctx->userdata;
+      hw_gpio_t *gpio = ctx->gpio;
+      sys_mutex_unlock(_hw_gpio_mutex);
+      if (callback != NULL && gpio != NULL) {
+        callback(gpio, hw_event, userdata);
+      }
+      sys_mutex_unlock(_hw_gpio_dispatch);
     }
   }
 

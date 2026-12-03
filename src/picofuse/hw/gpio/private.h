@@ -20,6 +20,7 @@ typedef struct hw_gpio_ops_t {
   void (*set)(hw_gpio_t *gpio, bool value);
   hw_gpio_mode_t (*get_mode)(hw_gpio_t *gpio);
   void (*set_mode)(hw_gpio_t *gpio, hw_gpio_mode_t mode);
+  bool (*set_callback)(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *userdata);
   void (*deinit)(hw_gpio_t *gpio);
 } hw_gpio_ops_t;
 
@@ -39,13 +40,3 @@ hw_gpio_t *_hw_gpio_construct(const hw_gpio_ops_t *ops, void *context);
  */
 void *_hw_gpio_context(const hw_gpio_t *gpio);
 
-/**
- * @brief Invoke the process-wide GPIO interrupt callback, if one is set
- * (see `hw_gpio_set_callback()`).
- *
- * Lets a backend's own event-monitoring thread (e.g. the native chardev
- * backend's epoll loop) dispatch through the same callback/userdata pair
- * `hw_gpio_set_callback()` manages, without exposing that state itself.
- */
-void _hw_gpio_dispatch_callback(uint8_t bank, uint8_t pin,
-                                hw_gpio_event_t event);

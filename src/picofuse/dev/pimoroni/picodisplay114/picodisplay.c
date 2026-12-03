@@ -115,7 +115,7 @@ dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
     }
     pack->cs = hw_gpio_init(0, PICODISPLAY_CS, hw_gpio_none);
     pack->dc = hw_gpio_init(0, PICODISPLAY_DC, hw_gpio_none);
-    pack->te = hw_gpio_init(0, PICODISPLAY_TE, hw_gpio_none);
+    pack->te = hw_gpio_init(0, PICODISPLAY_TE, hw_gpio_input);
     ok = pack->sck != NULL && pack->mosi != NULL && pack->cs != NULL && pack->dc != NULL &&
          pack->te != NULL &&
          (pack->miso != NULL || model->miso == _DEV_PICODISPLAY_NO_MISO);

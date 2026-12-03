@@ -26,9 +26,11 @@ uint8_t hw_gpio_count(uint8_t bank) {
 }
 
 /** Stub implementation: no GPIO hardware on this platform. */
-void hw_gpio_set_callback(hw_gpio_callback_t callback, void *userdata) {
+bool hw_gpio_set_callback(hw_gpio_t *gpio, hw_gpio_callback_t callback, void *userdata) {
+  (void)gpio;
   (void)callback;
   (void)userdata;
+  return false;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -60,12 +62,6 @@ void hw_gpio_set_mode(hw_gpio_t *gpio, hw_gpio_mode_t mode) {
 
 /** Stub implementation: no GPIO hardware on this platform. */
 bool hw_gpio_get(const hw_gpio_t *gpio) {
-  (void)gpio;
-  return false;
-}
-
-/** Stub implementation: no GPIO hardware on this platform. */
-bool hw_gpio_rising_edge(hw_gpio_t *gpio) {
   (void)gpio;
   return false;
 }

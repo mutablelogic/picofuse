@@ -56,6 +56,7 @@ digraph modules {
   STMPE610    [label="STMPE610",                 URL="\ref STMPE610"];
   ILI9341     [label="ILI9341",                  URL="\ref ILI9341"];
   ST7789      [label="ST7789",                   URL="\ref ST7789"];
+  ST7701      [label="ST7701",                   URL="\ref ST7701"];
   DRM         [label="DRM",                      URL="\ref DRM"];
   UC8151      [label="UC8151",                   URL="\ref UC8151"];
   InkyPack    [label="Inky Pack",                URL="\ref InkyPack"];
@@ -129,11 +130,12 @@ digraph modules {
   Sensor -> BME680;
   Display -> ILI9341;
   Display -> ST7789;
+  Display -> ST7701;
   Display -> DRM;
   Display -> UC8151;
   UC8151 -> InkyPack;
   ST7789 -> PicoDisplay;
-  Display -> Presto;
+  ST7701 -> Presto;
   Display -> SDL;
   Pixels -> PixelDisplay;
   Pixels -> PixelBitmap;
