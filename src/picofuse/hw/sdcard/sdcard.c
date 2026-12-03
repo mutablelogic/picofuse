@@ -120,10 +120,19 @@ static bool _hw_sdcard_wait_ready(_hw_sdcard_t *sd, uint32_t timeout_ms) {
   return false;
 }
 
-// Ends a command: chip select high, then a byte, so the card lets go of MISO
+// Starts a command: the SPI device held, so no one else's transfers come
+// between its own, and the card selected
+static void _hw_sdcard_begin(_hw_sdcard_t *sd) {
+  hw_deviceio_lock(sd->deviceio);
+  _hw_sdcard_select(sd, true);
+}
+
+// Ends a command: chip select high, then a byte, so the card lets go of MISO,
+// and the SPI device let go
 static void _hw_sdcard_end(_hw_sdcard_t *sd) {
   _hw_sdcard_select(sd, false);
   _hw_sdcard_byte(sd);
+  hw_deviceio_unlock(sd->deviceio);
 }
 
 // CRC7 of a command's first five bytes, shifted, with the end bit
@@ -169,7 +178,7 @@ static uint8_t _hw_sdcard_acommand(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) 
   if (r1 > SD_R1_IDLE) {
     return r1;
   }
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   return _hw_sdcard_command(sd, cmd, arg);
 }
 
@@ -228,7 +237,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   // Into SPI mode, idle
   uint8_t r1 = 0xFF;
   for (int i = 0; i < 10 && r1 != SD_R1_IDLE; i++) {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD0, 0);
     _hw_sdcard_end(sd);
   }
@@ -240,7 +249,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   // Version 2 cards echo CMD8; version 1 cards don't know it
   bool v2 = false;
   uint8_t r7[4];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   r1 = _hw_sdcard_command(sd, SD_CMD8, SD_CMD8_ARG);
   if (r1 == SD_R1_IDLE && _hw_sdcard_rx(sd, r7, sizeof(r7))) {
     v2 = (r7[2] & 0x0F) == 0x01 && r7[3] == (SD_CMD8_ARG & 0xFF);
@@ -259,7 +268,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   // Until it's done initialising
   uint64_t start = sys_timestamp_ms();
   do {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_acommand(sd, SD_ACMD41, v2 ? SD_ACMD41_HCS : 0);
     _hw_sdcard_end(sd);
   } while (r1 == SD_R1_IDLE && sys_timestamp_ms() - start < SD_INIT_TIMEOUT_MS);
@@ -272,7 +281,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   *hc = false;
   if (v2) {
     uint8_t ocr[4];
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD58, 0);
     bool ok = r1 == 0 && _hw_sdcard_rx(sd, ocr, sizeof(ocr));
     _hw_sdcard_end(sd);
@@ -282,7 +291,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
     *hc = (ocr[0] & SD_OCR_CCS) != 0;
   }
   if (!*hc) {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD16, SD_BLOCK_SIZE);
     _hw_sdcard_end(sd);
     if (r1 != 0) {
@@ -292,7 +301,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
 
   // Its size
   uint8_t csd[16];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   r1 = _hw_sdcard_command(sd, SD_CMD9, 0);
   bool ok = r1 == 0 && _hw_sdcard_read_data(sd, csd, sizeof(csd));
   _hw_sdcard_end(sd);
@@ -324,7 +333,7 @@ static void _hw_sdcard_insert(hw_block_t *block, _hw_sdcard_t *sd) {
 // its powered-up bit, which neither a missing card's MISO, high or low, gives
 static bool _hw_sdcard_answers(_hw_sdcard_t *sd) {
   uint8_t ocr[4];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   bool ok = _hw_sdcard_command(sd, SD_CMD58, 0) == 0 && _hw_sdcard_rx(sd, ocr, sizeof(ocr)) &&
             (ocr[0] & SD_OCR_POWERED);
   _hw_sdcard_end(sd);
@@ -388,7 +397,7 @@ static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t inde
   bool ok = tried;
   if (ok) {
     uint32_t address = (sd->status & hw_sdcard_hc) ? (uint32_t)index : (uint32_t)(index * SD_BLOCK_SIZE);
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     ok = _hw_sdcard_command(sd, SD_CMD17, address) == 0 &&
          _hw_sdcard_read_data(sd, dst, SD_BLOCK_SIZE);
     _hw_sdcard_end(sd);
@@ -412,7 +421,7 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
     uint32_t address = (sd->status & hw_sdcard_hc) ? (uint32_t)index : (uint32_t)(index * SD_BLOCK_SIZE);
     static const uint8_t start[2] = {0xFF, SD_TOKEN_START};
     static const uint8_t crc[2] = {0xFF, 0xFF};
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     ok = _hw_sdcard_command(sd, SD_CMD24, address) == 0 && _hw_sdcard_tx(sd, start, 2) &&
          _hw_sdcard_tx(sd, src, SD_BLOCK_SIZE) && _hw_sdcard_tx(sd, crc, 2) &&
          (_hw_sdcard_byte(sd) & 0x1F) == SD_DATA_ACCEPTED &&
@@ -421,7 +430,7 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
 
     // Accepted isn't written: the card's status says whether it was
     if (ok) {
-      _hw_sdcard_select(sd, true);
+      _hw_sdcard_begin(sd);
       ok = _hw_sdcard_command(sd, SD_CMD13, 0) == 0 && _hw_sdcard_byte(sd) == 0;
       _hw_sdcard_end(sd);
     }

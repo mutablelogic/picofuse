@@ -42,6 +42,7 @@ typedef struct {
 
   sys_atomic_t sending; // 1 from the first transfer until the last's callback
   bool failed;          // a transfer failed, so the area's sent again
+  bool held;            // the device's held, from the window, until it's sent
 } _dev_dbi_display_t;
 
 typedef struct {
@@ -151,6 +152,7 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   d->sending_buf = 0;
   sys_atomic_set(&d->sending, 1);
   if (hw_deviceio_xfr_async(device, d->wire[0], d->filled[0], 0, _dev_dbi_d_sent, d)) {
+    d->held = true; // let go of by this thread, once it's sent
     return;
   }
 
@@ -167,6 +169,15 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   _dev_dbi_end(d->dbi);
 }
 
+// The device let go of, once an area sent in the background is, by the
+// thread which held it
+static void _dev_dbi_d_release(_dev_dbi_display_t *d) {
+  if (d->held) {
+    d->held = false;
+    hw_deviceio_unlock(d->dbi->device);
+  }
+}
+
 // Ready once the area's sent, when one which failed is drawn again. Its
 // failure's read after `sending`, which publishes it.
 static bool _dev_dbi_d_poll(pix_display_t *display) {
@@ -174,6 +185,7 @@ static bool _dev_dbi_d_poll(pix_display_t *display) {
   if (d == NULL || sys_atomic_get(&d->sending) != 0) {
     return false;
   }
+  _dev_dbi_d_release(d);
   if (d->failed) {
     d->failed = false;
     pix_display_invalidate(display, d->origin, d->size);
@@ -191,6 +203,7 @@ static void _dev_dbi_d_free(_dev_dbi_display_t *d) {
   while (sys_atomic_get(&d->sending) != 0) {
     sys_sleep_ms(1);
   }
+  _dev_dbi_d_release(d);
   sys_free(d->wire[0]);
   sys_free(d->wire[1]);
   sys_free(d->shadow);

@@ -14,6 +14,8 @@
 // sys/iostream/iostream.c's own pool for the identical reason.
 #ifdef SYSTEM_NAME_PICO
 #include "../../sys/pico/sync.h"
+#include <hardware/sync.h>
+#include <pico/platform.h>
 #define _HW_DEVICEIO_LOCK() _sys_sync_pool_lock()
 #define _HW_DEVICEIO_UNLOCK() _sys_sync_pool_unlock()
 #else
@@ -43,6 +45,18 @@ static pthread_cond_t _hw_deviceio_idle = PTHREAD_COND_INITIALIZER;
 struct hw_deviceio_t {
   const hw_deviceio_ops_t *ops;
   hw_deviceio_bus_t bus;
+
+  // hw_deviceio_lock(): who holds it, how many times, and whether a transfer
+  // in the background, started by the holder, is a chain its callbacks can
+  // continue. Under _HW_DEVICEIO_LOCK().
+  unsigned depth;
+  bool chain;
+#ifdef SYSTEM_NAME_PICO
+  uint8_t owner; // a core
+#else
+  pthread_t owner;
+#endif
+
 #ifndef SYSTEM_NAME_PICO
   // A transfer in the background on a host, for a backend without one of its
   // own, which a thread runs with the backend's xfr - guarded by the lock
@@ -111,6 +125,8 @@ hw_deviceio_t *_hw_deviceio_alloc_handle(const hw_deviceio_ops_t *ops,
     device->calling = 0;
     device->closing = false;
 #endif
+    device->depth = 0;
+    device->chain = false;
     device->bus = bus;
     device->ops = ops;
   }
@@ -127,11 +143,22 @@ const hw_deviceio_ops_t *_hw_deviceio_ops(const hw_deviceio_t *device) {
 }
 
 #ifndef SYSTEM_NAME_PICO
+// The device whose transfer's callback this thread is running, if any
+static _Thread_local hw_deviceio_t *_hw_deviceio_calling = NULL;
+
+// Whether the caller can use the device, under _HW_DEVICEIO_LOCK(): it isn't
+// locked, the caller holds it, or it's a callback continuing the holder's chain
+static bool _hw_deviceio_mine(const hw_deviceio_t *device) {
+  return device->depth == 0 || pthread_equal(device->owner, pthread_self()) ||
+         (device->chain && _hw_deviceio_calling == device);
+}
+
 // Claims the device for a blocking call, waiting for a transfer which is
-// running, so nothing else starts until it's released. False if it's closing.
+// running, and for anyone else's lock, so nothing else starts until it's
+// released. False if it's closing.
 static bool _hw_deviceio_claim(hw_deviceio_t *device) {
   _HW_DEVICEIO_LOCK();
-  while (device->busy && !device->closing) {
+  while ((device->busy || !_hw_deviceio_mine(device)) && !device->closing) {
     pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
   }
   bool claimed = !device->closing;
@@ -179,8 +206,11 @@ static void *_hw_deviceio_worker(void *arg) {
   pthread_cond_broadcast(&_hw_deviceio_idle);
   _HW_DEVICEIO_UNLOCK();
 
-  // The device can be used again from here, unless it's closing
+  // The device can be used again from here, unless it's closing, and the
+  // callback can continue a chain the holder of its lock started
+  _hw_deviceio_calling = device;
   callback(device, transferred, userdata);
+  _hw_deviceio_calling = NULL;
   _HW_DEVICEIO_LOCK();
   device->calling--;
   pthread_cond_broadcast(&_hw_deviceio_idle);
@@ -222,10 +252,33 @@ static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx
   return started;
 }
 #else
-// On a Pico, a backend's own xfr_async claims the bus itself
-static inline bool _hw_deviceio_claim(hw_deviceio_t *device) {
-  (void)device;
-  return true;
+// Whether the caller can use the device, under _HW_DEVICEIO_LOCK(): it isn't
+// locked, the caller's core holds it (not in an interrupt), or it's a
+// transfer's callback, in an interrupt, continuing the holder's chain
+static bool _hw_deviceio_mine(const hw_deviceio_t *device) {
+  if (device->depth == 0) {
+    return true;
+  }
+  return __get_current_exception() != 0 ? device->chain
+                                        : device->owner == get_core_num();
+}
+
+// On a Pico, a backend claims the bus itself: this waits for anyone else's
+// lock, or fails in an interrupt, which can't wait
+static bool _hw_deviceio_claim(hw_deviceio_t *device) {
+  bool irq = __get_current_exception() != 0;
+  while (true) {
+    _HW_DEVICEIO_LOCK();
+    bool mine = _hw_deviceio_mine(device);
+    _HW_DEVICEIO_UNLOCK();
+    if (mine) {
+      return true;
+    }
+    if (irq) {
+      return false;
+    }
+    tight_loop_contents();
+  }
 }
 static inline void _hw_deviceio_release(hw_deviceio_t *device) { (void)device; }
 static inline void _hw_deviceio_quiesce(hw_deviceio_t *device) { (void)device; }
@@ -236,6 +289,72 @@ static inline void _hw_deviceio_quiesce(hw_deviceio_t *device) { (void)device; }
 
 hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device) {
   return _hw_deviceio_valid(device) ? device->bus : hw_deviceio_i2c;
+}
+
+bool hw_deviceio_lock(hw_deviceio_t *device) {
+  if (!_hw_deviceio_valid(device)) {
+    return false;
+  }
+#ifdef SYSTEM_NAME_PICO
+  if (__get_current_exception() != 0) {
+    return false; // an interrupt can't wait, or hold it
+  }
+  uint8_t me = (uint8_t)get_core_num();
+  bool first;
+  while (true) {
+    _HW_DEVICEIO_LOCK();
+    bool free = device->depth == 0 || device->owner == me;
+    if (free) {
+      first = device->depth++ == 0;
+      device->owner = me;
+    }
+    _HW_DEVICEIO_UNLOCK();
+    if (free) {
+      break;
+    }
+    tight_loop_contents();
+  }
+  // Locked, once a transfer in the background has finished
+  if (first && device->ops->wait != NULL) {
+    device->ops->wait(device);
+  }
+#else
+  pthread_t me = pthread_self();
+  _HW_DEVICEIO_LOCK();
+  while (device->depth > 0 && !pthread_equal(device->owner, me)) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  bool first = device->depth++ == 0;
+  device->owner = me;
+  // Locked, once a transfer in the background has finished
+  while (first && device->busy) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  _HW_DEVICEIO_UNLOCK();
+  if (first && device->ops->wait != NULL) {
+    device->ops->wait(device);
+  }
+#endif
+  return true;
+}
+
+void hw_deviceio_unlock(hw_deviceio_t *device) {
+  if (!_hw_deviceio_valid(device)) {
+    return;
+  }
+#ifdef SYSTEM_NAME_PICO
+  bool holder = __get_current_exception() == 0 && device->owner == get_core_num();
+#else
+  bool holder = pthread_equal(device->owner, pthread_self());
+#endif
+  _HW_DEVICEIO_LOCK();
+  if (device->depth > 0 && holder && --device->depth == 0) {
+    device->chain = false;
+#ifndef SYSTEM_NAME_PICO
+    pthread_cond_broadcast(&_hw_deviceio_idle);
+#endif
+  }
+  _HW_DEVICEIO_UNLOCK();
 }
 
 void hw_deviceio_deinit(hw_deviceio_t *device) {
@@ -262,6 +381,19 @@ bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t 
       callback == NULL) {
     return false;
   }
+
+  // Not while someone else holds the device; and the holder's is a chain, its
+  // callbacks continuing it
+  _HW_DEVICEIO_LOCK();
+  bool mine = _hw_deviceio_mine(device);
+  if (mine && device->depth > 0) {
+    device->chain = true;
+  }
+  _HW_DEVICEIO_UNLOCK();
+  if (!mine) {
+    return false;
+  }
+
   if (device->ops->xfr_async != NULL) {
     return device->ops->xfr_async(device, data, tx, rx, callback, userdata);
   }

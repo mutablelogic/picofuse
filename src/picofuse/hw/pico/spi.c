@@ -519,6 +519,14 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
 }
 
 // What's sent while reading, by the blocking calls and by DMA
+// Waits for a DMA transfer to finish, by claiming the bus and letting it go
+static void _hw_spi_ops_wait(hw_deviceio_t *device) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (_hw_spi_claim_blocking(ctx)) {
+    _hw_spi_release_blocking(ctx);
+  }
+}
+
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,
@@ -526,6 +534,7 @@ static const hw_deviceio_ops_t _hw_spi_ops = {
     .deinit = _hw_spi_ops_deinit,
     .xfr_async = _hw_spi_ops_xfr_async,
     .set_config = _hw_spi_ops_set_config,
+    .wait = _hw_spi_ops_wait,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
