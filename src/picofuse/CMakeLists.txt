@@ -8,6 +8,9 @@ add_subdirectory(hw/${SYSTEM_NAME_LOWER})
 # pix provides shared pixel/display types, drawn on by dev's display backends
 add_subdirectory(pix)
 
+# fs provides filesystems on hw's block devices
+add_subdirectory(fs)
+
 # dev provides drivers for external peripherals
 add_subdirectory(dev)
 

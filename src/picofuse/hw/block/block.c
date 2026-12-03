@@ -84,6 +84,10 @@ size_t hw_block_count(const hw_block_t *block) {
   return _hw_block_valid(block) ? __atomic_load_n(&block->count, __ATOMIC_RELAXED) : 0u;
 }
 
+uint32_t hw_block_generation(const hw_block_t *block) {
+  return _hw_block_valid(block) ? __atomic_load_n(&block->generation, __ATOMIC_RELAXED) : 0u;
+}
+
 size_t hw_block_size(const hw_block_t *block) {
   return _hw_block_valid(block) ? block->size : 0u;
 }

@@ -3,6 +3,7 @@
 #include <picofuse/hw/block.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -24,6 +25,7 @@ struct hw_block_t {
   const hw_block_callbacks_t *callbacks;
   void *userdata;
   size_t count; // read and written atomically, as a removable device's changes
+  uint32_t generation; // atomic: changed each time a removable device's medium is
   size_t size;
   _Alignas(max_align_t) uint8_t context[BLOCK_CONTEXT_SIZE];
 };

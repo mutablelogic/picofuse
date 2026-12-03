@@ -341,6 +341,7 @@ static void _hw_sdcard_insert(hw_block_t *block, _hw_sdcard_t *sd) {
   size_t count = 0;
   bool hc = false, none = false;
   if (_hw_sdcard_start(sd, &count, &hc, &none)) {
+    __atomic_add_fetch(&block->generation, 1u, __ATOMIC_RELAXED); // perhaps another card
     __atomic_store_n(&block->count, count, __ATOMIC_RELAXED);
     sd->status = hw_sdcard_ready | (hc ? hw_sdcard_hc : 0);
   } else {

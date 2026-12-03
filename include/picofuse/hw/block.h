@@ -105,6 +105,19 @@ hw_block_t *hw_block_init_device(const char *path, bool write);
 size_t hw_block_count(const hw_block_t *block);
 
 /**
+ * @brief Return which medium a removable device has.
+ * @ingroup Block
+ * @param block Block handle.
+ * @return A number which changes each time a medium is inserted, such as an SD
+ * card, or `0` when invalid, or for a device which can't be changed.
+ *
+ * Something which keeps state about what's on the device, such as a mounted
+ * filesystem, takes it when it starts, and stops writing once it changes: the
+ * medium may be another one, even if a card was swapped between polls.
+ */
+uint32_t hw_block_generation(const hw_block_t *block);
+
+/**
  * @brief Return the block size in bytes.
  * @ingroup Block
  * @param block Block handle.

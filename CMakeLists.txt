@@ -37,6 +37,10 @@ option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 # they're left out. SDL on a Mac or Linux, and DRM on Linux; boards have neither.
 option(PICOFUSE_SDL "SDL windows on a Mac or Linux, which need SDL3" ON)
 option(PICOFUSE_DRM "The whole screen through DRM on Linux, which needs the kernel's headers" ON)
+# Filesystems for volumes on block devices (fs/volume.h): FAT through FatFs,
+# and LittleFS
+option(PICOFUSE_FATFS "FAT filesystems, through FatFs" ON)
+option(PICOFUSE_LITTLEFS "LittleFS filesystems" ON)
 
 # Logic if building for a Pico board
 if(DEFINED PICO_BOARD)
