@@ -7,17 +7,19 @@
 
 // dev_ssd1677_display() on Waveshare's 7.5inch HD e-Paper HAT on a Raspberry
 // Pi: /dev/spidev0.0, /DC GPIO25, /RESET GPIO17, BUSY GPIO24, and on newer
-// HATs the panel's power on GPIO18. A border, a solid block in the top left
-// corner, a checkerboard on the left, stripes on the right and a cross between,
-// refreshed once, which can be looked at, and which stays. Without a panel
-// BUSY's pulled down, so it still runs, and only the refresh's timing differs.
-// Linux-only.
+// HATs the panel's power on GPIO18, rotated by 180 degrees, as the HAT's
+// cable has it. A border, a solid block in the top left corner, a checkerboard
+// on the left, stripes on the right and a cross between, with a full refresh,
+// and then a block moved along the bottom with partial ones, which can be
+// looked at, and which stays. Without a panel BUSY's pulled down, so it still
+// runs, and only the refreshes' timing differs. Linux-only.
 
 #define PIN_DC 25
 #define PIN_RST 17
 #define PIN_BUSY 24
 #define PIN_PWR 18
 #define CHECK 32
+#define MOVES 3
 
 static int _draws = 0;
 
@@ -59,11 +61,35 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
     pix_size_t edge = i < 2 ? (pix_size_t){.w = size.w, .h = 4} : (pix_size_t){.w = 4, .h = size.h};
     pix_bitmap_fill_rect(bitmap, at[i], edge, PIX_COLOR_BLACK);
   }
+
+  // The block which moves, a step each redraw after the first
+  pix_bitmap_fill_rect(bitmap, (pix_point_t){.x = (int16_t)(24 + (_draws - 1) * 96), .y = (int16_t)(h - 88)},
+                       (pix_size_t){.w = 64, .h = 64}, PIX_COLOR_BLACK);
+}
+
+// A redraw of the rows the block moves along, and its refresh waited for, and
+// how long it took, and a poll after it, so it's ready again
+static uint32_t _refresh(pix_display_t *display, dev_ssd1677_t *ssd1677, pix_size_t panel) {
+  int draws = _draws;
+  uint64_t start = sys_timestamp_ms();
+  pix_display_invalidate(display, (pix_point_t){.y = (int16_t)(panel.h - 88)},
+                         (pix_size_t){.w = panel.w, .h = 64});
+  while (_draws == draws && sys_timestamp_ms() - start < 1000) {
+    pix_poll();
+  }
+  test_assert(_draws == draws + 1);
+  while (dev_ssd1677_busy(ssd1677) && sys_timestamp_ms() - start < 10000) {
+    sys_sleep_ms(5);
+  }
+  uint32_t ms = (uint32_t)(sys_timestamp_ms() - start);
+  test_assert(!dev_ssd1677_busy(ssd1677));
+  pix_poll();
+  return ms;
 }
 
 test_main_hw(0) {
   test_assert(dev_ssd1677_display(NULL) == NULL);
-  test_assert(dev_ssd1677_init(NULL, NULL, NULL, NULL) == NULL);
+  test_assert(dev_ssd1677_init(NULL, NULL, NULL, NULL, NULL) == NULL);
   test_assert(!dev_ssd1677_busy(NULL));
 
   if (access("/dev/spidev0.0", R_OK | W_OK) != 0) {
@@ -80,9 +106,14 @@ test_main_hw(0) {
   hw_gpio_set(pwr, true);
   sys_sleep_ms(100);
 
-  test_assert(dev_ssd1677_init(spi, NULL, rst, busy) == NULL);
+  test_assert(dev_ssd1677_init(spi, NULL, rst, busy, NULL) == NULL);
+  test_assert(dev_ssd1677_init(spi, dc, rst, busy, &(dev_ssd1677_config_t){.rotation = 90}) == NULL);
+  test_assert(dev_ssd1677_init(spi, dc, rst, busy, &(dev_ssd1677_config_t){.width = 884}) == NULL);
+  test_assert(dev_ssd1677_init(spi, dc, rst, busy, &(dev_ssd1677_config_t){.width = 968}) == NULL);
+  test_assert(dev_ssd1677_init(spi, dc, rst, busy, &(dev_ssd1677_config_t){.height = 681}) == NULL);
   uint64_t start = sys_timestamp_ms();
-  dev_ssd1677_t *ssd1677 = dev_ssd1677_init(spi, dc, rst, busy);
+  dev_ssd1677_config_t ssd_config = {.rotation = 180, .partial = MOVES};
+  dev_ssd1677_t *ssd1677 = dev_ssd1677_init(spi, dc, rst, busy, &ssd_config);
   test_assert(ssd1677 != NULL);
   sys_printf("[dev_ssd1677] started in %ums\n", (unsigned)(sys_timestamp_ms() - start));
   pix_size_t panel;
@@ -92,29 +123,21 @@ test_main_hw(0) {
   test_assert(display != NULL);
   pix_display_set_callback(display, _draw, NULL);
 
-  // One redraw, which is the whole panel, and which isn't redrawn until the
-  // panel's refreshed. BUSY can fall between its check and the poll's, when
-  // the poll redraws it, and that's the second refresh, which is waited for too.
-  start = sys_timestamp_ms();
+  // The first redraw's a full refresh, and the rest partial ones, each only
+  // once the one before's done
   test_assert(pix_poll() && _draws == 1);
   bool refreshing = dev_ssd1677_busy(ssd1677);
-  pix_display_invalidate_all(display);
-  bool redrawn = false;
+  test_assert(!refreshing || !pix_poll());
   while (dev_ssd1677_busy(ssd1677) && sys_timestamp_ms() - start < 10000) {
-    if (pix_poll()) {
-      redrawn = true;
-      break;
-    }
-    sys_sleep_ms(10);
+    sys_sleep_ms(5);
   }
-  uint32_t refresh_ms = (uint32_t)(sys_timestamp_ms() - start);
-  sys_printf("[dev_ssd1677] %ux%u refreshed in %ums%s\n", panel.w, panel.h, (unsigned)refresh_ms,
-             refreshing ? "" : ", so there's no panel attached");
-  uint64_t second = sys_timestamp_ms();
-  while (redrawn && dev_ssd1677_busy(ssd1677) && sys_timestamp_ms() - second < 10000) {
-    sys_sleep_ms(10);
+  pix_poll();
+  sys_printf("[dev_ssd1677] %ux%u full refresh in %ums%s\n", panel.w, panel.h,
+             (unsigned)(sys_timestamp_ms() - start), refreshing ? "" : ", so there's no panel attached");
+  for (int i = 0; i < MOVES; i++) {
+    sys_printf("[dev_ssd1677] partial refresh in %ums\n", (unsigned)_refresh(display, ssd1677, panel));
   }
-  test_assert(!dev_ssd1677_busy(ssd1677) && _draws == (redrawn ? 2 : 1));
+  test_assert(_draws == 1 + MOVES);
 
   pix_display_deinit(display);
   dev_ssd1677_deinit(ssd1677);
