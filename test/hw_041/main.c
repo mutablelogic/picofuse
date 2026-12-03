@@ -1,6 +1,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
+#include <stdlib.h>
 
 // Infrared: refused without a pin, or with the same one twice, and
 // elsewhere than a Pico. On a Pico, with nothing attached to GP2 and GP3:
@@ -8,7 +9,10 @@
 // are marks and spaces as long as they were, then a timeout, with no space
 // reported after a timeout; transmitting takes as long as its durations,
 // and leaves the LED's pin low, whichever it ends on; deinitializing
-// releases the pins; and the pool has HW_INFRARED_CAPACITY handles.
+// releases the pins; and the pool has HW_INFRARED_CAPACITY handles. On
+// Linux, with a LIRC device which receives what it sends, as rc-loopback's
+// does ("sudo modprobe rc-loopback"), at /dev/lirc0 or LIRC_DEVICE: what's
+// sent is received, then a timeout, and the gap after it isn't a space.
 
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/gpio.h>
@@ -24,7 +28,7 @@
 #define PIN_RX 0
 #endif
 
-#define EVENTS 8
+#define EVENTS 16
 
 typedef struct {
   hw_infrared_event_t event[EVENTS];
@@ -71,7 +75,83 @@ static uint64_t transmit_us(hw_infrared_t *ir, const uint32_t *durations, size_t
 }
 #endif
 
+#if defined(SYSTEM_NAME_LINUX)
+// Waits for a timeout, or for so long
+static void wait_timeout(events_t *e) {
+  for (int i = 0; i < 100; i++) {
+    uint32_t n = sys_atomic_get(&e->count);
+    if (n > 0 && e->event[n - 1] == hw_infrared_event_timeout) {
+      return;
+    }
+    sys_sleep_ms(10);
+  }
+}
+
+// What's sent is received, as long as it was, to within what the kernel
+// rounds it to
+static void test_device(void) {
+  const char *path = getenv("LIRC_DEVICE") != NULL ? getenv("LIRC_DEVICE") : "/dev/lirc0";
+  test_assert(hw_infrared_init_device("/dev/lirc-none", NULL, NULL) == NULL);
+  hw_infrared_config_t config = {.timeout_us = 20000};
+  hw_infrared_t *ir = hw_infrared_init_device(path, path, &config);
+  if (ir == NULL) {
+    sys_printf("hw_041: no LIRC device which sends and receives at %s, so not that\n", path);
+    return;
+  }
+  test_assert(hw_infrared_can_receive(ir) && hw_infrared_can_send(ir));
+
+  events_t e = {0};
+  test_assert(hw_infrared_set_callback(ir, on_event, &e));
+  const uint32_t nec[] = {9000, 4500, 560, 560, 560, 1690, 560};
+  test_assert(hw_infrared_transmit(ir, nec, 7));
+  wait_timeout(&e);
+  test_assert(sys_atomic_get(&e.count) == 8);
+  for (size_t i = 0; i < 7; i++) {
+    test_assert(e.event[i] == (i % 2 == 0 ? hw_infrared_event_mark : hw_infrared_event_space));
+    test_assert(e.duration_us[i] + 100 >= nec[i] && e.duration_us[i] <= nec[i] + 100);
+  }
+  test_assert(e.event[7] == hw_infrared_event_timeout);
+
+  // Ending on a space, which is waited out, not sent; and after the
+  // timeout, the next mark has no space before it
+  sys_atomic_set(&e.count, 0);
+  uint64_t start = sys_timestamp_ms();
+  test_assert(hw_infrared_transmit(ir, nec, 6));
+  test_assert(sys_timestamp_ms() - start >= 16);
+  wait_timeout(&e);
+  test_assert(sys_atomic_get(&e.count) == 6);
+  test_assert(e.event[0] == hw_infrared_event_mark);
+  test_assert(e.event[4] == hw_infrared_event_mark);
+  test_assert(e.event[5] == hw_infrared_event_timeout);
+
+  // The pool, once it's full
+  hw_infrared_t *more[HW_INFRARED_CAPACITY] = {NULL};
+  for (size_t i = 0; i + 1 < HW_INFRARED_CAPACITY; i++) {
+    more[i] = hw_infrared_init_device(path, NULL, NULL);
+    test_assert(more[i] != NULL);
+  }
+  test_assert(hw_infrared_init_device(path, NULL, NULL) == NULL);
+  for (size_t i = 0; i + 1 < HW_INFRARED_CAPACITY; i++) {
+    hw_infrared_deinit(more[i]);
+  }
+  hw_infrared_deinit(ir);
+
+  // Receiving only, which doesn't send
+  ir = hw_infrared_init_device(path, NULL, NULL);
+  test_assert(ir != NULL);
+  test_assert(hw_infrared_can_receive(ir) && !hw_infrared_can_send(ir));
+  test_assert(!hw_infrared_transmit(ir, nec, 1));
+  hw_infrared_deinit(ir);
+}
+#endif
+
 test_main_hw(0) {
+  test_assert(hw_infrared_init_device(NULL, NULL, NULL) == NULL);
+#if defined(SYSTEM_NAME_LINUX)
+  test_device();
+#else
+  test_assert(hw_infrared_init_device("/dev/lirc0", "/dev/lirc0", NULL) == NULL);
+#endif
   test_assert(hw_infrared_init(NULL, NULL, NULL) == NULL);
   hw_infrared_deinit(NULL);
   test_assert(!hw_infrared_can_receive(NULL));
@@ -175,7 +255,7 @@ test_main_hw(0) {
   hw_gpio_deinit(tx);
   hw_gpio_deinit(rx);
 #else
-  // Not here yet: the pin's still the caller's
+  // Not pins: the pin's still the caller's
   test_assert(hw_infrared_init(rx, NULL, NULL) == NULL);
   hw_gpio_deinit(rx);
 #endif

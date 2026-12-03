@@ -16,7 +16,10 @@
  * receiver and an IR LED are physically independent hardware - pass
  * NULL for whichever pin you don't want.
  *
- * Only on a Pico, for now: elsewhere hw_infrared_init() returns NULL.
+ * On a Pico, it's pins, with hw_infrared_init(). On Linux, it's the
+ * kernel's LIRC devices, /dev/lircN, with hw_infrared_init_device(): on a
+ * Raspberry Pi, the gpio-ir overlay makes one for a receiver and gpio-ir-tx
+ * for an IR LED, and rc-loopback makes one which receives what it sends.
  *
  * @code
  * hw_gpio_t *rx = hw_gpio_init(0, 22, hw_gpio_none);
@@ -76,7 +79,9 @@ typedef enum {
  * @brief Infrared receive callback.
  * @ingroup Infrared
  *
- * Called in an interrupt on a Pico, so it's short, and doesn't wait.
+ * Called in an interrupt on a Pico, and on a thread of its own on Linux, so
+ * it's short, and doesn't wait. It doesn't set the callback, or deinitialize
+ * the handle, which on Linux wait for it.
  *
  * @param ir The handle the event occurred on.
  * @param event Which kind of event this is.
@@ -132,7 +137,8 @@ typedef struct {
  * use default carrier frequency and receive timeout.
  * @return An initialized handle, which owns the pins from then on, or NULL,
  * when they're left as they were, if both @p rx_pin and @p tx_pin are NULL,
- * they're the same pin, initialization fails, or the pool is exhausted.
+ * they're the same pin, initialization fails, the pool is exhausted, or it
+ * isn't a Pico.
  * Release it with hw_infrared_deinit().
  *
  * Receive events are not reported anywhere until a callback is attached
@@ -142,6 +148,23 @@ typedef struct {
  */
 hw_infrared_t *hw_infrared_init(hw_gpio_t *rx_pin, hw_gpio_t *tx_pin,
                                 const hw_infrared_config_t *config);
+
+/**
+ * @brief Initialize an Infrared receiver and/or transmitter by device path.
+ * @ingroup Infrared
+ * @param rx_device A LIRC device which receives, such as `/dev/lirc0`, or
+ * NULL to not enable receiving.
+ * @param tx_device A LIRC device which transmits, or NULL to not enable
+ * transmitting. It can be the same as @p rx_device.
+ * @param config Optional pointer to extended configuration. Pass NULL to
+ * use default carrier frequency and receive timeout. Each is set if the
+ * device can set it, and the timeout's kept to what it can do.
+ * @return An initialized handle, or NULL if both are NULL, a device can't be
+ * opened or can't receive or send pulses and spaces, the pool is exhausted,
+ * or it isn't Linux. Release it with hw_infrared_deinit().
+ */
+hw_infrared_t *hw_infrared_init_device(const char *rx_device, const char *tx_device,
+                                       const hw_infrared_config_t *config);
 
 /**
  * @brief Deinitialize and release an Infrared handle, and its pins.
