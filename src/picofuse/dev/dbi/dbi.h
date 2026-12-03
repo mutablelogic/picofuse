@@ -50,8 +50,16 @@ bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, ui
 // The same, without memory write, which the chain sends: /DC's low
 bool _dev_dbi_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 
-// Ends the pixels after a window, from the thread which set it: the chip
-// select released, and the device let go
+// Writes a command, and holds the chip select, and the device, for its data,
+// which _dev_dbi_data() sends in pieces, until _dev_dbi_end()
+bool _dev_dbi_begin(_dev_dbi_t *dbi, uint8_t cmd);
+
+// Sends a piece of the data after _dev_dbi_begin(), of no more than Linux's
+// spidev takes in one transfer, 4096 bytes
+bool _dev_dbi_data(_dev_dbi_t *dbi, const uint8_t *data, size_t n);
+
+// Ends the pixels after a window, or the data after _dev_dbi_begin(), from the
+// thread which started them: the chip select released, and the device let go
 void _dev_dbi_end(_dev_dbi_t *dbi);
 
 // Releases the chip select, at the end of pixels sent in the background,

@@ -9,7 +9,7 @@
  * A pin on a host platform isn't a fixed hardware register - it's either
  * the OS's own native GPIO interface or a device sitting behind an FTDI
  * adapter - so each backend (native chardev, FTDI, ...) implements this and
- * hands it to `_hw_gpio_construct()` at `hw_gpio_init()` time. Every public
+ * sets it in the handle it hands out from `hw_gpio_init()`. Every public
  * `hw_gpio_*` operation (see gpio.c) dispatches through whichever table the
  * handle was constructed with.
  */
@@ -25,18 +25,21 @@ typedef struct hw_gpio_ops_t {
 } hw_gpio_ops_t;
 
 /**
- * @brief Construct a handle bound to a backend and its private context.
+ * @brief A handle: a backend's operations and its private context.
  *
- * `hw_gpio_t`'s own layout stays private to gpio.c - this is the only way
- * a backend gets to create one. Returns `NULL` if `ops` is `NULL` or
- * allocation fails.
+ * A backend keeps each handle in its own storage, such as its static context
+ * for the pin, so none is allocated: it sets both when it hands one out from
+ * `hw_gpio_init()`, and clears `ops` when it's deinitialized, after which it
+ * isn't valid.
  */
-hw_gpio_t *_hw_gpio_construct(const hw_gpio_ops_t *ops, void *context);
+struct hw_gpio_t {
+  const hw_gpio_ops_t *ops;
+  void *context;
+};
 
 /**
  * @brief Get a handle's backend-private context.
- * @return The same pointer passed to `_hw_gpio_construct()`, or `NULL` if
- * `gpio` is invalid.
+ * @return Its context, or `NULL` if `gpio` is `NULL`.
  */
 void *_hw_gpio_context(const hw_gpio_t *gpio);
 

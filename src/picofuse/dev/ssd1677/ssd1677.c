@@ -67,13 +67,13 @@ struct dev_ssd1677_t {
 // sent
 typedef struct {
   dev_ssd1677_t *ssd1677;
-  uint8_t *shadow;
   size_t stride, bytes;
   bool sent;      // a refresh is running, of the shadow, as it was sent
   uint16_t y, rows; // the rows it sent, in the panel's order
   bool synced;    // the red RAM has what's on the panel, for a partial refresh
   uint8_t since;  // partial refreshes since the last full one
   bool failed;    // a refresh couldn't be sent, so it's drawn again
+  uint8_t shadow[]; // PIX_FMT_MONO, in the same allocation
 } _dev_ssd1677_display_t;
 
 typedef struct {
@@ -255,7 +255,6 @@ static void _ssd1677_free(_dev_ssd1677_display_t *d) {
     return;
   }
   _ssd1677_wait(d->ssd1677, SSD1677_REFRESH_TIMEOUT_MS);
-  sys_free(d->shadow);
   sys_free(d);
 }
 
@@ -339,22 +338,17 @@ pix_display_t *dev_ssd1677_display(dev_ssd1677_t *ssd1677) {
   if (ssd1677 == NULL) {
     return NULL;
   }
-  _dev_ssd1677_display_t *d = sys_calloc(1, sizeof(_dev_ssd1677_display_t));
+  pix_size_t size = ssd1677->dbi.size;
+  size_t stride = size.w / 8u;
+  _dev_ssd1677_display_t *d = sys_calloc(1, sizeof(_dev_ssd1677_display_t) + stride * size.h);
   if (d == NULL) {
     return NULL;
   }
-  pix_size_t size = ssd1677->dbi.size;
   d->ssd1677 = ssd1677;
-  d->stride = size.w / 8u;
+  d->stride = stride;
   d->bytes = d->stride * size.h;
-  d->shadow = sys_calloc(size.h, d->stride);
-  if (d->shadow == NULL) {
-    sys_free(d);
-    return NULL;
-  }
   pix_display_t *display = _pix_display_alloc(&_ssd1677_ops, size, PIX_FMT_MONO);
   if (display == NULL) {
-    sys_free(d->shadow);
     sys_free(d);
     return NULL;
   }

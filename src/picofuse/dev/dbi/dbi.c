@@ -46,6 +46,23 @@ bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t 
   return ok;
 }
 
+bool _dev_dbi_begin(_dev_dbi_t *dbi, uint8_t cmd) {
+  if (!hw_deviceio_lock(dbi->device)) { // until _dev_dbi_end()
+    return false;
+  }
+  _dev_dbi_select(dbi, true);
+  if (!_dev_dbi_send(dbi, cmd, NULL, 0)) {
+    _dev_dbi_end(dbi);
+    return false;
+  }
+  hw_gpio_set(dbi->dc_pin, true);
+  return true;
+}
+
+bool _dev_dbi_data(_dev_dbi_t *dbi, const uint8_t *data, size_t n) {
+  return n == 0 || hw_deviceio_xfr(dbi->device, (void *)data, n, 0, 0) == n;
+}
+
 void _dev_dbi_end(_dev_dbi_t *dbi) {
   _dev_dbi_select(dbi, false);
   hw_deviceio_unlock(dbi->device);

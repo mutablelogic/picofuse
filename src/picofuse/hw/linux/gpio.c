@@ -31,7 +31,7 @@ typedef struct _hw_gpio_ctx_t {
   uint8_t bank;
   uint8_t pin;
   bool claimed;
-  hw_gpio_t *gpio;              // the handle which claimed it
+  hw_gpio_t handle;             // the handle, bound while it's claimed
   hw_gpio_mode_t mode;          // as it was requested
   hw_gpio_callback_t callback;  // or NULL, when its edges aren't asked for
   void *userdata;
@@ -242,7 +242,7 @@ static void _hw_gpio_deinit(hw_gpio_t *gpio) {
 
   sys_mutex_lock(_hw_gpio_mutex);
   ctx->claimed = false;
-  ctx->gpio = NULL;
+  ctx->handle = (hw_gpio_t){0};
   ctx->mode = hw_gpio_none;
   sys_mutex_unlock(_hw_gpio_mutex);
 }
@@ -298,19 +298,11 @@ hw_gpio_t *hw_gpio_init(uint8_t bank, uint8_t pin, hw_gpio_mode_t mode) {
     return NULL;
   }
 
-  hw_gpio_t *gpio = _hw_gpio_construct(&_hw_gpio_ops, ctx);
-  if (gpio == NULL) {
-    _hw_gpio_release_line(bank, pin);
-    sys_mutex_lock(_hw_gpio_mutex);
-    ctx->claimed = false;
-    ctx->mode = hw_gpio_none;
-    sys_mutex_unlock(_hw_gpio_mutex);
-    return NULL;
-  }
+  // The line's own handle, which isn't allocated
   sys_mutex_lock(_hw_gpio_mutex);
-  ctx->gpio = gpio;
+  ctx->handle = (hw_gpio_t){.ops = &_hw_gpio_ops, .context = ctx};
   sys_mutex_unlock(_hw_gpio_mutex);
-  return gpio;
+  return &ctx->handle;
 }
 
 /** @brief No board-default user-button concept on generic Linux GPIO. */
@@ -686,7 +678,7 @@ static void _hw_gpio_event_thread(void *arg) {
       sys_mutex_lock(_hw_gpio_mutex);
       hw_gpio_callback_t callback = ctx->callback;
       void *userdata = ctx->userdata;
-      hw_gpio_t *gpio = ctx->gpio;
+      hw_gpio_t *gpio = ctx->claimed ? &ctx->handle : NULL;
       sys_mutex_unlock(_hw_gpio_mutex);
       if (callback != NULL && gpio != NULL) {
         callback(gpio, hw_event, userdata);

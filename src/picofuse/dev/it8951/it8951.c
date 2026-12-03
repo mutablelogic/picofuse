@@ -80,11 +80,11 @@ struct dev_it8951_t {
 
 typedef struct {
   dev_it8951_t *it8951;
-  uint8_t *shadow; // PIX_FMT_GRAY4
   size_t stride;
   bool full;     // there's been a full refresh
   uint8_t since; // partial refreshes since the last full one
   bool failed;   // a refresh couldn't be sent, so it's drawn again
+  uint8_t shadow[]; // PIX_FMT_GRAY4, in the same allocation
 } _dev_it8951_display_t;
 
 typedef struct {
@@ -306,7 +306,6 @@ static void _it8951_free(_dev_it8951_display_t *d) {
     return;
   }
   _it8951_wait(d->it8951, IT8951_REFRESH_TIMEOUT_MS);
-  sys_free(d->shadow);
   sys_free(d);
 }
 
@@ -423,21 +422,15 @@ pix_display_t *dev_it8951_display(dev_it8951_t *it8951) {
   if (it8951 == NULL) {
     return NULL;
   }
-  _dev_it8951_display_t *d = sys_calloc(1, sizeof(_dev_it8951_display_t));
+  size_t stride = it8951->panel.w / 2u;
+  _dev_it8951_display_t *d = sys_malloc(sizeof(_dev_it8951_display_t) + stride * it8951->panel.h);
   if (d == NULL) {
     return NULL;
   }
-  d->it8951 = it8951;
-  d->stride = it8951->panel.w / 2u;
-  d->shadow = sys_malloc(d->stride * it8951->panel.h);
-  if (d->shadow == NULL) {
-    sys_free(d);
-    return NULL;
-  }
-  memset(d->shadow, 0xFF, d->stride * it8951->panel.h); // white
+  *d = (_dev_it8951_display_t){.it8951 = it8951, .stride = stride};
+  memset(d->shadow, 0xFF, stride * it8951->panel.h); // white
   pix_display_t *display = _pix_display_alloc(&_it8951_ops, it8951->panel, PIX_FMT_GRAY4);
   if (display == NULL) {
-    sys_free(d->shadow);
     sys_free(d);
     return NULL;
   }

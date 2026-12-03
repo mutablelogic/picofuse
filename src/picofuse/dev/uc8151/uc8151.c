@@ -48,9 +48,10 @@
 
 // The frame: a column of 128 pixels at a time, 16 bytes, the top pixel in the
 // first byte's most significant bit, and 1 white. A partial window's the same,
-// of its columns, and of the bytes of them in it.
+// of its columns, and of the bytes of them in it. It's sent as it's made, a
+// few columns at a time, from a buffer on the stack.
 #define UC8151_COLUMN_BYTES (DEV_UC8151_HEIGHT / 8u)
-#define UC8151_FRAME_BYTES (DEV_UC8151_WIDTH * UC8151_COLUMN_BYTES)
+#define UC8151_FRAME_CHUNK (16u * UC8151_COLUMN_BYTES)
 
 // The waveforms, faster than the controller's own, as Pimoroni's medium_luts(),
 // fast_luts() and turbo_luts(): each has three phases, with the frames of each
@@ -87,12 +88,11 @@ struct dev_uc8151_t {
 
 typedef struct {
   dev_uc8151_t *uc8151;
-  uint8_t *shadow; // PIX_FMT_MONO, row by row
   size_t stride;
-  uint8_t *frame;  // the panel's order, column by column
   bool full;       // there's been a full refresh
   uint8_t since;   // partial refreshes since the last full one
   bool failed;     // a refresh couldn't be sent, so it's drawn again
+  uint8_t shadow[DEV_UC8151_HEIGHT * (DEV_UC8151_WIDTH / 8)]; // PIX_FMT_MONO, row by row
 } _dev_uc8151_display_t;
 
 typedef struct {
@@ -204,6 +204,28 @@ static void _uc8151_column(const _dev_uc8151_display_t *d, uint16_t x, uint16_t 
   }
 }
 
+// The frame, of the columns from x, and the bytes of them from bank, in the
+// panel's column order, made and sent a few columns at a time
+static bool _uc8151_frame(dev_uc8151_t *uc8151, const _dev_uc8151_display_t *d, uint16_t x,
+                          uint16_t columns, uint16_t bank, uint16_t banks) {
+  if (!_dev_dbi_begin(&uc8151->dbi, UC8151_DTM2)) {
+    return false;
+  }
+  uint8_t buf[UC8151_FRAME_CHUNK];
+  size_t n = 0;
+  bool ok = true;
+  for (uint16_t i = 0; ok && i < columns; i++) {
+    _uc8151_column(d, (uint16_t)(x + i), bank, banks, buf + n);
+    n += banks;
+    if (n + banks > sizeof(buf) || i + 1 == columns) {
+      ok = _dev_dbi_data(&uc8151->dbi, buf, n);
+      n = 0;
+    }
+  }
+  _dev_dbi_end(&uc8151->dbi);
+  return ok;
+}
+
 // The bitmap, in the panel's column order, and a refresh, which the panel's
 // busy for until it's done: full, or partial, of the window round what was
 // redrawn, its rows rounded out to whole bytes
@@ -222,10 +244,6 @@ static void _uc8151_unlock(pix_display_t *display) {
     bank = (uint16_t)(display->drawn_origin.y / 8);
     banks = (uint16_t)((display->drawn_origin.y + display->drawn_size.h + 7) / 8 - bank);
   }
-  for (uint16_t i = 0; i < columns; i++) {
-    _uc8151_column(d, (uint16_t)(x + i), bank, banks, d->frame + (size_t)i * banks);
-  }
-  size_t bytes = (size_t)columns * banks;
   if (partial) {
     uint16_t x1 = (uint16_t)(x + columns - 1);
     uint8_t window[7] = {(uint8_t)(bank * 8),
@@ -238,7 +256,7 @@ static void _uc8151_unlock(pix_display_t *display) {
     d->failed = !(_uc8151_command(uc8151, UC8151_PON, NULL, 0) &&
                   _uc8151_command(uc8151, UC8151_PTIN, NULL, 0) &&
                   _uc8151_command(uc8151, UC8151_PTL, window, sizeof(window)) &&
-                  _uc8151_command(uc8151, UC8151_DTM2, d->frame, bytes) &&
+                  _uc8151_frame(uc8151, d, x, columns, bank, banks) &&
                   _uc8151_command(uc8151, UC8151_DSP, NULL, 0) &&
                   _uc8151_command(uc8151, UC8151_DRF, NULL, 0));
     d->since++;
@@ -246,7 +264,7 @@ static void _uc8151_unlock(pix_display_t *display) {
   }
   d->failed = !(_uc8151_command(uc8151, UC8151_PON, NULL, 0) &&
                 _uc8151_command(uc8151, UC8151_PTOU, NULL, 0) &&
-                _uc8151_command(uc8151, UC8151_DTM2, d->frame, bytes) &&
+                _uc8151_frame(uc8151, d, x, columns, bank, banks) &&
                 _uc8151_command(uc8151, UC8151_DSP, NULL, 0) &&
                 _uc8151_command(uc8151, UC8151_DRF, NULL, 0));
   d->full = !d->failed;
@@ -271,8 +289,6 @@ static void _uc8151_free(_dev_uc8151_display_t *d) {
     return;
   }
   _uc8151_wait(d->uc8151, UC8151_REFRESH_TIMEOUT_MS);
-  sys_free(d->frame);
-  sys_free(d->shadow);
   sys_free(d);
 }
 
@@ -357,19 +373,9 @@ pix_display_t *dev_uc8151_display(dev_uc8151_t *uc8151) {
   }
   d->uc8151 = uc8151;
   d->stride = DEV_UC8151_WIDTH / 8;
-  d->shadow = sys_calloc(DEV_UC8151_HEIGHT, d->stride);
-  d->frame = sys_malloc(UC8151_FRAME_BYTES);
-  if (d->shadow == NULL || d->frame == NULL) {
-    sys_free(d->frame);
-    sys_free(d->shadow);
-    sys_free(d);
-    return NULL;
-  }
   pix_display_t *display = _pix_display_alloc(
       &_uc8151_ops, (pix_size_t){.w = DEV_UC8151_WIDTH, .h = DEV_UC8151_HEIGHT}, PIX_FMT_MONO);
   if (display == NULL) {
-    sys_free(d->frame);
-    sys_free(d->shadow);
     sys_free(d);
     return NULL;
   }

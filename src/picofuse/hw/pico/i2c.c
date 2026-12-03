@@ -52,6 +52,11 @@ typedef struct hw_i2c_ctx_t {
   volatile bool closing;
   volatile bool active;
   volatile bool calling;
+
+  // A register write which doesn't fit on the stack, while it has the bus:
+  // grown as it's needed, and freed when it's deinitialized
+  uint8_t *buffer;
+  size_t size;
 } hw_i2c_ctx_t;
 
 static_assert(sizeof(hw_i2c_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
@@ -342,6 +347,24 @@ static size_t _hw_i2c_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   return result;
 }
 
+// A buffer for a register write of `len` bytes: the stack's, if it fits, or
+// else the device's own, grown to fit, or NULL. Called holding the device.
+static uint8_t *_hw_i2c_buffer(hw_i2c_ctx_t *ctx, uint8_t *stack, size_t stack_size,
+                               size_t len) {
+  if (len <= stack_size) {
+    return stack;
+  }
+  if (len > ctx->size) {
+    uint8_t *buffer = sys_realloc(ctx->buffer, len);
+    if (buffer == NULL) {
+      return NULL;
+    }
+    ctx->buffer = buffer;
+    ctx->size = len;
+  }
+  return ctx->buffer;
+}
+
 static size_t _hw_i2c_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
                                     const void *data, size_t len,
                                     uint32_t timeout_ms) {
@@ -350,35 +373,23 @@ static size_t _hw_i2c_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
     return 0;
   }
 
-  // Prefix the register address onto the write in one shot, using a stack
-  // buffer for the common small-write case to avoid heap overhead.
+  // Prefix the register address onto the write in one shot, in a stack buffer
+  // for the common small write, or the device's own for a larger one
   size_t total_len = len + 1;
   uint8_t stack_buffer[32];
-  uint8_t *buffer = stack_buffer;
-  bool use_heap = total_len > sizeof(stack_buffer);
-  if (use_heap) {
-    buffer = sys_malloc(total_len);
-    if (buffer == NULL) {
-      return 0;
-    }
+  if (!_hw_i2c_claim_blocking(ctx)) {
+    return 0;
   }
-
-  buffer[0] = reg;
-  if (len > 0) {
-    memcpy(buffer + 1, data, len);
-  }
-
+  uint8_t *buffer = _hw_i2c_buffer(ctx, stack_buffer, sizeof(stack_buffer), total_len);
   int ret = -1;
-  if (_hw_i2c_claim_blocking(ctx)) {
-    ret = _hw_i2c_write(ctx->bus->instance, ctx->addr, buffer, total_len, false,
-                        timeout_ms);
-    _hw_i2c_release_blocking(ctx);
+  if (buffer != NULL) {
+    buffer[0] = reg;
+    if (len > 0) {
+      memcpy(buffer + 1, data, len);
+    }
+    ret = _hw_i2c_write(ctx->bus->instance, ctx->addr, buffer, total_len, false, timeout_ms);
   }
-
-  if (use_heap) {
-    sys_free(buffer);
-  }
-
+  _hw_i2c_release_blocking(ctx);
   return ret == (int)total_len ? len : 0;
 }
 
@@ -388,6 +399,9 @@ static void _hw_i2c_ops_deinit(hw_deviceio_t *device) {
 
   // Its transfer, and its callback, finish first, and none can start
   _hw_i2c_quiesce(ctx);
+  sys_free(ctx->buffer);
+  ctx->buffer = NULL;
+  ctx->size = 0;
 
   _sys_sync_pool_lock();
 

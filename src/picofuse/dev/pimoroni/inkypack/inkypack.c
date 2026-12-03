@@ -28,6 +28,10 @@ struct dev_inkypack_t {
   pix_display_t *display;
 };
 
+// The one pack, which a board can only have one of, and whether it's in use
+static dev_inkypack_t _inkypack;
+static sys_atomic_t _inkypack_used = {0};
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -40,17 +44,19 @@ static void _inkypack_free(dev_inkypack_t *inky) {
   for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
     hw_gpio_deinit(pins[i]);
   }
-  sys_free(inky);
+  sys_atomic_set(&_inkypack_used, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 dev_inkypack_t *dev_inkypack_init(const dev_uc8151_config_t *config) {
-  dev_inkypack_t *inky = sys_calloc(1, sizeof(*inky));
-  if (inky == NULL) {
-    return NULL;
+  uint32_t unused = 0;
+  if (!sys_atomic_compare_swap(&_inkypack_used, &unused, 1)) {
+    return NULL; // there's one already
   }
+  dev_inkypack_t *inky = &_inkypack;
+  *inky = (dev_inkypack_t){0};
   inky->sck = hw_gpio_init(0, INKYPACK_SCK, hw_gpio_spi);
   inky->mosi = hw_gpio_init(0, INKYPACK_MOSI, hw_gpio_spi);
   inky->miso = hw_gpio_init(0, INKYPACK_MISO, hw_gpio_spi);

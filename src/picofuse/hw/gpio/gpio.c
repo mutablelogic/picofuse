@@ -5,47 +5,16 @@
 #include <stdint.h>
 
 ///////////////////////////////////////////////////////////////////////////////
-// TYPES
-
-/**
- * @brief GPIO logical pin structure (host platforms).
- *
- * Deliberately private to this file - a backend never sees this layout,
- * only the `ops`/`context` pair it handed to `_hw_gpio_construct()` (see
- * `_hw_gpio_context()`).
- */
-struct hw_gpio_t {
-  const hw_gpio_ops_t *ops;
-  void *context;
-};
-
-///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
 
-/** @brief A handle only counts as usable once init has actually bound it to
- * a backend - ops/context are set together, by whichever hw_gpio_init()
- * built it, never independently. */
+/** @brief A handle only counts as usable while a backend has it bound - see
+ * struct hw_gpio_t in private.h. */
 static inline bool _hw_gpio_valid(const hw_gpio_t *gpio) {
   return gpio != NULL && gpio->ops != NULL && gpio->context != NULL;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS (see private.h)
-
-hw_gpio_t *_hw_gpio_construct(const hw_gpio_ops_t *ops, void *context) {
-  if (ops == NULL) {
-    return NULL;
-  }
-
-  hw_gpio_t *gpio = sys_malloc(sizeof(hw_gpio_t));
-  if (gpio == NULL) {
-    return NULL;
-  }
-
-  gpio->ops = ops;
-  gpio->context = context;
-  return gpio;
-}
 
 void *_hw_gpio_context(const hw_gpio_t *gpio) {
   return gpio != NULL ? gpio->context : NULL;
@@ -55,9 +24,9 @@ void *_hw_gpio_context(const hw_gpio_t *gpio) {
 // PUBLIC METHODS
 //
 // hw_gpio_init()/hw_gpio_count() are platform-specific (see
-// darwin/gpio.c, linux/gpio.c) - they're the ones that decide which
-// backend (native GPIO, FTDI, ...) a given bank/pin uses, and build the
-// hw_gpio_ops_t/context pair via _hw_gpio_construct(). Everything below
+// linux/gpio.c) - they're the ones that decide which backend (native GPIO,
+// FTDI, ...) a given bank/pin uses, and bind a handle of their own to its
+// hw_gpio_ops_t and context. Everything below
 // just dispatches through whatever hw_gpio_init() handed back, so it works
 // unmodified once a real backend exists - it's shared by both host
 // platforms rather than duplicated per-platform.
@@ -66,8 +35,7 @@ void hw_gpio_deinit(hw_gpio_t *gpio) {
   if (!_hw_gpio_valid(gpio) || gpio->ops->deinit == NULL) {
     return;
   }
-  gpio->ops->deinit(gpio);
-  sys_free(gpio);
+  gpio->ops->deinit(gpio); // which unbinds it, as it's the backend's
 }
 
 uint8_t hw_gpio_pin(const hw_gpio_t *gpio) {

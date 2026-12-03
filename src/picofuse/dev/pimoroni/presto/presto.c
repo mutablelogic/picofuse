@@ -130,9 +130,11 @@ static const pix_display_ops_t _dev_presto_ops = {
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
-// Whether it's started, as there's one, and the system clock isn't changed for
-// a second
-static bool _dev_presto_started = false;
+// The one Presto, and whether it's in use, from before the system clock's
+// changed until it's put back, or the Presto's stopped: taken atomically, as a
+// second, from another core, mustn't change the clock or clear the one in use
+static dev_presto_t _dev_presto;
+static sys_atomic_t _dev_presto_used = {0};
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -245,7 +247,6 @@ static void _dev_presto_free(dev_presto_t *presto) {
   hw_gpio_deinit(presto->backlight_pin);
   pix_display_deinit(presto->display);
   _dev_st7701_deinit(presto->st7701);
-  sys_free(presto);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -266,19 +267,18 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
 
   // Not a second, and then the system clock, as the panel's timing and the
   // backlight follow it, which is put back if it doesn't start
-  if (_dev_presto_started) {
-    return NULL;
+  uint32_t unused = 0;
+  if (!sys_atomic_compare_swap(&_dev_presto_used, &unused, 1)) {
+    return NULL; // there's one already
   }
   uint32_t previous_hz = clock_get_hz(clk_sys);
   if (!_dev_presto_clock(clocks[config->clock])) {
     _dev_presto_clock(previous_hz);
+    sys_atomic_set(&_dev_presto_used, 0);
     return NULL;
   }
-  dev_presto_t *presto = sys_calloc(1, sizeof(dev_presto_t));
-  if (presto == NULL) {
-    _dev_presto_clock(previous_hz);
-    return NULL;
-  }
+  dev_presto_t *presto = &_dev_presto; // the one, while it's started
+  *presto = (dev_presto_t){0};
   presto->size = size;
   presto->rotation = config->rotation;
 
@@ -326,16 +326,16 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
   if (!ok) {
     _dev_presto_free(presto);
     _dev_presto_clock(previous_hz);
+    sys_atomic_set(&_dev_presto_used, 0);
     return NULL;
   }
-  _dev_presto_started = true;
   return presto;
 }
 
 void dev_presto_deinit(dev_presto_t *presto) {
   if (presto != NULL) {
     _dev_presto_free(presto);
-    _dev_presto_started = false;
+    sys_atomic_set(&_dev_presto_used, 0);
   }
 }
 
