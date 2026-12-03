@@ -11,14 +11,15 @@
 // callback isn't called before anything's written, is called once it is, on the
 // watcher's thread, where it reads all of it, and isn't called once it's removed,
 // and removing it waits for it, if it's running, even if it removed itself. A
-// stream opened only for writing has no readiness. On a Pico there are no files.
+// stream opened only for writing has no readiness. And a file made, appended to
+// and emptied. On a Pico there are no files.
 
 #if !defined(SYSTEM_NAME_PICO)
 static sys_atomic_t _calls = {0};
 static char _got[16];
 static size_t _length = 0;
 
-static void _ready(sys_iostream_t *stream, sys_iostream_event_t events, void *userdata) {
+static void _ready(sys_iostream_t *stream, sys_iostream_mode_t events, void *userdata) {
   test_assert(events == sys_iostream_event_read && userdata == &_calls);
   size_t n;
   while (_length < sizeof(_got) - 1 &&
@@ -31,7 +32,7 @@ static void _ready(sys_iostream_t *stream, sys_iostream_event_t events, void *us
 
 // Removes itself, then is slow, so a remover elsewhere has to wait for it
 static sys_atomic_t _running = {0};
-static void _slow(sys_iostream_t *stream, sys_iostream_event_t events, void *userdata) {
+static void _slow(sys_iostream_t *stream, sys_iostream_mode_t events, void *userdata) {
   (void)events;
   (void)userdata;
   sys_atomic_set(&_running, 1);
@@ -113,6 +114,32 @@ test_main_sys(0) {
 
   sys_iostream_close(writer);
   sys_iostream_close(reader); // which removes its callback
+  unlink(path);
+
+  // A file: made, emptied and appended to, which need writing
+  snprintf(path, sizeof(path), "/tmp/picofuse_sys_124_%d.txt", (int)getpid());
+  unlink(path);
+  const sys_iostream_mode_t made = sys_iostream_event_write | sys_iostream_event_create;
+  test_assert(sys_file_open(path, sys_iostream_event_write) == NULL);
+  test_assert(sys_file_open(path, sys_iostream_event_read | sys_iostream_event_create) == NULL);
+  test_assert(sys_file_open(path, (sys_iostream_mode_t)(made | 32u)) == NULL);
+  writer = sys_file_open(path, made);
+  test_assert(writer != NULL && sys_iostream_write(writer, "hello", 5) == 5);
+  sys_iostream_close(writer);
+  writer = sys_file_open(path, made | sys_iostream_event_append);
+  test_assert(writer != NULL && sys_iostream_seek(writer, 0, true) == 0);
+  test_assert(sys_iostream_write(writer, "!", 1) == 1);
+  sys_iostream_close(writer);
+  char buf[16] = {0};
+  reader = sys_file_open(path, sys_iostream_event_read);
+  test_assert(reader != NULL && sys_iostream_read(reader, buf, sizeof(buf)) == 6);
+  test_assert(memcmp(buf, "hello!", 6) == 0);
+  sys_iostream_close(reader);
+  writer = sys_file_open(path, sys_iostream_event_write | sys_iostream_event_truncate);
+  test_assert(writer != NULL);
+  sys_iostream_close(writer);
+  struct stat st;
+  test_assert(stat(path, &st) == 0 && st.st_size == 0);
   unlink(path);
 #endif
 }

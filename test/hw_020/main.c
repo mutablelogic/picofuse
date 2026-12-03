@@ -11,7 +11,7 @@
 // set. No assumption is made about anything being wired to the device's
 // RX line, so this only checks that real I/O doesn't crash or hang - not
 // that any particular byte comes back.
-static void on_ready(sys_iostream_t *stream, sys_iostream_event_t events,
+static void on_ready(sys_iostream_t *stream, sys_iostream_mode_t events,
                      void *userdata) {
   (void)stream;
   (void)events;

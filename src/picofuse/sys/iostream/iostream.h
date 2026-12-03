@@ -70,6 +70,9 @@ struct sys_iostream_t {
       sys_iostream_callback_t callback;
       void *userdata;
     } net;
+    struct {
+      void *instance; // the fs module's open file
+    } fs;
   } backend;
 };
 

@@ -8,7 +8,7 @@ Copyright the picofuse contributors
 This product is licensed under the Apache License, Version 2.0 (see
 [LICENSE](LICENSE)). It builds against, and for Pico targets statically
 links, third-party components pulled in via the `third_party/pico-sdk`
-and `third_party/littlefs` submodules. Their licenses are reproduced in full alongside their source,
+and `third_party/littlefs` submodules, and FatFs, vendored in `third_party/fatfs`. Their licenses are reproduced in full alongside their source,
 and summarized here:
 
 ## Raspberry Pi Pico SDK
@@ -61,6 +61,12 @@ and summarized here:
 - Copyright: Copyright (c) 2022, The littlefs authors. Copyright (c) 2017,
   Arm Limited
 - License: BSD-3-Clause (see `third_party/littlefs/LICENSE.md`)
+
+## FatFs
+
+- Path: `third_party/fatfs`
+- Copyright: Copyright (C) 2025, ChaN, all right reserved.
+- License: FatFs license, a 1-clause BSD-style license (see `third_party/fatfs/LICENSE.txt`)
 
 ## Pimoroni Presto ST7701 driver
 

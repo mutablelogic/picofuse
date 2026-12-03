@@ -71,21 +71,41 @@ extern "C" {
 typedef struct sys_iostream_t sys_iostream_t;
 
 /**
- * @brief Stream readiness event flags.
+ * @brief How a stream is used: readiness events, and how a file's opened.
  * @ingroup SystemDataStream
  *
  * Values may be combined with bitwise OR when registering interest in
- * multiple events, and they're also how sys_file_open() opens a file: for
- * reading, writing, or both.
+ * multiple events, and they're also how sys_file_open() and fs_file_open()
+ * open a file: for reading, writing, or both, and to write, made if it doesn't
+ * exist, emptied, or appended to. As fopen()'s modes: `"r"` is read, `"w"`
+ * write | create | truncate, `"a"` write | create | append, and `"r+"` read |
+ * write.
  */
-typedef enum sys_iostream_event_t {
+typedef enum sys_iostream_mode_t {
   /** @brief No event. */
   sys_iostream_event_none = 0,
   /** @brief Data is available to read. */
   sys_iostream_event_read = 1u,
   /** @brief The stream can accept output. */
   sys_iostream_event_write = 2u,
-} sys_iostream_event_t;
+  /** @brief Opening a file to write: make it if it doesn't exist. Not an
+   * event, so sys_iostream_set_callback() ignores it. */
+  sys_iostream_event_create = 4u,
+  /** @brief Opening a file to write: empty it. */
+  sys_iostream_event_truncate = 8u,
+  /** @brief Opening a file to write: each write's at its end, wherever it's
+   * been sought to. */
+  sys_iostream_event_append = 16u,
+} sys_iostream_mode_t;
+
+/**
+ * @brief Every flag a file can be opened with.
+ * @ingroup SystemDataStream
+ */
+#define SYS_IOSTREAM_FILE_MODES                                                \
+  (sys_iostream_event_read | sys_iostream_event_write |                       \
+   sys_iostream_event_create | sys_iostream_event_truncate |                  \
+   sys_iostream_event_append)
 
 /**
  * @brief Callback invoked when a stream becomes ready for I/O.
@@ -96,7 +116,7 @@ typedef enum sys_iostream_event_t {
  * sys_iostream_set_callback().
  */
 typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
-                                        sys_iostream_event_t events,
+                                        sys_iostream_mode_t events,
                                         void *userdata);
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -105,18 +125,21 @@ typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
 /**
  * @brief Open a file, or a device such as `/dev/input/event0`, as a stream.
  * @ingroup SystemDataStream
- * @param path Its path. It has to exist: it isn't made.
+ * @param path Its path.
  * @param mode @ref sys_iostream_event_read, @ref sys_iostream_event_write, or
- * both, OR'd, for reading, writing, or both.
- * @return The stream, or NULL if it can't be opened, there's no stream left,
- * or it isn't a Mac or Linux.
+ * both, OR'd, for reading, writing, or both; and to write, with
+ * @ref sys_iostream_event_create to make it if it doesn't exist,
+ * @ref sys_iostream_event_truncate to empty it, or
+ * @ref sys_iostream_event_append to write at its end.
+ * @return The stream, or NULL if it can't be opened, the mode's not one of
+ * these, there's no stream left, or it isn't a Mac or Linux.
  *
  * Reads and writes don't block: a read returns 0 when nothing's waiting. A
  * stream opened for reading supports sys_iostream_set_callback(), so it can
  * be read when it's ready, rather than polled. sys_iostream_close() closes the
  * file.
  */
-extern sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode);
+extern sys_iostream_t *sys_file_open(const char *path, sys_iostream_mode_t mode);
 
 /**
  * @brief Release a stream back to the pool.

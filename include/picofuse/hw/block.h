@@ -18,11 +18,10 @@
  * @ref hw_block_write, @ref hw_block_erase and @ref hw_block_deinit all
  * dispatch through a backend-supplied `hw_block_callbacks_t` (see
  * `src/picofuse/hw/block/private.h`), so the same four calls work
- * regardless of what's actually backing the handle. `hw/flash.h`'s
- * @ref hw_block_flash_init is the only concrete backend today (on-chip
- * flash, reserved outside the running program's own image); the same
- * shape is intended for mass storage (SD/eMMC) and RAM-backed block
- * devices as those get built. Handles come from a small fixed-size pool
+ * regardless of what's actually backing the handle: on-chip flash
+ * (`hw/flash.h`'s @ref hw_block_flash_init), SD cards (`hw/sdcard.h`), block
+ * devices and disk images on a host (hw_block_init_device()), and memory
+ * (hw_block_arena_init()). Handles come from a small fixed-size pool
  * (@ref BLOCK_MAX_CAPACITY) with a fixed amount of backend-private state
  * embedded in each one (@ref BLOCK_CONTEXT_SIZE), not the heap.
  */
@@ -30,6 +29,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../sys/arena.h"
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -87,6 +87,26 @@ typedef struct hw_block_t hw_block_t;
  */
 hw_block_t *hw_block_init_device(const char *path, bool write);
 
+/**
+ * @brief Make a block device in memory: a RAM disk.
+ * @ingroup Block
+ * @param arena Where its memory comes from, such as sys_mem_psram(), or
+ * `NULL` for the heap (sys_malloc()).
+ * @param count How many blocks it has.
+ * @param size Each block's size, in bytes, such as 512.
+ * @return The block device, zeroed, or `NULL` if count or size is 0, there
+ * isn't the memory, or the block pool is full.
+ *
+ * Erasing does nothing and succeeds. Its memory's freed by hw_block_deinit(),
+ * and whatever was on it is gone.
+ *
+ * @code
+ *   hw_block_t *disk = hw_block_arena_init(NULL, 256, 512); // 128 KB
+ *   fs_volume_t *volume = fs_volume_format(disk, fs_volume_littlefs, NULL);
+ * @endcode
+ */
+hw_block_t *hw_block_arena_init(sys_mem_arena_t *arena, size_t count, size_t size);
+
 /** @} */
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -103,6 +123,19 @@ hw_block_t *hw_block_init_device(const char *path, bool write);
  * such as an SD card, has no medium.
  */
 size_t hw_block_count(const hw_block_t *block);
+
+/**
+ * @brief Return which medium a removable device has.
+ * @ingroup Block
+ * @param block Block handle.
+ * @return A number which changes each time a medium is inserted, such as an SD
+ * card, or `0` when invalid, or for a device which can't be changed.
+ *
+ * Something which keeps state about what's on the device, such as a mounted
+ * filesystem, takes it when it starts, and stops writing once it changes: the
+ * medium may be another one, even if a card was swapped between polls.
+ */
+uint32_t hw_block_generation(const hw_block_t *block);
 
 /**
  * @brief Return the block size in bytes.

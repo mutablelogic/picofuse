@@ -1,6 +1,6 @@
 #include <picofuse/sys.h>
 
-static void stdin_callback(sys_iostream_t *stream, sys_iostream_event_t events,
+static void stdin_callback(sys_iostream_t *stream, sys_iostream_mode_t events,
                            void *userdata) {
   (void)userdata;
   if (!(events & sys_iostream_event_read)) {

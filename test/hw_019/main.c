@@ -23,9 +23,9 @@
 #define HW_UART_TEST_RX_PIN 5
 #define HW_UART_TEST_BAUD 115200
 
-static volatile sys_iostream_event_t hw_uart_test_events = sys_iostream_event_none;
+static volatile sys_iostream_mode_t hw_uart_test_events = sys_iostream_event_none;
 
-static void on_ready(sys_iostream_t *stream, sys_iostream_event_t events,
+static void on_ready(sys_iostream_t *stream, sys_iostream_mode_t events,
                      void *userdata) {
   (void)stream;
   (void)userdata;

@@ -90,4 +90,29 @@ test_main_hw(0) {
   for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
     hw_block_deinit(blocks[i]);
   }
+
+  // In memory: from the heap, or an arena, zeroed, read and written within
+  // it, and freed by deinit
+  test_assert(hw_block_arena_init(NULL, 0, 512) == NULL);
+  test_assert(hw_block_arena_init(NULL, 4, 0) == NULL);
+  test_assert(hw_block_arena_init(NULL, SIZE_MAX, 512) == NULL);
+  sys_mem_arena_t *arena = sys_mem_arena_init(4096, NULL, sys_malloc, sys_free);
+  test_assert(arena != NULL);
+  test_assert(hw_block_arena_init(arena, 16, 512) == NULL); // more than it has
+  for (int heap = 0; heap < 2; heap++) {
+    block = hw_block_arena_init(heap ? NULL : arena, 4, 512);
+    test_assert(block != NULL && hw_block_count(block) == 4 && hw_block_size(block) == 512);
+    uint8_t in[512], out[512];
+    memset(in, 0xA5, sizeof(in));
+    test_assert(hw_block_read(block, 3, out) && out[0] == 0 && out[511] == 0);
+    test_assert(hw_block_write(block, 3, in) && hw_block_erase(block, 3));
+    test_assert(hw_block_read(block, 3, out) && memcmp(in, out, sizeof(in)) == 0);
+    test_assert(hw_block_read(block, 2, out) && out[0] == 0);
+    test_assert(!hw_block_read(block, 4, out) && !hw_block_write(block, 4, in));
+    hw_block_deinit(block);
+  }
+  sys_mem_stats_t stats;
+  sys_mem_arena_next(arena, &stats);
+  test_assert(stats.allocations == 0);
+  sys_mem_arena_delete(arena);
 }

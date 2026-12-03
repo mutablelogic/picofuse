@@ -936,6 +936,32 @@ if(NOT DEFINED PICO_BOARD)
 	)
 endif()
 
+# Both need FAT and LittleFS
+if(PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
+	# fs_volume_*(): FAT and LittleFS on a RAM disk, and on a host, disk images of
+	# FAT32 and exFAT, and FAT without a partition table - see fs_001/main.c
+	picofuse_test(fs_001
+		fs_001/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+	)
+
+	# Files and directories on FAT and LittleFS, on a RAM disk - see fs_003/main.c
+	picofuse_test(fs_003
+		fs_003/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+	)
+endif()
+
+# fs_volume_init() on the SD card in a Pimoroni Presto's slot, read only - see
+# fs_002/main.c
+if(PICO_BOARD STREQUAL "pimoroni_presto")
+	picofuse_test(fs_002
+		fs_002/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+	)
+	target_link_libraries(fs_002 PRIVATE hardware_spi_headers)
+endif()
+
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired
 # to I2C0 (GP12-GP14, GP13-GP15) - see hw_034/main.c
 if(DEFINED PICO_BOARD)

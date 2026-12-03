@@ -169,12 +169,12 @@ static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int 
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode) {
+sys_iostream_t *sys_file_open(const char *path, sys_iostream_mode_t mode) {
   if (path == NULL) {
     return NULL;
   }
   int flags;
-  switch ((unsigned)mode) {
+  switch ((unsigned)mode & (sys_iostream_event_read | sys_iostream_event_write)) {
   case sys_iostream_event_read:
     flags = O_RDONLY;
     break;
@@ -187,9 +187,19 @@ sys_iostream_t *sys_file_open(const char *path, sys_iostream_event_t mode) {
   default:
     return NULL;
   }
+  // Making, emptying and appending need writing
+  bool writing = (mode & sys_iostream_event_write) != 0;
+  if ((mode & ~(unsigned)SYS_IOSTREAM_FILE_MODES) != 0 ||
+      (!writing && (mode & (sys_iostream_event_create | sys_iostream_event_truncate |
+                            sys_iostream_event_append)) != 0)) {
+    return NULL;
+  }
+  flags |= (mode & sys_iostream_event_create) ? O_CREAT : 0;
+  flags |= (mode & sys_iostream_event_truncate) ? O_TRUNC : 0;
+  flags |= (mode & sys_iostream_event_append) ? O_APPEND : 0;
   int fd;
   do {
-    fd = open(path, flags | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+    fd = open(path, flags | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0666);
   } while (fd < 0 && errno == EINTR);
   if (fd < 0) {
     return NULL;
