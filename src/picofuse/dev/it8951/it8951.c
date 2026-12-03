@@ -6,9 +6,17 @@
 // An IT8951 e-paper controller over SPI, in 16-bit words, big-endian, each
 // transfer starting with a word which says what follows: a command, data
 // written, or data read, after a dummy word. HRDY's high when it's ready for
-// the next transfer. Images are loaded into its memory, four bits a pixel, the
-// leftmost in a byte's high nibble as PIX_FMT_GRAY4's, rotated as they're
-// loaded, and then an area of the panel is refreshed from it.
+// the next transfer. Images are loaded into its memory, four bits a pixel,
+// big-endian, so the leftmost is in a byte's high nibble as PIX_FMT_GRAY4's,
+// rotated as they're loaded, and then an area of the panel is refreshed from
+// it.
+//
+// Each preamble and what follows it is one transfer, with the chip select
+// asserted for it and not between: Linux's spidev pulses its own for each, so
+// HRDY's waited for before each transfer, rather than between a preamble and
+// its words too. A GPIO chip select, which the device asserts while it's
+// locked, is the same, as each transfer is locked on its own; the driver's own
+// lock keeps a command and its arguments together.
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -34,7 +42,8 @@
 #define IT8951_REG_LISAR 0x0208u   // where an image is loaded, low and high
 #define IT8951_REG_LUTAFSR 0x1224u // nonzero while a refresh is running
 
-// Loading: little-endian, four bits a pixel, and a rotation
+// Loading: big-endian, four bits a pixel, and a rotation
+#define IT8951_LOAD_BIG_ENDIAN (1u << 8)
 #define IT8951_LOAD_4BPP (2u << 4)
 #define IT8951_LOAD_ROTATE_180 2u
 
@@ -59,6 +68,7 @@
 
 struct dev_it8951_t {
   hw_deviceio_t *device;
+  sys_mutex_t *lock;  // a command and its arguments, and the buffer
   hw_gpio_t *hrdy_pin;
   pix_size_t panel;   // as the controller has it, without the rotation
   uint32_t image;     // where images are loaded
@@ -104,11 +114,18 @@ static void _it8951_put(uint8_t *out, uint16_t word) {
   out[1] = (uint8_t)word;
 }
 
-// A transfer of the buffer, once the controller's ready
-static bool _it8951_send(dev_it8951_t *it8951, size_t n) {
-  return _it8951_ready(it8951, IT8951_READY_TIMEOUT_MS) &&
-         hw_deviceio_xfr(it8951->device, it8951->buf, n, 0, 0) == n;
+// A transfer, once the controller's ready, with the device locked for it
+// alone, so its chip select's asserted for it and not between
+static bool _it8951_xfr(dev_it8951_t *it8951, size_t tx, size_t rx) {
+  if (!_it8951_ready(it8951, IT8951_READY_TIMEOUT_MS) || !hw_deviceio_lock(it8951->device)) {
+    return false;
+  }
+  bool ok = hw_deviceio_xfr(it8951->device, it8951->buf, tx, rx, 0) == tx + rx;
+  hw_deviceio_unlock(it8951->device);
+  return ok;
 }
+
+static bool _it8951_send(dev_it8951_t *it8951, size_t n) { return _it8951_xfr(it8951, n, 0); }
 
 // A preamble and words, which fit in the buffer
 static bool _it8951_words(dev_it8951_t *it8951, uint16_t preamble, const uint16_t *words,
@@ -137,8 +154,7 @@ static bool _it8951_command(dev_it8951_t *it8951, uint16_t cmd, const uint16_t *
 static bool _it8951_read(dev_it8951_t *it8951, uint16_t *words, size_t n) {
   _it8951_put(it8951->buf, IT8951_PREAMBLE_READ);
   _it8951_put(it8951->buf + 2, 0);
-  if (!_it8951_ready(it8951, IT8951_READY_TIMEOUT_MS) ||
-      hw_deviceio_xfr(it8951->device, it8951->buf, 4, 2 * n, 0) != 4 + 2 * n) {
+  if (!_it8951_xfr(it8951, 4, 2 * n)) {
     return false;
   }
   for (size_t i = 0; i < n; i++) {
@@ -155,11 +171,11 @@ static bool _it8951_reg_write(dev_it8951_t *it8951, uint16_t reg, uint16_t value
 // Whether a refresh is running, which is true if it can't be asked
 static bool _it8951_busy(dev_it8951_t *it8951) {
   uint16_t reg = IT8951_REG_LUTAFSR, value = 1;
-  if (!hw_deviceio_lock(it8951->device)) {
+  if (!sys_mutex_lock(it8951->lock)) {
     return true;
   }
   bool ok = _it8951_command(it8951, IT8951_REG_READ, &reg, 1) && _it8951_read(it8951, &value, 1);
-  hw_deviceio_unlock(it8951->device);
+  sys_mutex_unlock(it8951->lock);
   return !ok || value != 0;
 }
 
@@ -180,7 +196,7 @@ static bool _it8951_wait(dev_it8951_t *it8951, uint32_t timeout_ms) {
 static bool _it8951_refresh(dev_it8951_t *it8951, const _dev_it8951_display_t *d, uint16_t x,
                             uint16_t y, uint16_t w, uint16_t h, uint16_t mode) {
   uint16_t lisar[] = {IT8951_REG_LISAR + 2, (uint16_t)(it8951->image >> 16)};
-  uint16_t area[] = {(uint16_t)(IT8951_LOAD_4BPP | (it8951->rotated ? IT8951_LOAD_ROTATE_180 : 0)),
+  uint16_t area[] = {(uint16_t)(IT8951_LOAD_BIG_ENDIAN | IT8951_LOAD_4BPP | (it8951->rotated ? IT8951_LOAD_ROTATE_180 : 0)),
                      x, y, w, h};
   if (!_it8951_command(it8951, IT8951_REG_WRITE, lisar, 2) ||
       !_it8951_reg_write(it8951, IT8951_REG_LISAR, (uint16_t)it8951->image) ||
@@ -258,10 +274,10 @@ static void _it8951_unlock(pix_display_t *display) {
     h = display->drawn_size.h;
     mode = it8951->fast ? IT8951_MODE_DU : IT8951_MODE_GC16;
   }
-  bool ok = hw_deviceio_lock(it8951->device);
+  bool ok = sys_mutex_lock(it8951->lock);
   if (ok) {
     ok = _it8951_refresh(it8951, d, x, y, w, h, mode);
-    hw_deviceio_unlock(it8951->device);
+    sys_mutex_unlock(it8951->lock);
   }
   d->failed = !ok;
   if (partial) {
@@ -343,6 +359,11 @@ dev_it8951_t *dev_it8951_init(hw_deviceio_t *device, hw_gpio_t *rst_pin, hw_gpio
     return NULL;
   }
   it8951->device = device;
+  it8951->lock = sys_mutex_init();
+  if (it8951->lock == NULL) {
+    sys_free(it8951);
+    return NULL;
+  }
   it8951->hrdy_pin = hrdy_pin;
   it8951->rotated = c.rotation == 180;
   it8951->fast = c.fast;
@@ -355,12 +376,13 @@ dev_it8951_t *dev_it8951_init(hw_deviceio_t *device, hw_gpio_t *rst_pin, hw_gpio
     sys_sleep_ms(100);
     hw_gpio_set(rst_pin, true);
   }
-  bool ok = _it8951_ready(it8951, IT8951_RESET_TIMEOUT_MS) && hw_deviceio_lock(device);
+  bool ok = _it8951_ready(it8951, IT8951_RESET_TIMEOUT_MS) && sys_mutex_lock(it8951->lock);
   if (ok) {
     ok = _it8951_setup(it8951, c.vcom);
-    hw_deviceio_unlock(device);
+    sys_mutex_unlock(it8951->lock);
   }
   if (!ok) {
+    sys_mutex_deinit(it8951->lock);
     sys_free(it8951);
     return NULL;
   }
@@ -371,10 +393,11 @@ void dev_it8951_deinit(dev_it8951_t *it8951) {
   if (it8951 == NULL) {
     return;
   }
-  if (_it8951_wait(it8951, IT8951_REFRESH_TIMEOUT_MS) && hw_deviceio_lock(it8951->device)) {
+  if (_it8951_wait(it8951, IT8951_REFRESH_TIMEOUT_MS) && sys_mutex_lock(it8951->lock)) {
     _it8951_command(it8951, IT8951_STANDBY, NULL, 0);
-    hw_deviceio_unlock(it8951->device);
+    sys_mutex_unlock(it8951->lock);
   }
+  sys_mutex_deinit(it8951->lock);
   sys_free(it8951);
 }
 
@@ -386,11 +409,11 @@ void dev_it8951_size(const dev_it8951_t *it8951, pix_size_t *out_size) {
 
 uint16_t dev_it8951_vcom(dev_it8951_t *it8951) {
   uint16_t get = 0x0000, vcom = 0;
-  if (it8951 == NULL || !hw_deviceio_lock(it8951->device)) {
+  if (it8951 == NULL || !sys_mutex_lock(it8951->lock)) {
     return 0;
   }
   bool ok = _it8951_command(it8951, IT8951_VCOM, &get, 1) && _it8951_read(it8951, &vcom, 1);
-  hw_deviceio_unlock(it8951->device);
+  sys_mutex_unlock(it8951->lock);
   return ok ? vcom : 0;
 }
 

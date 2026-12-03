@@ -7,11 +7,12 @@
 
 // dev_it8951_display() on Waveshare's 9.7inch e-Paper HAT on a Raspberry Pi,
 // with its switch on SPI: /dev/spidev0.0, /RESET GPIO17 and HRDY GPIO24, and
-// the panel's VCOM,
-// -1.71V, from its cable. A border, a black block in the top left corner, and
-// sixteen grays, with a full refresh, and then a block moved along the bottom
-// with partial refreshes, in grays, and then in black and white, which can be
-// looked at, and which stays. Skips without a controller. Linux-only.
+// the panel's VCOM, -1.71V, from its cable. A border, a black block in the top
+// left corner, a fan of lines a pixel wide, which are only straight with each
+// pixel in its place, and sixteen grays, with a full refresh, and then a block
+// moved along the bottom with partial refreshes, in grays, and then in black
+// and white, which can be looked at, and which stays. Skips without a
+// controller. Linux-only.
 
 #define PIN_RST 17
 #define PIN_HRDY 24
@@ -35,6 +36,13 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
   }
   pix_bitmap_fill_rect(bitmap, (pix_point_t){.x = 40, .y = 40}, (pix_size_t){.w = 320, .h = 200},
                        PIX_COLOR_BLACK);
+
+  // Lines a pixel wide, at angles, to the block's right, which are only
+  // straight if each pixel's in its place
+  for (int16_t i = 0; i <= 8; i++) {
+    pix_bitmap_draw_line(bitmap, (pix_point_t){.x = 400, .y = 240},
+                         (pix_point_t){.x = (int16_t)(400 + i * 50), .y = 40}, PIX_COLOR_BLACK);
+  }
 
   // Sixteen grays, from black to white
   uint16_t step = (uint16_t)((w - 80) / 16);
