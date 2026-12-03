@@ -4,6 +4,7 @@
 #include <picofuse/sys.h>
 #include <string.h>
 #include <test/test.h>
+#include "../presto_sd.h"
 
 // An SD card in a Pimoroni Presto's slot, on SPI0 with chip select on GPIO 39:
 // read only, so a card's contents are safe. Its first block, read twice, is a
@@ -14,17 +15,16 @@ static uint8_t _block[512];
 static uint8_t _again[512];
 
 test_main_hw(0) {
-  hw_deviceio_t *spi = hw_spi_init_default(400000, NULL);
-  hw_gpio_t *cs = hw_gpio_init(0, PRESTO_SD_CS_PIN, hw_gpio_output);
-  test_assert(spi != NULL && cs != NULL);
+  presto_sd_pins_t pins;
+  hw_deviceio_t *spi = presto_sd_spi(&pins);
+  test_assert(spi != NULL);
 
-  hw_block_t *card = hw_sdcard_init(spi, cs);
+  hw_block_t *card = hw_sdcard_init(spi);
   test_assert(card != NULL);
   if (!(hw_sdcard_status(card) & hw_sdcard_ready)) {
     sys_printf("[hw_036] no SD card in the slot, skipping\n");
     hw_block_deinit(card);
-    hw_gpio_deinit(cs);
-    hw_deviceio_deinit(spi);
+    presto_sd_spi_deinit(spi, &pins);
     return;
   }
 
@@ -62,6 +62,5 @@ test_main_hw(0) {
   sys_printf("[hw_036] 256 blocks read at %u Hz\n", (unsigned)spi_get_baudrate(spi0));
 
   hw_block_deinit(card);
-  hw_gpio_deinit(cs);
-  hw_deviceio_deinit(spi);
+  presto_sd_spi_deinit(spi, &pins);
 }

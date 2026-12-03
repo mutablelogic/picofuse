@@ -397,12 +397,16 @@ bool hw_deviceio_lock(hw_deviceio_t *device) {
   while (true) {
     _HW_DEVICEIO_LOCK();
     bool free = _hw_deviceio_free(device);
+    bool first = false;
     if (free) {
-      device->depth++;
+      first = device->depth++ == 0;
       device->owner = me;
     }
     _HW_DEVICEIO_UNLOCK();
     if (free) {
+      if (first && device->ops->hold != NULL) {
+        device->ops->hold(device, true);
+      }
       return true;
     }
     tight_loop_contents();
@@ -414,11 +418,15 @@ bool hw_deviceio_lock(hw_deviceio_t *device) {
   while (can && !_hw_deviceio_free(device)) {
     pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
   }
+  bool first = false;
   if (can) {
-    device->depth++;
+    first = device->depth++ == 0;
     device->owner = pthread_self();
   }
   _HW_DEVICEIO_UNLOCK();
+  if (first && device->ops->hold != NULL) {
+    device->ops->hold(device, true);
+  }
   return can;
 #endif
 }
@@ -426,6 +434,13 @@ bool hw_deviceio_lock(hw_deviceio_t *device) {
 void hw_deviceio_unlock(hw_deviceio_t *device) {
   if (!_hw_deviceio_valid(device)) {
     return;
+  }
+  // The last unlock lets the backend know first, while it's still held
+  _HW_DEVICEIO_LOCK();
+  bool last = _hw_deviceio_holder(device) && device->depth == 1;
+  _HW_DEVICEIO_UNLOCK();
+  if (last && device->ops->hold != NULL) {
+    device->ops->hold(device, false);
   }
   _HW_DEVICEIO_LOCK();
   if (_hw_deviceio_holder(device) && --device->depth == 0) {

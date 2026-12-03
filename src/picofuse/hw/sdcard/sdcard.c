@@ -46,13 +46,12 @@
 
 typedef struct {
   hw_deviceio_t *deviceio;
-  hw_gpio_t *cs;
   hw_sdcard_callback_t callback;
   const void *userdata;
   sys_mutex_t *lock;
   uint32_t baud;      // its SPI speed, set as each command begins
   uint32_t polled_ms; // when hw_poll() last checked it
-  bool begun;         // a command's begun: the device's held, and the card selected
+  bool begun;         // a command's begun: the device's held, which selects the card
   uint8_t status;     // hw_sdcard_status_t
 } _hw_sdcard_t;
 
@@ -85,6 +84,12 @@ static const hw_block_callbacks_t _hw_sdcard_callbacks = {
 static const hw_spi_config_t _hw_sdcard_spi = {
     .cs_active_low = true, .mode = hw_spi_mode_0, .bits_per_word = 8, .fill = 0xFF};
 
+// The same, but with chip select active high: so, while the device's held,
+// which asserts it, it's high, deselecting the card, for clocks it wants
+// deselected
+static const hw_spi_config_t _hw_sdcard_spi_deselected = {
+    .cs_active_low = false, .mode = hw_spi_mode_0, .bits_per_word = 8, .fill = 0xFF};
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - BUS
 
@@ -94,10 +99,11 @@ static _hw_sdcard_t *_hw_sdcard_context(const hw_block_t *block) {
   return sd != NULL && block->callbacks == &_hw_sdcard_callbacks ? sd : NULL;
 }
 
-static void _hw_sdcard_select(_hw_sdcard_t *sd, bool selected) {
-  if (sd->cs != NULL) {
-    hw_gpio_set(sd->cs, !selected);
-  }
+// Selects or deselects the card, while a command's begun, by the polarity of
+// the SPI device's chip select, which holding it asserts
+static bool _hw_sdcard_select(_hw_sdcard_t *sd, bool selected) {
+  return hw_spi_set_config(sd->deviceio, sd->baud,
+                           selected ? &_hw_sdcard_spi : &_hw_sdcard_spi_deselected);
 }
 
 static bool _hw_sdcard_rx(_hw_sdcard_t *sd, void *data, size_t n) {
@@ -127,27 +133,26 @@ static bool _hw_sdcard_wait_ready(_hw_sdcard_t *sd, uint32_t timeout_ms) {
 }
 
 // Starts a command: the SPI device held, so no one else's transfers come
-// between its own; set up for the card, as another driver on it may have set
-// it up otherwise; and the card selected. If it can't be, the command isn't
-// sent.
+// between its own, which selects the card; and set up for the card, as
+// another driver on it may have set it up otherwise. If it can't be, the
+// command isn't sent.
 static void _hw_sdcard_begin(_hw_sdcard_t *sd) {
   sd->begun = hw_deviceio_lock(sd->deviceio);
-  if (sd->begun && !hw_spi_set_config(sd->deviceio, sd->baud, &_hw_sdcard_spi)) {
+  if (sd->begun && !_hw_sdcard_select(sd, true)) {
     hw_deviceio_unlock(sd->deviceio);
     sd->begun = false;
   }
-  if (sd->begun) {
-    _hw_sdcard_select(sd, true);
-  }
 }
 
-// Ends a command which began: chip select high, then a byte, so the card lets
-// go of MISO, and the SPI device let go
+// Ends a command which began: the card deselected, then a byte, so it lets
+// go of MISO; set up as it was, which selects it again for a moment, without
+// clocks; and the SPI device let go, which deselects it
 static void _hw_sdcard_end(_hw_sdcard_t *sd) {
   if (sd->begun) {
     sd->begun = false;
     _hw_sdcard_select(sd, false);
     _hw_sdcard_byte(sd);
+    _hw_sdcard_select(sd, true);
     hw_deviceio_unlock(sd->deviceio);
   }
 }
@@ -556,7 +561,7 @@ static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio, hw_gpio_t *cs) {
+hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio) {
   if (deviceio == NULL) {
     return NULL;
   }
@@ -576,7 +581,7 @@ hw_block_t *hw_sdcard_init(hw_deviceio_t *deviceio, hw_gpio_t *cs) {
 
   // The card, if there is one, then its context, which hw_poll() leaves alone
   // until its lock's published, last
-  _hw_sdcard_t sd = {.deviceio = deviceio, .cs = cs};
+  _hw_sdcard_t sd = {.deviceio = deviceio};
   _hw_sdcard_insert(block, &sd);
   sd.polled_ms = (uint32_t)sys_timestamp_ms();
   _hw_sdcard_t *context = _hw_block_context(block);

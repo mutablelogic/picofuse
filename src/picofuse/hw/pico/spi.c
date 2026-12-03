@@ -22,6 +22,9 @@ typedef struct hw_spi_ctx_t {
   hw_gpio_t *cs_pin; // NULL if this device leaves CS unmanaged
   mutex_t lock; // takes turns at starting blocking transfers
   bool cs_active_low;
+  // Locked (hw_deviceio_lock()): CS stays asserted from the lock to the
+  // unlock, rather than for each transfer. Changed with the bus claimed.
+  volatile bool held;
   bool owns_pins;
 
   // The bus, while a transfer is using it, which is claimed and released under
@@ -100,6 +103,13 @@ static inline bool _hw_spi_map_mode(hw_spi_mode_t mode, spi_cpol_t *cpol,
 static inline void _hw_spi_set_cs(const hw_spi_ctx_t *ctx, bool active) {
   if (ctx->cs_pin != NULL) {
     hw_gpio_set(ctx->cs_pin, ctx->cs_active_low ? !active : active);
+  }
+}
+
+// After a transfer: CS deasserted, unless the device's locked, when it's held
+static inline void _hw_spi_end_cs(const hw_spi_ctx_t *ctx) {
+  if (!ctx->held) {
+    _hw_spi_set_cs(ctx, false);
   }
 }
 
@@ -198,7 +208,7 @@ static void _hw_spi_dma_irq_handler(void) {
       continue;
     }
 
-    _hw_spi_set_cs(ctx, false);
+    _hw_spi_end_cs(ctx);
     dma_channel_set_irq1_enabled(chan, false);
     _hw_spi_dma_owner[chan] = NULL;
     dma_channel_unclaim((uint)ctx->tx_chan);
@@ -298,7 +308,7 @@ static bool _hw_spi_dma_run(hw_spi_ctx_t *ctx, void *data, size_t tx, size_t rx)
     _hw_spi_dma_phase(ctx);
     dma_channel_wait_for_finish_blocking((uint)rx_chan);
   }
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   dma_channel_unclaim((uint)tx_chan);
   dma_channel_unclaim((uint)rx_chan);
   return true;
@@ -344,7 +354,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
     }
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return transferred;
 }
@@ -369,7 +379,7 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
     result = len;
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return result;
 }
@@ -394,7 +404,7 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
     result = len;
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return result;
 }
@@ -512,10 +522,21 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
     spi_set_format(ctx->instance, config->bits_per_word, cpol, cpha, SPI_MSB_FIRST);
     ctx->cs_active_low = config->cs_active_low;
     ctx->fill = config->fill;
-    _hw_spi_set_cs(ctx, false);
+    _hw_spi_set_cs(ctx, ctx->held); // at once, in its new polarity
   }
   _hw_spi_release_blocking(ctx);
   return true;
+}
+
+// CS asserted from the lock until the unlock, once any transfer's finished
+static void _hw_spi_ops_hold(hw_deviceio_t *device, bool held) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (!_hw_spi_claim_blocking(ctx)) {
+    return;
+  }
+  ctx->held = held;
+  _hw_spi_set_cs(ctx, held);
+  _hw_spi_release_blocking(ctx);
 }
 
 static const hw_deviceio_ops_t _hw_spi_ops = {
@@ -525,6 +546,7 @@ static const hw_deviceio_ops_t _hw_spi_ops = {
     .deinit = _hw_spi_ops_deinit,
     .xfr_async = _hw_spi_ops_xfr_async,
     .set_config = _hw_spi_ops_set_config,
+    .hold = _hw_spi_ops_hold,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -687,9 +709,10 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
   return device;
 }
 
-hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
-                                  const hw_spi_config_t *config) {
+hw_deviceio_t *hw_spi_init_device(const char *device, hw_gpio_t *cs_pin,
+                                  uint32_t baud_rate, const hw_spi_config_t *config) {
   (void)device;
+  (void)cs_pin;
   (void)baud_rate;
   (void)config;
   return NULL;

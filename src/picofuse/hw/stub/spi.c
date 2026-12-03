@@ -28,9 +28,10 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin,
 }
 
 /** Stub implementation: no SPI hardware on this platform. */
-hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
-                                  const hw_spi_config_t *config) {
+hw_deviceio_t *hw_spi_init_device(const char *device, hw_gpio_t *cs_pin,
+                                  uint32_t baud_rate, const hw_spi_config_t *config) {
   (void)device;
+  (void)cs_pin;
   (void)baud_rate;
   (void)config;
   return NULL;

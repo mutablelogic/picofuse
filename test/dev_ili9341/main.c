@@ -71,7 +71,7 @@ test_main_hw(0) {
     sys_printf("[dev_ili9341] no /dev/spidev0.0, skipping\n");
     return;
   }
-  hw_deviceio_t *spi = hw_spi_init_device("/dev/spidev0.0", 32000000, &config);
+  hw_deviceio_t *spi = hw_spi_init_device("/dev/spidev0.0", NULL, 32000000, &config);
   hw_gpio_t *dc = hw_gpio_init(0, 25, hw_gpio_none);
   if (spi == NULL || dc == NULL) {
     sys_printf("[dev_ili9341] can't open the PiTFT's SPI device or /DC pin, skipping\n");
