@@ -518,7 +518,6 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
   return true;
 }
 
-// What's sent while reading, by the blocking calls and by DMA
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,

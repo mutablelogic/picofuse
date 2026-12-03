@@ -101,6 +101,46 @@ hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device);
  * @{ */
 
 /**
+ * @brief Hold a device across several transfers.
+ * @ingroup DeviceIO
+ * @param device Device handle.
+ * @return `true` once it's held, or `false` if the device is invalid, it's
+ * called from one of the device's callbacks, or on a Pico, from an interrupt.
+ *
+ * For a driver which needs a run of transfers with a pin held between them,
+ * such as an SD card's chip select across a command, or a display's
+ * data/command pin, so another driver's transfers on the same device can't
+ * come between them. Waits until no one else holds it, and for blocking calls,
+ * and transfers in the background and their callbacks, to finish. It's held by
+ * the calling thread (on a Pico, its core), and can be locked again by it,
+ * each lock needing an unlock.
+ *
+ * While it's held, anyone else's blocking transfers and hw_spi_set_config()
+ * wait until it's let go of, and their hw_deviceio_xfr_async() fails, as when
+ * it's busy. The holder's hw_deviceio_xfr_async() starts a chain: its callback
+ * can start the next, and so on. The chain holds the device too, even once
+ * the holder unlocks it, until a callback returns without starting the next,
+ * so a driver can start one, let go, and its last callback end it. Only the
+ * chain's callbacks can continue it: on a Pico, an interrupt can't otherwise
+ * use a held device, as it can't wait. A callback can't lock its own device.
+ *
+ * It doesn't cover two handles on one bus, such as Linux's `spidev0.0` and
+ * `spidev0.1`.
+ */
+bool hw_deviceio_lock(hw_deviceio_t *device);
+
+/**
+ * @brief Let go of a device held with hw_deviceio_lock().
+ * @ingroup DeviceIO
+ * @param device Device handle.
+ *
+ * Only the thread which holds it can unlock it; from anywhere else, such as a
+ * transfer's callback, it does nothing. Once it's unlocked as many times as
+ * it's locked, anyone can use it, after the chain it started, if any, ends.
+ */
+void hw_deviceio_unlock(hw_deviceio_t *device);
+
+/**
  * @brief Perform a raw, bidirectional transfer.
  * @ingroup DeviceIO
  * @param device Device handle.
@@ -155,7 +195,8 @@ typedef void (*hw_deviceio_callback_t)(hw_deviceio_t *device, size_t transferred
  *
  * The same transfer as hw_deviceio_xfr(). On a Pico, SPI transfers by DMA. On
  * Linux and a Mac, any device does, on a thread of its own which makes the
- * blocking transfer, when the callback is called from that thread. The bus is
+ * blocking transfer, when the callback is called from that thread; it starts
+ * once a blocking call that's running finishes, so one can't break a chain. The bus is
  * the device's until it's finished: the device's other methods wait for it, as
  * does hw_deviceio_deinit().
  */

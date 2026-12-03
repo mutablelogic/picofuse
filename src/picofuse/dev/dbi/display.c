@@ -83,9 +83,10 @@ static size_t _dev_dbi_d_fill(_dev_dbi_display_t *d, int buf) {
 }
 
 // The area's finished, or failed: the chip select's released, and then it's
-// not sending, after which the callback doesn't touch it
+// not sending, after which the callback doesn't touch it. The device's let go
+// of as the callback returns, without starting another.
 static void _dev_dbi_d_finish(_dev_dbi_display_t *d, bool failed) {
-  _dev_dbi_end(d->dbi);
+  _dev_dbi_deselect(d->dbi);
   d->failed = failed;
   sys_atomic_set(&d->sending, 0);
 }
@@ -151,6 +152,7 @@ static void _dev_dbi_d_unlock(pix_display_t *display) {
   d->sending_buf = 0;
   sys_atomic_set(&d->sending, 1);
   if (hw_deviceio_xfr_async(device, d->wire[0], d->filled[0], 0, _dev_dbi_d_sent, d)) {
+    hw_deviceio_unlock(device); // held by the chain, until it's sent
     return;
   }
 

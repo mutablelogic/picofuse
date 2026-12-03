@@ -14,6 +14,8 @@
 // sys/iostream/iostream.c's own pool for the identical reason.
 #ifdef SYSTEM_NAME_PICO
 #include "../../sys/pico/sync.h"
+#include <hardware/sync.h>
+#include <pico/platform.h>
 #define _HW_DEVICEIO_LOCK() _sys_sync_pool_lock()
 #define _HW_DEVICEIO_UNLOCK() _sys_sync_pool_unlock()
 #else
@@ -43,18 +45,36 @@ static pthread_cond_t _hw_deviceio_idle = PTHREAD_COND_INITIALIZER;
 struct hw_deviceio_t {
   const hw_deviceio_ops_t *ops;
   hw_deviceio_bus_t bus;
+
+  // hw_deviceio_lock(): the thread (on a Pico, the core) which holds it, and
+  // how many times; and whether the transfers in the background are the
+  // holder's chain, which holds it too, until a callback returns without
+  // starting the next. Under _HW_DEVICEIO_LOCK().
+  unsigned depth;
+  bool chain;
+#ifdef SYSTEM_NAME_PICO
+  uint8_t owner;    // a core
+  unsigned running; // blocking calls running, which locking waits for
+#else
+  pthread_t owner;
+#endif
+
+  // Transfers in the background, from starting until their callbacks return,
+  // which locking waits for; whether one's started and its callback not yet
+  // called; and that callback, which _hw_deviceio_called() calls
+  unsigned pending;
+  bool queued;
+  hw_deviceio_callback_t callback;
+  void *userdata;
+
 #ifndef SYSTEM_NAME_PICO
-  // A transfer in the background on a host, for a backend without one of its
-  // own, which a thread runs with the backend's xfr - guarded by the lock
+  // A blocking call, or a transfer in the background, which a thread runs with
+  // the backend's xfr, for a backend without one of its own
   bool busy;
-  unsigned calling; // callbacks running, which deinitializing waits for, as a
-                    // chained transfer's can start before the last returns
   bool closing; // once it's being deinitialized, when none can start
   void *data;
   size_t tx;
   size_t rx;
-  hw_deviceio_callback_t callback;
-  void *userdata;
 #endif
   _Alignas(max_align_t) uint8_t context[HW_DEVICEIO_CONTEXT_SIZE];
 };
@@ -108,9 +128,14 @@ hw_deviceio_t *_hw_deviceio_alloc_handle(const hw_deviceio_ops_t *ops,
     memset(device->context, 0, sizeof(device->context));
 #ifndef SYSTEM_NAME_PICO
     device->busy = false;
-    device->calling = 0;
     device->closing = false;
+#else
+    device->running = 0;
 #endif
+    device->depth = 0;
+    device->chain = false;
+    device->pending = 0;
+    device->queued = false;
     device->bus = bus;
     device->ops = ops;
   }
@@ -126,12 +151,117 @@ const hw_deviceio_ops_t *_hw_deviceio_ops(const hw_deviceio_t *device) {
   return device != NULL ? device->ops : NULL;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// THE LOCK, AND CALLBACKS
+//
+// A device is held by the thread (on a Pico, the core) which locked it, and by
+// its chain: the transfers in the background it started while it held it, and
+// those their callbacks start, until one returns without starting the next.
+// Locking waits until no one holds it, and nothing's running, so a callback
+// running while it's held is the chain's.
+
+#ifdef SYSTEM_NAME_PICO
+// The device whose transfer's callback each core is running, and in which
+// interrupt, so another interrupt which comes in on top isn't taken for it
+typedef struct {
+  hw_deviceio_t *device;
+  uint32_t exception;
+} _hw_deviceio_calling_t;
+static _hw_deviceio_calling_t _hw_deviceio_calling[NUM_CORES];
+
+static bool _hw_deviceio_called_back(const hw_deviceio_t *device) {
+  const _hw_deviceio_calling_t *calling = &_hw_deviceio_calling[get_core_num()];
+  return calling->device == device && calling->exception == __get_current_exception();
+}
+
+// Whether the caller's the thread which holds it: on its core, not in an
+// interrupt
+static bool _hw_deviceio_holder(const hw_deviceio_t *device) {
+  return device->depth > 0 && __get_current_exception() == 0 &&
+         device->owner == get_core_num();
+}
+
+#define _HW_DEVICEIO_RUNNING(device) ((device)->running > 0)
+#define _HW_DEVICEIO_BROADCAST()
+#else
+// The device whose transfer's callback this thread is running
+static _Thread_local hw_deviceio_t *_hw_deviceio_calling = NULL;
+
+static bool _hw_deviceio_called_back(const hw_deviceio_t *device) {
+  return _hw_deviceio_calling == device;
+}
+
+static bool _hw_deviceio_holder(const hw_deviceio_t *device) {
+  return device->depth > 0 && pthread_equal(device->owner, pthread_self());
+}
+
+#define _HW_DEVICEIO_RUNNING(device) ((device)->busy)
+#define _HW_DEVICEIO_BROADCAST() pthread_cond_broadcast(&_hw_deviceio_idle)
+#endif
+
+// Whether the caller can use the device, under _HW_DEVICEIO_LOCK(): no one
+// holds it, the caller does, or it's a callback in the holder's chain
+static bool _hw_deviceio_mine(const hw_deviceio_t *device) {
+  if (device->chain && _hw_deviceio_called_back(device)) {
+    return true;
+  }
+  return device->depth > 0 ? _hw_deviceio_holder(device) : !device->chain;
+}
+
+// Whether the caller can take the lock, under _HW_DEVICEIO_LOCK(): it holds
+// it already, or no one does, and nothing's running
+static bool _hw_deviceio_free(const hw_deviceio_t *device) {
+  if (device->depth > 0) {
+    return _hw_deviceio_holder(device);
+  }
+  return !device->chain && device->pending == 0 && !_HW_DEVICEIO_RUNNING(device);
+}
+
+// A transfer in the background which has finished, or didn't start, under
+// _HW_DEVICEIO_LOCK(): the chain ends with the last
+static void _hw_deviceio_done(hw_deviceio_t *device) {
+  if (--device->pending == 0) {
+    device->chain = false;
+  }
+  _HW_DEVICEIO_BROADCAST();
+}
+
+// Every transfer's callback, in the background, which calls the caller's,
+// marked as this device's, so it can continue a chain
+static void _hw_deviceio_called(hw_deviceio_t *device, size_t transferred, void *unused) {
+  (void)unused;
+  _HW_DEVICEIO_LOCK();
+  hw_deviceio_callback_t callback = device->callback;
+  void *userdata = device->userdata;
+  device->queued = false;
+  _HW_DEVICEIO_UNLOCK();
+
+#ifdef SYSTEM_NAME_PICO
+  _hw_deviceio_calling_t *calling = &_hw_deviceio_calling[get_core_num()];
+  _hw_deviceio_calling_t outer = *calling;
+  calling->device = device;
+  calling->exception = __get_current_exception();
+  callback(device, transferred, userdata);
+  *calling = outer;
+#else
+  hw_deviceio_t *outer = _hw_deviceio_calling;
+  _hw_deviceio_calling = device;
+  callback(device, transferred, userdata);
+  _hw_deviceio_calling = outer;
+#endif
+
+  _HW_DEVICEIO_LOCK();
+  _hw_deviceio_done(device);
+  _HW_DEVICEIO_UNLOCK();
+}
+
 #ifndef SYSTEM_NAME_PICO
-// Claims the device for a blocking call, waiting for a transfer which is
-// running, so nothing else starts until it's released. False if it's closing.
+// Claims the device for a blocking call, waiting for one which is running,
+// and for anyone else's lock, so nothing else starts until it's released.
+// False if it's closing.
 static bool _hw_deviceio_claim(hw_deviceio_t *device) {
   _HW_DEVICEIO_LOCK();
-  while (device->busy && !device->closing) {
+  while ((device->busy || !_hw_deviceio_mine(device)) && !device->closing) {
     pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
   }
   bool claimed = !device->closing;
@@ -154,7 +284,7 @@ static void _hw_deviceio_release(hw_deviceio_t *device) {
 static void _hw_deviceio_quiesce(hw_deviceio_t *device) {
   _HW_DEVICEIO_LOCK();
   device->closing = true;
-  while (device->busy || device->calling) {
+  while (device->busy || device->pending > 0) {
     pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
   }
   _HW_DEVICEIO_UNLOCK();
@@ -167,33 +297,29 @@ static void *_hw_deviceio_worker(void *arg) {
   _HW_DEVICEIO_LOCK();
   void *data = device->data;
   size_t tx = device->tx, rx = device->rx;
-  hw_deviceio_callback_t callback = device->callback;
-  void *userdata = device->userdata;
   _HW_DEVICEIO_UNLOCK();
 
   size_t transferred = device->ops->xfr(device, data, tx, rx, 0);
 
   _HW_DEVICEIO_LOCK();
   device->busy = false;
-  device->calling++;
   pthread_cond_broadcast(&_hw_deviceio_idle);
   _HW_DEVICEIO_UNLOCK();
-
-  // The device can be used again from here, unless it's closing
-  callback(device, transferred, userdata);
-  _HW_DEVICEIO_LOCK();
-  device->calling--;
-  pthread_cond_broadcast(&_hw_deviceio_idle);
-  _HW_DEVICEIO_UNLOCK();
+  _hw_deviceio_called(device, transferred, NULL);
   return NULL;
 }
 
-// Starts one, on a thread of its own, unless one is already running
+// Starts one, on a thread of its own, once a blocking call which is running
+// finishes, so a chain isn't broken by one coming between its transfers.
+// Another in the background can't be running: it's refused before this, until
+// its callback's called.
 static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx,
-                                    size_t rx, hw_deviceio_callback_t callback,
-                                    void *userdata) {
+                                    size_t rx) {
   _HW_DEVICEIO_LOCK();
-  if (device->busy || device->closing) {
+  while (device->busy && !device->closing) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  if (device->closing) {
     _HW_DEVICEIO_UNLOCK();
     return false;
   }
@@ -201,8 +327,6 @@ static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx
   device->data = data;
   device->tx = tx;
   device->rx = rx;
-  device->callback = callback;
-  device->userdata = userdata;
   _HW_DEVICEIO_UNLOCK();
 
   pthread_t thread;
@@ -222,12 +346,35 @@ static bool _hw_deviceio_xfr_thread(hw_deviceio_t *device, void *data, size_t tx
   return started;
 }
 #else
-// On a Pico, a backend's own xfr_async claims the bus itself
-static inline bool _hw_deviceio_claim(hw_deviceio_t *device) {
-  (void)device;
-  return true;
+// On a Pico, a backend claims the bus itself: this waits for anyone else's
+// lock, or fails in an interrupt, which can't wait, and counts the call as
+// running, until it's released, which locking waits for
+static bool _hw_deviceio_claim(hw_deviceio_t *device) {
+  bool irq = __get_current_exception() != 0;
+  while (true) {
+    _HW_DEVICEIO_LOCK();
+    bool mine = _hw_deviceio_mine(device);
+    if (mine) {
+      device->running++;
+    }
+    _HW_DEVICEIO_UNLOCK();
+    if (mine) {
+      return true;
+    }
+    if (irq) {
+      return false;
+    }
+    tight_loop_contents();
+  }
 }
-static inline void _hw_deviceio_release(hw_deviceio_t *device) { (void)device; }
+
+static void _hw_deviceio_release(hw_deviceio_t *device) {
+  _HW_DEVICEIO_LOCK();
+  device->running--;
+  _HW_DEVICEIO_UNLOCK();
+}
+
+// The backend waits for a transfer, and its callback, as it deinitializes
 static inline void _hw_deviceio_quiesce(hw_deviceio_t *device) { (void)device; }
 #endif
 
@@ -236,6 +383,55 @@ static inline void _hw_deviceio_quiesce(hw_deviceio_t *device) { (void)device; }
 
 hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device) {
   return _hw_deviceio_valid(device) ? device->bus : hw_deviceio_i2c;
+}
+
+bool hw_deviceio_lock(hw_deviceio_t *device) {
+  if (!_hw_deviceio_valid(device)) {
+    return false;
+  }
+#ifdef SYSTEM_NAME_PICO
+  if (__get_current_exception() != 0) {
+    return false; // an interrupt can't wait, or hold it
+  }
+  uint8_t me = (uint8_t)get_core_num();
+  while (true) {
+    _HW_DEVICEIO_LOCK();
+    bool free = _hw_deviceio_free(device);
+    if (free) {
+      device->depth++;
+      device->owner = me;
+    }
+    _HW_DEVICEIO_UNLOCK();
+    if (free) {
+      return true;
+    }
+    tight_loop_contents();
+  }
+#else
+  _HW_DEVICEIO_LOCK();
+  // A callback can't wait for its own chain, or itself
+  bool can = !_hw_deviceio_called_back(device);
+  while (can && !_hw_deviceio_free(device)) {
+    pthread_cond_wait(&_hw_deviceio_idle, &_hw_deviceio_lock);
+  }
+  if (can) {
+    device->depth++;
+    device->owner = pthread_self();
+  }
+  _HW_DEVICEIO_UNLOCK();
+  return can;
+#endif
+}
+
+void hw_deviceio_unlock(hw_deviceio_t *device) {
+  if (!_hw_deviceio_valid(device)) {
+    return;
+  }
+  _HW_DEVICEIO_LOCK();
+  if (_hw_deviceio_holder(device) && --device->depth == 0) {
+    _HW_DEVICEIO_BROADCAST();
+  }
+  _HW_DEVICEIO_UNLOCK();
 }
 
 void hw_deviceio_deinit(hw_deviceio_t *device) {
@@ -262,16 +458,52 @@ bool hw_deviceio_xfr_async(hw_deviceio_t *device, void *data, size_t tx, size_t 
       callback == NULL) {
     return false;
   }
-  if (device->ops->xfr_async != NULL) {
-    return device->ops->xfr_async(device, data, tx, rx, callback, userdata);
+  bool backend = device->ops->xfr_async != NULL;
+#ifdef SYSTEM_NAME_PICO
+  if (!backend) {
+    return false;
   }
-#ifndef SYSTEM_NAME_PICO
+#else
   // On a host, any backend with a blocking xfr, on a thread
-  if (device->ops->xfr != NULL) {
-    return _hw_deviceio_xfr_thread(device, data, tx, rx, callback, userdata);
+  if (!backend && device->ops->xfr == NULL) {
+    return false;
   }
 #endif
-  return false;
+
+  // Not while someone else holds the device, or before the last one's callback
+  // is called; and while it's held, it's the holder's chain. Counted from here,
+  // so locking waits for it.
+  _HW_DEVICEIO_LOCK();
+  bool admitted = _hw_deviceio_mine(device) && !device->queued;
+#ifndef SYSTEM_NAME_PICO
+  admitted = admitted && !device->closing;
+#endif
+  if (admitted) {
+    device->chain = device->depth > 0 || device->chain;
+    device->pending++;
+    device->queued = true;
+    device->callback = callback;
+    device->userdata = userdata;
+  }
+  _HW_DEVICEIO_UNLOCK();
+  if (!admitted) {
+    return false;
+  }
+
+#ifdef SYSTEM_NAME_PICO
+  bool started = device->ops->xfr_async(device, data, tx, rx, _hw_deviceio_called, NULL);
+#else
+  bool started = backend
+                     ? device->ops->xfr_async(device, data, tx, rx, _hw_deviceio_called, NULL)
+                     : _hw_deviceio_xfr_thread(device, data, tx, rx);
+#endif
+  if (!started) {
+    _HW_DEVICEIO_LOCK();
+    device->queued = false;
+    _hw_deviceio_done(device);
+    _HW_DEVICEIO_UNLOCK();
+  }
+  return started;
 }
 
 size_t hw_deviceio_xfr(hw_deviceio_t *device, void *data, size_t tx, size_t rx,

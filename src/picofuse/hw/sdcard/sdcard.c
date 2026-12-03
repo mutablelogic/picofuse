@@ -50,7 +50,9 @@ typedef struct {
   hw_sdcard_callback_t callback;
   const void *userdata;
   sys_mutex_t *lock;
+  uint32_t baud;      // its SPI speed, set as each command begins
   uint32_t polled_ms; // when hw_poll() last checked it
+  bool begun;         // a command's begun: the device's held, and the card selected
   uint8_t status;     // hw_sdcard_status_t
 } _hw_sdcard_t;
 
@@ -120,10 +122,30 @@ static bool _hw_sdcard_wait_ready(_hw_sdcard_t *sd, uint32_t timeout_ms) {
   return false;
 }
 
-// Ends a command: chip select high, then a byte, so the card lets go of MISO
+// Starts a command: the SPI device held, so no one else's transfers come
+// between its own; set up for the card, as another driver on it may have set
+// it up otherwise; and the card selected. If it can't be, the command isn't
+// sent.
+static void _hw_sdcard_begin(_hw_sdcard_t *sd) {
+  sd->begun = hw_deviceio_lock(sd->deviceio);
+  if (sd->begun && !hw_spi_set_config(sd->deviceio, sd->baud, &_hw_sdcard_spi)) {
+    hw_deviceio_unlock(sd->deviceio);
+    sd->begun = false;
+  }
+  if (sd->begun) {
+    _hw_sdcard_select(sd, true);
+  }
+}
+
+// Ends a command which began: chip select high, then a byte, so the card lets
+// go of MISO, and the SPI device let go
 static void _hw_sdcard_end(_hw_sdcard_t *sd) {
-  _hw_sdcard_select(sd, false);
-  _hw_sdcard_byte(sd);
+  if (sd->begun) {
+    sd->begun = false;
+    _hw_sdcard_select(sd, false);
+    _hw_sdcard_byte(sd);
+    hw_deviceio_unlock(sd->deviceio);
+  }
 }
 
 // CRC7 of a command's first five bytes, shifted, with the end bit
@@ -144,6 +166,9 @@ static uint8_t _hw_sdcard_crc7(const uint8_t *data, size_t n) {
 // Sends a command, with the card selected, and returns its R1, or 0xFF if
 // there's none
 static uint8_t _hw_sdcard_command(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
+  if (!sd->begun) {
+    return 0xFF;
+  }
   if (cmd != SD_CMD0 && !_hw_sdcard_wait_ready(sd, SD_BUSY_TIMEOUT_MS)) {
     return 0xFF;
   }
@@ -162,14 +187,15 @@ static uint8_t _hw_sdcard_command(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
   return 0xFF;
 }
 
-// An application command: CMD55, then the command
+// An application command: CMD55, then the command, each a command of its own,
+// begun by the caller, which ends the last
 static uint8_t _hw_sdcard_acommand(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
   uint8_t r1 = _hw_sdcard_command(sd, SD_CMD55, 0);
-  _hw_sdcard_end(sd);
   if (r1 > SD_R1_IDLE) {
     return r1;
   }
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_end(sd);
+  _hw_sdcard_begin(sd);
   return _hw_sdcard_command(sd, cmd, arg);
 }
 
@@ -215,20 +241,23 @@ static size_t _hw_sdcard_csd_blocks(const uint8_t csd[16]) {
 // *none set if nothing answers at all
 static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *none) {
   *none = false;
-  if (!hw_spi_set_config(sd->deviceio, SD_INIT_BAUD_RATE, &_hw_sdcard_spi)) {
-    return false;
-  }
+  sd->baud = SD_INIT_BAUD_RATE;
 
   // At least 74 clocks, deselected, with MOSI high
   uint8_t ones[10];
   memset(ones, 0xFF, sizeof(ones));
+  _hw_sdcard_begin(sd);
+  if (!sd->begun) {
+    return false;
+  }
   _hw_sdcard_select(sd, false);
   _hw_sdcard_tx(sd, ones, sizeof(ones));
+  _hw_sdcard_end(sd);
 
   // Into SPI mode, idle
   uint8_t r1 = 0xFF;
   for (int i = 0; i < 10 && r1 != SD_R1_IDLE; i++) {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD0, 0);
     _hw_sdcard_end(sd);
   }
@@ -240,7 +269,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   // Version 2 cards echo CMD8; version 1 cards don't know it
   bool v2 = false;
   uint8_t r7[4];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   r1 = _hw_sdcard_command(sd, SD_CMD8, SD_CMD8_ARG);
   if (r1 == SD_R1_IDLE && _hw_sdcard_rx(sd, r7, sizeof(r7))) {
     v2 = (r7[2] & 0x0F) == 0x01 && r7[3] == (SD_CMD8_ARG & 0xFF);
@@ -259,7 +288,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   // Until it's done initialising
   uint64_t start = sys_timestamp_ms();
   do {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_acommand(sd, SD_ACMD41, v2 ? SD_ACMD41_HCS : 0);
     _hw_sdcard_end(sd);
   } while (r1 == SD_R1_IDLE && sys_timestamp_ms() - start < SD_INIT_TIMEOUT_MS);
@@ -272,7 +301,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
   *hc = false;
   if (v2) {
     uint8_t ocr[4];
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD58, 0);
     bool ok = r1 == 0 && _hw_sdcard_rx(sd, ocr, sizeof(ocr));
     _hw_sdcard_end(sd);
@@ -282,7 +311,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
     *hc = (ocr[0] & SD_OCR_CCS) != 0;
   }
   if (!*hc) {
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     r1 = _hw_sdcard_command(sd, SD_CMD16, SD_BLOCK_SIZE);
     _hw_sdcard_end(sd);
     if (r1 != 0) {
@@ -292,7 +321,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
 
   // Its size
   uint8_t csd[16];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   r1 = _hw_sdcard_command(sd, SD_CMD9, 0);
   bool ok = r1 == 0 && _hw_sdcard_read_data(sd, csd, sizeof(csd));
   _hw_sdcard_end(sd);
@@ -302,7 +331,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
     return false;
   }
 
-  hw_spi_set_config(sd->deviceio, HW_SDCARD_BAUD_RATE, NULL);
+  sd->baud = HW_SDCARD_BAUD_RATE;
   return true;
 }
 
@@ -324,7 +353,7 @@ static void _hw_sdcard_insert(hw_block_t *block, _hw_sdcard_t *sd) {
 // its powered-up bit, which neither a missing card's MISO, high or low, gives
 static bool _hw_sdcard_answers(_hw_sdcard_t *sd) {
   uint8_t ocr[4];
-  _hw_sdcard_select(sd, true);
+  _hw_sdcard_begin(sd);
   bool ok = _hw_sdcard_command(sd, SD_CMD58, 0) == 0 && _hw_sdcard_rx(sd, ocr, sizeof(ocr)) &&
             (ocr[0] & SD_OCR_POWERED);
   _hw_sdcard_end(sd);
@@ -376,10 +405,29 @@ static void _hw_sdcard_notify(const hw_block_t *block, const _hw_sdcard_change_t
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - BLOCK DEVICE
 
+// Takes the card for a read or write: the SPI device first, then the card's
+// mutex, always in that order, so a thread which holds the device already
+// (hw_deviceio_lock()) can use the card while another waits for it
+static bool _hw_sdcard_take(_hw_sdcard_t *sd) {
+  if (sd == NULL || !hw_deviceio_lock(sd->deviceio)) {
+    return false;
+  }
+  if (!sys_mutex_lock(sd->lock)) {
+    hw_deviceio_unlock(sd->deviceio);
+    return false;
+  }
+  return true;
+}
+
+static void _hw_sdcard_give(_hw_sdcard_t *sd) {
+  sys_mutex_unlock(sd->lock);
+  hw_deviceio_unlock(sd->deviceio);
+}
+
 static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t index, void *dst) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
-  if (sd == NULL || !sys_mutex_lock(sd->lock)) {
+  if (!_hw_sdcard_take(sd)) {
     return false;
   }
   const hw_block_t *card = block;
@@ -388,13 +436,13 @@ static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t inde
   bool ok = tried;
   if (ok) {
     uint32_t address = (sd->status & hw_sdcard_hc) ? (uint32_t)index : (uint32_t)(index * SD_BLOCK_SIZE);
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     ok = _hw_sdcard_command(sd, SD_CMD17, address) == 0 &&
          _hw_sdcard_read_data(sd, dst, SD_BLOCK_SIZE);
     _hw_sdcard_end(sd);
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, tried, ok);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(card, &change);
   return ok;
 }
@@ -402,7 +450,7 @@ static bool _hw_sdcard_read(const hw_block_t *block, void *userdata, size_t inde
 static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, const void *src) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
-  if (sd == NULL || !sys_mutex_lock(sd->lock)) {
+  if (!_hw_sdcard_take(sd)) {
     return false;
   }
   uint8_t before = sd->status;
@@ -412,7 +460,7 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
     uint32_t address = (sd->status & hw_sdcard_hc) ? (uint32_t)index : (uint32_t)(index * SD_BLOCK_SIZE);
     static const uint8_t start[2] = {0xFF, SD_TOKEN_START};
     static const uint8_t crc[2] = {0xFF, 0xFF};
-    _hw_sdcard_select(sd, true);
+    _hw_sdcard_begin(sd);
     ok = _hw_sdcard_command(sd, SD_CMD24, address) == 0 && _hw_sdcard_tx(sd, start, 2) &&
          _hw_sdcard_tx(sd, src, SD_BLOCK_SIZE) && _hw_sdcard_tx(sd, crc, 2) &&
          (_hw_sdcard_byte(sd) & 0x1F) == SD_DATA_ACCEPTED &&
@@ -421,13 +469,13 @@ static bool _hw_sdcard_write(hw_block_t *block, void *userdata, size_t index, co
 
     // Accepted isn't written: the card's status says whether it was
     if (ok) {
-      _hw_sdcard_select(sd, true);
+      _hw_sdcard_begin(sd);
       ok = _hw_sdcard_command(sd, SD_CMD13, 0) == 0 && _hw_sdcard_byte(sd) == 0;
       _hw_sdcard_end(sd);
     }
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, tried, ok);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(block, &change);
   return ok;
 }
@@ -450,20 +498,25 @@ static void _hw_sdcard_deinit(hw_block_t *block, void *userdata) {
 
 // From hw_poll(): every HW_SDCARD_POLL_MS, whether a card that's ready still
 // answers, and otherwise whether one's been inserted. A card that's being
-// read or written is left to that.
+// read or written is left to that. The SPI device's taken before the card's
+// mutex, as by reads and writes.
 static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
   (void)userdata;
   _hw_sdcard_t *sd = _hw_sdcard_context(block);
   sys_mutex_t *lock = sd != NULL ? __atomic_load_n(&sd->lock, __ATOMIC_ACQUIRE) : NULL;
-  if (lock == NULL || !sys_mutex_trylock(lock)) {
-    return; // not initialised yet, or in use, which shows the card's there
+  if (lock == NULL) {
+    return; // not initialised yet
   }
   uint32_t now = (uint32_t)sys_timestamp_ms();
-  if (now - sd->polled_ms < HW_SDCARD_POLL_MS) {
-    sys_mutex_unlock(lock);
+  if (now - __atomic_load_n(&sd->polled_ms, __ATOMIC_RELAXED) < HW_SDCARD_POLL_MS ||
+      !hw_deviceio_lock(sd->deviceio)) {
     return;
   }
-  sd->polled_ms = now;
+  if (!sys_mutex_trylock(lock)) {
+    hw_deviceio_unlock(sd->deviceio);
+    return; // in use, which shows the card's there
+  }
+  __atomic_store_n(&sd->polled_ms, now, __ATOMIC_RELAXED);
   uint8_t before = sd->status;
   if (!_hw_sdcard_ready(sd)) {
     _hw_sdcard_insert(block, sd);
@@ -475,7 +528,7 @@ static void _hw_sdcard_poll(hw_block_t *block, void *userdata) {
     sd->status = hw_sdcard_removed;
   }
   _hw_sdcard_change_t change = _hw_sdcard_change(sd, before, false, true);
-  sys_mutex_unlock(sd->lock);
+  _hw_sdcard_give(sd);
   _hw_sdcard_notify(block, &change);
 }
 
