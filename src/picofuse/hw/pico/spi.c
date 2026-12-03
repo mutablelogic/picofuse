@@ -22,6 +22,9 @@ typedef struct hw_spi_ctx_t {
   hw_gpio_t *cs_pin; // NULL if this device leaves CS unmanaged
   mutex_t lock; // takes turns at starting blocking transfers
   bool cs_active_low;
+  // Locked (hw_deviceio_lock()): CS stays asserted from the lock to the
+  // unlock, rather than for each transfer. Changed with the bus claimed.
+  volatile bool held;
   bool owns_pins;
 
   // The bus, while a transfer is using it, which is claimed and released under
@@ -103,6 +106,13 @@ static inline void _hw_spi_set_cs(const hw_spi_ctx_t *ctx, bool active) {
   }
 }
 
+// After a transfer: CS deasserted, unless the device's locked, when it's held
+static inline void _hw_spi_end_cs(const hw_spi_ctx_t *ctx) {
+  if (!ctx->held) {
+    _hw_spi_set_cs(ctx, false);
+  }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - THE BUS
 
@@ -118,9 +128,15 @@ static bool _hw_spi_claim(hw_spi_ctx_t *ctx) {
   return claimed;
 }
 
+// Lets go of the bus; and chip select, if the device was let go of while a
+// transfer was using it, in the same critical section as hold, which leaves
+// it to this then
 static void _hw_spi_release(hw_spi_ctx_t *ctx) {
   _sys_sync_pool_lock();
   ctx->busy = false;
+  if (!ctx->held) {
+    _hw_spi_set_cs(ctx, false);
+  }
   _sys_sync_pool_unlock();
 }
 
@@ -198,7 +214,7 @@ static void _hw_spi_dma_irq_handler(void) {
       continue;
     }
 
-    _hw_spi_set_cs(ctx, false);
+    _hw_spi_end_cs(ctx);
     dma_channel_set_irq1_enabled(chan, false);
     _hw_spi_dma_owner[chan] = NULL;
     dma_channel_unclaim((uint)ctx->tx_chan);
@@ -298,7 +314,7 @@ static bool _hw_spi_dma_run(hw_spi_ctx_t *ctx, void *data, size_t tx, size_t rx)
     _hw_spi_dma_phase(ctx);
     dma_channel_wait_for_finish_blocking((uint)rx_chan);
   }
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   dma_channel_unclaim((uint)tx_chan);
   dma_channel_unclaim((uint)rx_chan);
   return true;
@@ -344,7 +360,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
     }
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return transferred;
 }
@@ -369,7 +385,7 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
     result = len;
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return result;
 }
@@ -394,7 +410,7 @@ static size_t _hw_spi_ops_write_reg(hw_deviceio_t *device, uint8_t reg,
     result = len;
   }
 
-  _hw_spi_set_cs(ctx, false);
+  _hw_spi_end_cs(ctx);
   _hw_spi_release_blocking(ctx);
   return result;
 }
@@ -512,10 +528,25 @@ static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
     spi_set_format(ctx->instance, config->bits_per_word, cpol, cpha, SPI_MSB_FIRST);
     ctx->cs_active_low = config->cs_active_low;
     ctx->fill = config->fill;
-    _hw_spi_set_cs(ctx, false);
+    _hw_spi_set_cs(ctx, ctx->held); // at once, in its new polarity
   }
   _hw_spi_release_blocking(ctx);
   return true;
+}
+
+// CS asserted from the lock until the device's let go of, at the unlock or
+// the end of its chain. In the sync pool's critical section, which deviceio
+// holds, as claiming and releasing the bus do: so a transfer that's running
+// deasserts it, as it ends, rather than this, which doesn't wait for it.
+static void _hw_spi_ops_hold(hw_deviceio_t *device, bool held) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (ctx->cs_pin == NULL) {
+    return;
+  }
+  ctx->held = held;
+  if (!ctx->busy) {
+    _hw_spi_set_cs(ctx, held);
+  }
 }
 
 static const hw_deviceio_ops_t _hw_spi_ops = {
@@ -525,6 +556,7 @@ static const hw_deviceio_ops_t _hw_spi_ops = {
     .deinit = _hw_spi_ops_deinit,
     .xfr_async = _hw_spi_ops_xfr_async,
     .set_config = _hw_spi_ops_set_config,
+    .hold = _hw_spi_ops_hold,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -687,9 +719,10 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
   return device;
 }
 
-hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
-                                  const hw_spi_config_t *config) {
+hw_deviceio_t *hw_spi_init_device(const char *device, hw_gpio_t *cs_pin,
+                                  uint32_t baud_rate, const hw_spi_config_t *config) {
   (void)device;
+  (void)cs_pin;
   (void)baud_rate;
   (void)config;
   return NULL;

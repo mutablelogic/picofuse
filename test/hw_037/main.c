@@ -4,6 +4,7 @@
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
+#include "../presto_sd.h"
 
 // An SD card in a Pimoroni Presto's slot, watched for WATCH_MS while it's
 // pulled out and pushed in, as often as you like: hw_poll() notices, and each
@@ -68,10 +69,10 @@ test_main_hw(0) {
   _display = dev_presto_display(presto);
   pix_display_set_callback(_display, _draw, NULL);
 
-  hw_deviceio_t *spi = hw_spi_init_default(400000, NULL);
-  hw_gpio_t *cs = hw_gpio_init(0, PRESTO_SD_CS_PIN, hw_gpio_output);
-  test_assert(spi != NULL && cs != NULL);
-  _card = hw_sdcard_init(spi, cs);
+  presto_sd_pins_t pins;
+  hw_deviceio_t *spi = presto_sd_spi(&pins);
+  test_assert(spi != NULL);
+  _card = hw_sdcard_init(spi);
   test_assert(_card != NULL);
   hw_sdcard_set_callback(_card, _on_change, NULL);
 
@@ -100,7 +101,6 @@ test_main_hw(0) {
   sys_printf("[hw_037] in %u times, out %u times\n", ins, outs);
 
   hw_block_deinit(_card);
-  hw_gpio_deinit(cs);
-  hw_deviceio_deinit(spi);
+  presto_sd_spi_deinit(spi, &pins);
   dev_presto_deinit(presto);
 }

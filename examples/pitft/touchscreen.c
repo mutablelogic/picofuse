@@ -28,7 +28,7 @@ int main(int argc, char *argv[]) {
   hw_init();
 
   hw_deviceio_t *device =
-      hw_spi_init_device(PITFT_SPI_DEVICE, PITFT_SPI_BAUD, NULL);
+      hw_spi_init_device(PITFT_SPI_DEVICE, NULL, PITFT_SPI_BAUD, NULL);
   if (device == NULL) {
     sys_puts("Failed to open " PITFT_SPI_DEVICE "\n");
     hw_exit();

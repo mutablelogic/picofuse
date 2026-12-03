@@ -52,6 +52,8 @@ struct hw_deviceio_t {
   // starting the next. Under _HW_DEVICEIO_LOCK().
   unsigned depth;
   bool chain;
+  bool held; // what the backend's hold op was last told
+
 #ifdef SYSTEM_NAME_PICO
   uint8_t owner;    // a core
   unsigned running; // blocking calls running, which locking waits for
@@ -134,6 +136,7 @@ hw_deviceio_t *_hw_deviceio_alloc_handle(const hw_deviceio_ops_t *ops,
 #endif
     device->depth = 0;
     device->chain = false;
+    device->held = false;
     device->pending = 0;
     device->queued = false;
     device->bus = bus;
@@ -219,10 +222,22 @@ static bool _hw_deviceio_free(const hw_deviceio_t *device) {
 
 // A transfer in the background which has finished, or didn't start, under
 // _HW_DEVICEIO_LOCK(): the chain ends with the last
+// Tells the backend, under _HW_DEVICEIO_LOCK(), when the device becomes held,
+// by a lock or the holder's chain, and when it's let go of by both: after
+// the last unlock, or the chain's last callback, whichever's later
+static void _hw_deviceio_hold(hw_deviceio_t *device) {
+  bool held = device->depth > 0 || device->chain;
+  if (held != device->held && device->ops->hold != NULL) {
+    device->held = held;
+    device->ops->hold(device, held);
+  }
+}
+
 static void _hw_deviceio_done(hw_deviceio_t *device) {
   if (--device->pending == 0) {
     device->chain = false;
   }
+  _hw_deviceio_hold(device);
   _HW_DEVICEIO_BROADCAST();
 }
 
@@ -400,6 +415,7 @@ bool hw_deviceio_lock(hw_deviceio_t *device) {
     if (free) {
       device->depth++;
       device->owner = me;
+      _hw_deviceio_hold(device);
     }
     _HW_DEVICEIO_UNLOCK();
     if (free) {
@@ -417,6 +433,7 @@ bool hw_deviceio_lock(hw_deviceio_t *device) {
   if (can) {
     device->depth++;
     device->owner = pthread_self();
+    _hw_deviceio_hold(device);
   }
   _HW_DEVICEIO_UNLOCK();
   return can;
@@ -429,6 +446,7 @@ void hw_deviceio_unlock(hw_deviceio_t *device) {
   }
   _HW_DEVICEIO_LOCK();
   if (_hw_deviceio_holder(device) && --device->depth == 0) {
+    _hw_deviceio_hold(device); // unless its chain's still running
     _HW_DEVICEIO_BROADCAST();
   }
   _HW_DEVICEIO_UNLOCK();
