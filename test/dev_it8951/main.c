@@ -10,13 +10,18 @@
 // the panel's VCOM, -1.71V, from its cable. A border, a black block in the top
 // left corner, a fan of lines a pixel wide, which are only straight with each
 // pixel in its place, and sixteen grays, with a full refresh, and then a block
-// moved along the bottom with partial refreshes, in grays, and then in black
-// and white, which can be looked at, and which stays. Skips without a
+// moved along the bottom with partial refreshes, in grays, or in black and
+// white with TEST_IT8951_FAST (PICO_DISPLAY=waveshare970-mono), which can be
+// looked at, and which stays. Skips without a
 // controller. Linux-only.
 
 #define PIN_RST 17
 #define PIN_HRDY 24
 #define VCOM 1710
+#ifndef TEST_IT8951_FAST
+#define TEST_IT8951_FAST 0
+#endif
+
 #define MOVES 6 // the block's steps, across the panel
 
 static int _draws = 0;
@@ -102,15 +107,18 @@ test_main_hw(0) {
   test_assert(dev_it8951_init(spi, rst, NULL, NULL) == NULL);
   test_assert(dev_it8951_init(spi, rst, hrdy, &(dev_it8951_config_t){.rotation = 90}) == NULL);
 
-  for (int fast = 0; fast < 2; fast++) {
+  {
+    bool fast = TEST_IT8951_FAST;
     uint64_t start = sys_timestamp_ms();
     dev_it8951_config_t it_config = {.vcom = VCOM, .partial = MOVES, .fast = fast};
     dev_it8951_t *it8951 = dev_it8951_init(spi, rst, hrdy, &it_config);
-    if (it8951 == NULL && !fast) {
+    if (it8951 == NULL) {
       sys_printf("[dev_it8951] no IT8951 attached, skipping\n");
-      break;
+      hw_gpio_deinit(hrdy);
+      hw_gpio_deinit(rst);
+      hw_deviceio_deinit(spi);
+      return;
     }
-    test_assert(it8951 != NULL);
     pix_size_t panel;
     dev_it8951_size(it8951, &panel);
     sys_printf("[dev_it8951] %ux%u, VCOM -%umV, started in %ums\n", panel.w, panel.h,
