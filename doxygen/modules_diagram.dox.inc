@@ -40,6 +40,7 @@ digraph modules {
   DeviceIO    [label="Device I/O",               URL="\ref DeviceIO"];
   BlockIO     [label="Block I/O",                URL="\ref Block"];
   Flash       [label="Flash",                    URL="\ref Flash"];
+  SDCard      [label="SD Card",                  URL="\ref SDCARD"];
   HardwareMemory [label="Memory",                URL="\ref Memory"];
   Watchdog    [label="Watchdog",                 URL="\ref Watchdog"];
   USB         [label="USB",                      URL="\ref USB"];
@@ -110,6 +111,7 @@ digraph modules {
   DeviceIO -> SPI;
   DeviceIO -> I2C;
   BlockIO -> Flash;
+  BlockIO -> SDCard;
   Device -> Touch;
   Device -> Sensor;
   Device -> Display;

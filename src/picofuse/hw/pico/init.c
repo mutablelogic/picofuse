@@ -23,6 +23,9 @@ extern void _hw_flash_module_exit(void);
 // Defined in ../led/blink.c.
 extern void _hw_led_poll(void);
 
+// Defined in ../block/block.c.
+extern void _hw_block_poll(void);
+
 // Defined in watchdog.c.
 extern void _hw_watchdog_module_exit(void);
 extern void _hw_watchdog_poll(void);
@@ -73,4 +76,5 @@ void hw_poll(void) {
 #endif
   _hw_led_poll();
   _hw_watchdog_poll();
+  _hw_block_poll();
 }

@@ -40,7 +40,7 @@ typedef struct hw_spi_ctx_t {
   int8_t rx_chan;
   bool reading; // in its read phase
   uint8_t sink; // what's received while writing, which is thrown away
-  uint8_t zero; // what's sent while reading
+  uint8_t fill; // what's sent while reading, from the config
   uint8_t *data;
   size_t tx;
   size_t rx;
@@ -149,7 +149,7 @@ static void _hw_spi_release_blocking(hw_spi_ctx_t *ctx) {
 
 // Starts a phase of a DMA transfer on its two channels: writing the bytes to
 // send, while the receiving channel throws away what comes back, or reading,
-// while the sending channel sends zeroes. The receiving channel finishes last,
+// while the sending channel sends the fill byte. The receiving channel finishes last,
 // and its interrupt ends the phase. Every byte sent is a byte received, so
 // it's needed when writing too, or the receive FIFO fills and the bus stalls.
 static void _hw_spi_dma_phase(hw_spi_ctx_t *ctx) {
@@ -168,7 +168,7 @@ static void _hw_spi_dma_phase(hw_spi_ctx_t *ctx) {
   channel_config_set_read_increment(&tx, !ctx->reading);
   channel_config_set_write_increment(&tx, false);
   dma_channel_configure((uint)ctx->tx_chan, &tx, &hw->dr,
-                        ctx->reading ? &ctx->zero : ctx->data, n, false);
+                        ctx->reading ? &ctx->fill : ctx->data, n, false);
 
   dma_channel_config rx = dma_channel_get_default_config((uint)ctx->rx_chan);
   channel_config_set_transfer_data_size(&rx, DMA_SIZE_8);
@@ -331,7 +331,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
 
   if (tx > 0 && rx > 0) {
     if (spi_write_blocking(ctx->instance, bytes, tx) == (int)tx &&
-        spi_read_blocking(ctx->instance, 0x00, bytes + tx, rx) == (int)rx) {
+        spi_read_blocking(ctx->instance, ctx->fill, bytes + tx, rx) == (int)rx) {
       transferred = tx + rx;
     }
   } else if (tx > 0) {
@@ -339,7 +339,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
       transferred = tx;
     }
   } else {
-    if (spi_read_blocking(ctx->instance, 0x00, bytes, rx) == (int)rx) {
+    if (spi_read_blocking(ctx->instance, ctx->fill, bytes, rx) == (int)rx) {
       transferred = rx;
     }
   }
@@ -365,7 +365,7 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
   _hw_spi_set_cs(ctx, true);
 
   if (spi_write_blocking(ctx->instance, &reg, 1) == 1 &&
-      spi_read_blocking(ctx->instance, 0x00, data, len) == (int)len) {
+      spi_read_blocking(ctx->instance, ctx->fill, data, len) == (int)len) {
     result = len;
   }
 
@@ -494,12 +494,38 @@ static bool _hw_spi_ops_xfr_async(hw_deviceio_t *device, void *data, size_t tx,
   return true;
 }
 
+// The bus's speed, once no transfer's using it
+static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
+                                   const hw_spi_config_t *config) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  spi_cpol_t cpol = SPI_CPOL_0;
+  spi_cpha_t cpha = SPI_CPHA_0;
+  if (config != NULL &&
+      (config->bits_per_word == 0 || !_hw_spi_map_mode(config->mode, &cpol, &cpha))) {
+    return false;
+  }
+  if (!_hw_spi_claim_blocking(ctx)) {
+    return false;
+  }
+  spi_set_baudrate(ctx->instance, baud_rate);
+  if (config != NULL) {
+    spi_set_format(ctx->instance, config->bits_per_word, cpol, cpha, SPI_MSB_FIRST);
+    ctx->cs_active_low = config->cs_active_low;
+    ctx->fill = config->fill;
+    _hw_spi_set_cs(ctx, false);
+  }
+  _hw_spi_release_blocking(ctx);
+  return true;
+}
+
+// What's sent while reading, by the blocking calls and by DMA
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,
     .write_reg = _hw_spi_ops_write_reg,
     .deinit = _hw_spi_ops_deinit,
     .xfr_async = _hw_spi_ops_xfr_async,
+    .set_config = _hw_spi_ops_set_config,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -636,6 +662,7 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin, hw_gpio_t *tx_pin,
   ctx->cs_pin = cs_pin;
   mutex_init(&ctx->lock);
   ctx->cs_active_low = settings.cs_active_low;
+  ctx->fill = settings.fill;
   ctx->owns_pins = false;
 
   _hw_spi_set_cs(ctx, false);

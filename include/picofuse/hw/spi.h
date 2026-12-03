@@ -51,12 +51,14 @@ typedef enum {
  *
  * When `NULL` is passed to an init function, implementation defaults are
  * used for all fields in this structure. The default SPI configuration is
- * chip-select active low, mode 0, and 8 bits per word.
+ * chip-select active low, mode 0, 8 bits per word, and a fill of 0x00.
  */
 typedef struct {
   bool cs_active_low;    ///< True when chip-select is active low.
   hw_spi_mode_t mode;    ///< SPI mode selection.
   uint8_t bits_per_word; ///< SPI frame size in bits.
+  uint8_t fill;          ///< The byte sent while reading. Most devices ignore
+                         ///< it, but SD cards need 0xFF.
 } hw_spi_config_t;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -101,6 +103,24 @@ hw_deviceio_t *hw_spi_init(uint8_t index, hw_gpio_t *sck_pin,
                            hw_gpio_t *tx_pin, hw_gpio_t *rx_pin,
                            hw_gpio_t *cs_pin, uint32_t baud_rate,
                            const hw_spi_config_t *config);
+
+/**
+ * @brief Change an SPI device's speed, and optionally its configuration.
+ * @ingroup SPI
+ * @param device The SPI device, from one of the init functions.
+ * @param baud_rate The new speed, in Hz.
+ * @param config The new configuration, or `NULL` to keep the current one.
+ * @return `true` once changed, or `false` if the device isn't SPI, the
+ * configuration isn't valid (when nothing's changed), or the device is
+ * invalid.
+ *
+ * For devices which start slowly and are then sped up, such as SD cards, which
+ * are initialised at 400 kHz or less, and for a driver which needs its own
+ * mode or fill on a device it's given. On a Pico, the speed is set as near as
+ * its divider allows.
+ */
+bool hw_spi_set_config(hw_deviceio_t *device, uint32_t baud_rate,
+                       const hw_spi_config_t *config);
 
 /**
  * @brief Initialize an SPI interface from a platform-specific device path.

@@ -7,6 +7,7 @@
 #include <linux/spi/spidev.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -23,6 +24,7 @@ typedef struct hw_spi_ctx_t {
   int fd;
   uint32_t baud_rate;
   uint8_t bits_per_word;
+  uint8_t fill; // what's sent while reading, from the config
 } hw_spi_ctx_t;
 
 static_assert(sizeof(hw_spi_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
@@ -36,7 +38,7 @@ static_assert(sizeof(hw_spi_ctx_t) <= HW_DEVICEIO_CONTEXT_SIZE,
  * (write then read) and hw_deviceio_read_reg() (register byte, then the
  * bytes it returns), which share this exact shape. */
 static size_t _hw_spi_write_read(int fd, uint32_t baud_rate,
-                                 uint8_t bits_per_word, void *wbuf,
+                                 uint8_t bits_per_word, uint8_t fill, void *wbuf,
                                  size_t wlen, void *rbuf, size_t rlen) {
   if ((wlen == 0 && rlen == 0) || wlen > UINT32_MAX || rlen > UINT32_MAX) {
     return 0;
@@ -59,6 +61,12 @@ static size_t _hw_spi_write_read(int fd, uint32_t baud_rate,
 
   if (rlen > 0) {
     messages[count].rx_buf = (uintptr_t)rbuf;
+    // The fill byte, sent from the same buffer, which spidev copies before
+    // the transfer; without a tx_buf, it sends zeroes
+    if (fill != 0x00) {
+      memset(rbuf, fill, rlen);
+      messages[count].tx_buf = (uintptr_t)rbuf;
+    }
     messages[count].len = (uint32_t)rlen;
     messages[count].speed_hz = baud_rate;
     messages[count].bits_per_word = bits_per_word;
@@ -130,7 +138,7 @@ static size_t _hw_spi_ops_xfr(hw_deviceio_t *device, void *data, size_t tx,
     return 0;
   }
   size_t transferred = _hw_spi_write_read(
-      ctx->fd, ctx->baud_rate, ctx->bits_per_word, bytes, tx, bytes + tx, rx);
+      ctx->fd, ctx->baud_rate, ctx->bits_per_word, ctx->fill, bytes, tx, bytes + tx, rx);
   sys_mutex_unlock(ctx->lock);
   return transferred;
 }
@@ -148,8 +156,8 @@ static size_t _hw_spi_ops_read_reg(hw_deviceio_t *device, uint8_t reg,
     return 0;
   }
   size_t transferred = _hw_spi_write_read(ctx->fd, ctx->baud_rate,
-                                          ctx->bits_per_word, &reg, 1, data,
-                                          len);
+                                          ctx->bits_per_word, ctx->fill, &reg, 1,
+                                          data, len);
   sys_mutex_unlock(ctx->lock);
 
   return transferred == len + 1 ? len : 0;
@@ -180,11 +188,42 @@ static void _hw_spi_ops_deinit(hw_deviceio_t *device) {
   sys_mutex_deinit(ctx->lock);
 }
 
+// The speed each transfer asks spidev for
+static bool _hw_spi_ops_set_config(hw_deviceio_t *device, uint32_t baud_rate,
+                                   const hw_spi_config_t *config) {
+  hw_spi_ctx_t *ctx = _hw_deviceio_context(device);
+  if (config != NULL && config->bits_per_word == 0) {
+    return false;
+  }
+  if (!sys_mutex_lock(ctx->lock)) {
+    return false;
+  }
+  bool ok = true;
+  if (config != NULL) {
+    uint8_t mode = (uint8_t)config->mode;
+    if (!config->cs_active_low) {
+      mode |= SPI_CS_HIGH;
+    }
+    ok = ioctl(ctx->fd, SPI_IOC_WR_MODE, &mode) >= 0 &&
+         ioctl(ctx->fd, SPI_IOC_WR_BITS_PER_WORD, &config->bits_per_word) >= 0;
+    if (ok) {
+      ctx->bits_per_word = config->bits_per_word;
+      ctx->fill = config->fill;
+    }
+  }
+  if (ok) {
+    ctx->baud_rate = baud_rate; // each transfer's speed
+  }
+  sys_mutex_unlock(ctx->lock);
+  return ok;
+}
+
 static const hw_deviceio_ops_t _hw_spi_ops = {
     .xfr = _hw_spi_ops_xfr,
     .read_reg = _hw_spi_ops_read_reg,
     .write_reg = _hw_spi_ops_write_reg,
     .deinit = _hw_spi_ops_deinit,
+    .set_config = _hw_spi_ops_set_config,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -267,5 +306,6 @@ hw_deviceio_t *hw_spi_init_device(const char *device, uint32_t baud_rate,
   ctx->fd = fd;
   ctx->baud_rate = baud_rate;
   ctx->bits_per_word = settings.bits_per_word;
+  ctx->fill = settings.fill;
   return handle;
 }
