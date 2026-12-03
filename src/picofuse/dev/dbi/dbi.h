@@ -33,12 +33,17 @@ bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t 
 
 // Sets the window which the pixels written next fill, at the panel's offset,
 // ending with memory write, so /DC is high and the controller's ready for them,
-// with the chip select, and the device, held until _dev_dbi_end()
+// with the chip select, and the device, held until _dev_dbi_end(), or by a
+// chain of transfers in the background which sends the pixels
 bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 
-// Ends the pixels after a window, releasing the chip select. Safe from an
-// interrupt.
+// Ends the pixels after a window, from the thread which set it: the chip
+// select released, and the device let go
 void _dev_dbi_end(_dev_dbi_t *dbi);
+
+// Releases the chip select, at the end of pixels sent in the background,
+// whose chain holds the device. Safe from an interrupt.
+void _dev_dbi_deselect(_dev_dbi_t *dbi);
 
 // Writes a bitmap of RGB565 pixels which are big-endian already, within the
 // panel's bounds

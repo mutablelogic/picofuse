@@ -104,21 +104,25 @@ hw_deviceio_bus_t hw_deviceio_bus(const hw_deviceio_t *device);
  * @brief Hold a device across several transfers.
  * @ingroup DeviceIO
  * @param device Device handle.
- * @return `true` once it's held, or `false` if the device is invalid, or on a
- * Pico, it's called from an interrupt.
+ * @return `true` once it's held, or `false` if the device is invalid, it's
+ * called from one of the device's callbacks, or on a Pico, from an interrupt.
  *
  * For a driver which needs a run of transfers with a pin held between them,
  * such as an SD card's chip select across a command, or a display's
  * data/command pin, so another driver's transfers on the same device can't
- * come between them. Waits until no one else holds it, and for a transfer in
- * the background to finish. It's held by the calling thread (on a Pico, its
- * core), and can be locked again by it, each lock needing an unlock.
+ * come between them. Waits until no one else holds it, and for blocking calls,
+ * and transfers in the background and their callbacks, to finish. It's held by
+ * the calling thread (on a Pico, its core), and can be locked again by it,
+ * each lock needing an unlock.
  *
  * While it's held, anyone else's blocking transfers and hw_spi_set_config()
- * wait until it's unlocked, and their hw_deviceio_xfr_async() fails, as when
+ * wait until it's let go of, and their hw_deviceio_xfr_async() fails, as when
  * it's busy. The holder's hw_deviceio_xfr_async() starts a chain: its callback
- * can start the next, and so on, while it's held. On a Pico, a callback (in an
- * interrupt) can only continue a chain, and fails otherwise, as it can't wait.
+ * can start the next, and so on. The chain holds the device too, even once
+ * the holder unlocks it, until a callback returns without starting the next,
+ * so a driver can start one, let go, and its last callback end it. Only the
+ * chain's callbacks can continue it: on a Pico, an interrupt can't otherwise
+ * use a held device, as it can't wait. A callback can't lock its own device.
  *
  * It doesn't cover two handles on one bus, such as Linux's `spidev0.0` and
  * `spidev0.1`.
@@ -132,7 +136,7 @@ bool hw_deviceio_lock(hw_deviceio_t *device);
  *
  * Only the thread which holds it can unlock it; from anywhere else, such as a
  * transfer's callback, it does nothing. Once it's unlocked as many times as
- * it's locked, anyone can use it, and a chain can't continue.
+ * it's locked, anyone can use it, after the chain it started, if any, ends.
  */
 void hw_deviceio_unlock(hw_deviceio_t *device);
 

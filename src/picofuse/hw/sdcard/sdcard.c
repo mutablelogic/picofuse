@@ -50,7 +50,9 @@ typedef struct {
   hw_sdcard_callback_t callback;
   const void *userdata;
   sys_mutex_t *lock;
+  uint32_t baud;      // its SPI speed, set as each command begins
   uint32_t polled_ms; // when hw_poll() last checked it
+  bool begun;         // a command's begun: the device's held, and the card selected
   uint8_t status;     // hw_sdcard_status_t
 } _hw_sdcard_t;
 
@@ -121,18 +123,29 @@ static bool _hw_sdcard_wait_ready(_hw_sdcard_t *sd, uint32_t timeout_ms) {
 }
 
 // Starts a command: the SPI device held, so no one else's transfers come
-// between its own, and the card selected
+// between its own; set up for the card, as another driver on it may have set
+// it up otherwise; and the card selected. If it can't be, the command isn't
+// sent.
 static void _hw_sdcard_begin(_hw_sdcard_t *sd) {
-  hw_deviceio_lock(sd->deviceio);
-  _hw_sdcard_select(sd, true);
+  sd->begun = hw_deviceio_lock(sd->deviceio);
+  if (sd->begun && !hw_spi_set_config(sd->deviceio, sd->baud, &_hw_sdcard_spi)) {
+    hw_deviceio_unlock(sd->deviceio);
+    sd->begun = false;
+  }
+  if (sd->begun) {
+    _hw_sdcard_select(sd, true);
+  }
 }
 
-// Ends a command: chip select high, then a byte, so the card lets go of MISO,
-// and the SPI device let go
+// Ends a command which began: chip select high, then a byte, so the card lets
+// go of MISO, and the SPI device let go
 static void _hw_sdcard_end(_hw_sdcard_t *sd) {
-  _hw_sdcard_select(sd, false);
-  _hw_sdcard_byte(sd);
-  hw_deviceio_unlock(sd->deviceio);
+  if (sd->begun) {
+    sd->begun = false;
+    _hw_sdcard_select(sd, false);
+    _hw_sdcard_byte(sd);
+    hw_deviceio_unlock(sd->deviceio);
+  }
 }
 
 // CRC7 of a command's first five bytes, shifted, with the end bit
@@ -153,6 +166,9 @@ static uint8_t _hw_sdcard_crc7(const uint8_t *data, size_t n) {
 // Sends a command, with the card selected, and returns its R1, or 0xFF if
 // there's none
 static uint8_t _hw_sdcard_command(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
+  if (!sd->begun) {
+    return 0xFF;
+  }
   if (cmd != SD_CMD0 && !_hw_sdcard_wait_ready(sd, SD_BUSY_TIMEOUT_MS)) {
     return 0xFF;
   }
@@ -171,13 +187,14 @@ static uint8_t _hw_sdcard_command(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
   return 0xFF;
 }
 
-// An application command: CMD55, then the command
+// An application command: CMD55, then the command, each a command of its own,
+// begun by the caller, which ends the last
 static uint8_t _hw_sdcard_acommand(_hw_sdcard_t *sd, uint8_t cmd, uint32_t arg) {
   uint8_t r1 = _hw_sdcard_command(sd, SD_CMD55, 0);
-  _hw_sdcard_end(sd);
   if (r1 > SD_R1_IDLE) {
     return r1;
   }
+  _hw_sdcard_end(sd);
   _hw_sdcard_begin(sd);
   return _hw_sdcard_command(sd, cmd, arg);
 }
@@ -224,15 +241,18 @@ static size_t _hw_sdcard_csd_blocks(const uint8_t csd[16]) {
 // *none set if nothing answers at all
 static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *none) {
   *none = false;
-  if (!hw_spi_set_config(sd->deviceio, SD_INIT_BAUD_RATE, &_hw_sdcard_spi)) {
-    return false;
-  }
+  sd->baud = SD_INIT_BAUD_RATE;
 
   // At least 74 clocks, deselected, with MOSI high
   uint8_t ones[10];
   memset(ones, 0xFF, sizeof(ones));
+  _hw_sdcard_begin(sd);
+  if (!sd->begun) {
+    return false;
+  }
   _hw_sdcard_select(sd, false);
   _hw_sdcard_tx(sd, ones, sizeof(ones));
+  _hw_sdcard_end(sd);
 
   // Into SPI mode, idle
   uint8_t r1 = 0xFF;
@@ -311,7 +331,7 @@ static bool _hw_sdcard_start(_hw_sdcard_t *sd, size_t *count, bool *hc, bool *no
     return false;
   }
 
-  hw_spi_set_config(sd->deviceio, HW_SDCARD_BAUD_RATE, NULL);
+  sd->baud = HW_SDCARD_BAUD_RATE;
   return true;
 }
 

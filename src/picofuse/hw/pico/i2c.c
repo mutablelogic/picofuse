@@ -478,22 +478,12 @@ static bool _hw_i2c_ops_xfr_async(hw_deviceio_t *device, void *data, size_t tx,
   return true;
 }
 
-// Waits for a transfer in the background to finish, by claiming the bus and
-// letting it go
-static void _hw_i2c_ops_wait(hw_deviceio_t *device) {
-  hw_i2c_ctx_t *ctx = _hw_deviceio_context(device);
-  if (_hw_i2c_claim_blocking(ctx)) {
-    _hw_i2c_release_blocking(ctx);
-  }
-}
-
 static const hw_deviceio_ops_t _hw_i2c_ops = {
     .xfr = _hw_i2c_ops_xfr,
     .read_reg = _hw_i2c_ops_read_reg,
     .write_reg = _hw_i2c_ops_write_reg,
     .deinit = _hw_i2c_ops_deinit,
     .xfr_async = _hw_i2c_ops_xfr_async,
-    .wait = _hw_i2c_ops_wait,
 };
 
 /** @brief True if `device` was constructed by one of hw_i2c_init*() -

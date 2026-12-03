@@ -9,8 +9,9 @@
 // byte, and takes as long as its second says: the holder's transfers aren't
 // interleaved with anyone else's, which wait, or fail in the background; it's
 // recursive; a holder's transfer in the background is a chain its callbacks can
-// continue; locking waits for one in the background; and only the holder can
-// unlock it. Hosts only.
+// continue, which holds it after the holder lets go, until it ends; locking
+// waits for one in the background, and its callback; a callback can't lock it;
+// and only the holder can unlock it. Hosts only.
 
 ///////////////////////////////////////////////////////////////////////////////
 // THE DEVICE
@@ -99,9 +100,20 @@ static void _next(hw_deviceio_t *device, size_t transferred, void *userdata) {
   if (++_link < 3) {
     test_assert(hw_deviceio_xfr_async(device, _links[_link], 2, 0, _next, NULL));
   } else {
-    hw_deviceio_unlock(device); // a callback can't: it's still held
+    test_assert(!hw_deviceio_lock(device)); // it can't wait for itself
+    hw_deviceio_unlock(device);             // or let go of it
     _chained = true;
   }
+}
+
+// A callback which takes a while to return
+static volatile bool _returned = false;
+static void _slow(hw_deviceio_t *device, size_t transferred, void *userdata) {
+  (void)device;
+  (void)transferred;
+  (void)userdata;
+  sys_sleep_ms(30);
+  _returned = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -158,6 +170,30 @@ test_main_sys(0) {
   pthread_join(thread, NULL);
   test_assert(_sent && _logged_as("123b"));
   sys_printf("[hw_039] a chain, continued by its callbacks\n");
+
+  // Let go of while its chain's running: the chain holds it until it ends, so
+  // even the same thread waits
+  _clear();
+  _link = 0;
+  _chained = false;
+  test_assert(hw_deviceio_lock(_device));
+  test_assert(hw_deviceio_xfr_async(_device, _links[0], 2, 0, _next, NULL));
+  hw_deviceio_unlock(_device);
+  test_assert(hw_deviceio_lock(_device));
+  test_assert(_chained);
+  test_assert(_send(_device, 'A', 0) == 2);
+  hw_deviceio_unlock(_device);
+  test_assert(_logged_as("123A"));
+  sys_printf("[hw_039] a chain holds it, once it's let go of\n");
+
+  // Locking waits for a callback to return
+  _clear();
+  test_assert(hw_deviceio_xfr_async(_device, _bg, 2, 0, _slow, NULL));
+  sys_sleep_ms(5); // sent, and in its callback
+  test_assert(hw_deviceio_lock(_device));
+  test_assert(_returned);
+  hw_deviceio_unlock(_device);
+  sys_printf("[hw_039] locking waits for a callback\n");
 
   // Locking waits for someone else's transfer in the background to finish
   _clear();

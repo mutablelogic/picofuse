@@ -35,10 +35,6 @@ typedef struct hw_deviceio_ops_t {
   // without it, hw_spi_set_config() returns false
   bool (*set_config)(hw_deviceio_t *device, uint32_t baud_rate,
                      const hw_spi_config_t *config);
-  // Waits for a transfer the backend's running in the background, from its
-  // own xfr_async, to finish: optional, for hw_deviceio_lock(), and needed
-  // with an xfr_async on a Pico
-  void (*wait)(hw_deviceio_t *device);
 } hw_deviceio_ops_t;
 
 /**

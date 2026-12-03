@@ -1,6 +1,7 @@
 #include "../../src/picofuse/hw/deviceio/private.h"
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
+#include <pthread.h>
 #include <string.h>
 #include <test/test.h>
 
@@ -9,7 +10,10 @@
 // (addressed by block) and SDSC (by byte, with a version 1 CSD), reads and
 // writes back, out of range, no card, a failure reported to the callback, a
 // card removed and inserted again, found by hw_poll(), and what the driver
-// must do: 400 kHz to start, 0xFF while reading, and CRCs.
+// must do: 400 kHz to start, 0xFF while reading, and CRCs; the device set up
+// again for each command, after another driver's changed it; and the device
+// let go of once, when an application command fails, while the caller holds
+// it.
 
 #define BLOCK 512
 #define HC_BLOCKS 1024 // C_SIZE 0: 512 KB
@@ -31,6 +35,7 @@ static struct {
   bool bad_fill;    // read with anything but 0xFF
   uint32_t address; // of the last read or write
   int fail_reads;   // reads to answer with an error
+  bool fail_app;    // answer CMD55 with an error
 
   // Its state: a card answers nothing but CMD0 until it's in SPI mode
   bool spi, idle, app;
@@ -120,8 +125,8 @@ static void _command(void) {
       _queue((uint8_t)arg);
     }
   } else if (cmd == 55) {
-    _card.app = true;
-    _queue(idle);
+    _card.app = !_card.fail_app;
+    _queue(_card.fail_app ? 0x04 : idle);
   } else if (app && cmd == 41) {
     if (_card.hc && !(arg & (1u << 30))) {
       _queue(0x01); // SDHC never finishes without HCS
@@ -283,6 +288,20 @@ static void _poll(void) {
 ///////////////////////////////////////////////////////////////////////////////
 // TESTS
 
+// Another thread's transfer in the background, which fails while the device's
+// held
+static volatile bool _async = true;
+static void _ignore(hw_deviceio_t *device, size_t transferred, void *userdata) {
+  (void)device;
+  (void)transferred;
+  (void)userdata;
+}
+static void *_try_async(void *arg) {
+  static uint8_t byte = 0xFF;
+  _async = hw_deviceio_xfr_async(arg, &byte, 1, 0, _ignore, NULL);
+  return NULL;
+}
+
 static int _callbacks = 0;
 static hw_sdcard_status_t _last = 0;
 
@@ -330,13 +349,35 @@ test_main_sys(0) {
   test_assert(card != NULL);
   test_assert(hw_block_count(card) == HC_BLOCKS && hw_block_size(card) == BLOCK);
   test_assert(hw_sdcard_status(card) == (hw_sdcard_ready | hw_sdcard_hc));
-  test_assert(_card.slow_start && _card.baud_rate == HW_SDCARD_BAUD_RATE);
   _write_read(card, HC_BLOCKS);
+  test_assert(_card.slow_start && _card.baud_rate == HW_SDCARD_BAUD_RATE);
   uint8_t block[BLOCK];
   test_assert(hw_block_read(card, 7, block) && _card.address == 7);
   test_assert(!_card.bad_crc && !_card.bad_fill);
-  hw_block_deinit(card);
   sys_printf("[hw_035] SDHC: %d blocks, read and written by block\n", HC_BLOCKS);
+
+  // Set up otherwise by another driver: set up again for the next command
+  static const hw_spi_config_t other_config = {.mode = hw_spi_mode_3, .bits_per_word = 8, .fill = 0x00};
+  test_assert(hw_spi_set_config(device, 1000000, &other_config));
+  test_assert(hw_block_read(card, 3, block));
+  test_assert(_card.baud_rate == HW_SDCARD_BAUD_RATE && _card.fill == 0xFF && !_card.bad_fill);
+  hw_block_deinit(card);
+  sys_printf("[hw_035] set up again, after another driver\n");
+
+  // An application command which fails, while the caller holds the device:
+  // it's still held, by the caller, after
+  _insert(true, true, false);
+  _card.fail_app = true;
+  test_assert(hw_deviceio_lock(device));
+  card = hw_sdcard_init(device, NULL);
+  test_assert(card != NULL && !(hw_sdcard_status(card) & hw_sdcard_ready));
+  pthread_t thread;
+  test_assert(pthread_create(&thread, NULL, _try_async, device) == 0);
+  pthread_join(thread, NULL);
+  test_assert(!_async);
+  hw_deviceio_unlock(device);
+  hw_block_deinit(card);
+  sys_printf("[hw_035] a failed application command, while it's held\n");
 
   // SDSC, version 1: addressed by byte
   _insert(true, false, true);
@@ -379,8 +420,8 @@ test_main_sys(0) {
   _poll();
   test_assert(_callbacks == 2 && _last == (hw_sdcard_inserted | hw_sdcard_ready));
   test_assert(hw_sdcard_status(card) == hw_sdcard_ready && hw_block_count(card) == SC_BLOCKS);
-  test_assert(_card.slow_start && _card.baud_rate == HW_SDCARD_BAUD_RATE);
   test_assert(hw_block_read(card, 5, block));
+  test_assert(_card.slow_start && _card.baud_rate == HW_SDCARD_BAUD_RATE);
   _poll();
   test_assert(_callbacks == 2);
   hw_block_deinit(card);

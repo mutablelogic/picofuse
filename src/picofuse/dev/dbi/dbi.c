@@ -44,13 +44,12 @@ bool _dev_dbi_command(_dev_dbi_t *dbi, uint8_t cmd, const uint8_t *args, size_t 
   return ok;
 }
 
-// The chip select released, and the device let go, from the thread which set
-// the window: from a transfer's callback, it's still held, until that thread
-// unlocks it
 void _dev_dbi_end(_dev_dbi_t *dbi) {
   _dev_dbi_select(dbi, false);
   hw_deviceio_unlock(dbi->device);
 }
+
+void _dev_dbi_deselect(_dev_dbi_t *dbi) { _dev_dbi_select(dbi, false); }
 
 bool _dev_dbi_set_window(_dev_dbi_t *dbi, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
   uint16_t x0 = (uint16_t)(x + dbi->x_offset), x1 = (uint16_t)(x0 + w - 1);

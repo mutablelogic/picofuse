@@ -14,7 +14,8 @@
  * command keeps chip select low across its response and data, so the card's
  * chip select is driven here, as a GPIO, and the SPI device must be made
  * without one. The SPI device's held (hw_deviceio_lock()) from selecting the
- * card to the end of each command, so it can be shared.
+ * card to the end of each command, and configured again as each begins, so it
+ * can be shared with other drivers, which configure it otherwise.
  *
  * hw_poll() checks each card every @ref HW_SDCARD_POLL_MS: whether one that's
  * ready still answers, and whether one has been inserted, which it initialises.
