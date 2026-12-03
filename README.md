@@ -35,7 +35,7 @@ block-beta
 * `hw` : [Hardware for peripherals such as GPIO, I2C, SPI, etc.](https://mutablelogic.github.io/picofuse/group__Hardware.html)
 * `dev` : [Device implementation for specific components.](<https://mutablelogic.github.io/picofuse/group__Device.html>)
 * `pix`: [Graphics library for drawing on displays.](https://mutablelogic.github.io/picofuse/group__Pixel.html)
-* `fs` : Filesystem abstraction for persistent storage.
+* `fs` : [Filesystems: FAT and LittleFS volumes on block devices, such as SD cards, and their files.](https://mutablelogic.github.io/picofuse/group__Filesystem.html)
 * `net`: [Network stack for TCP/IP communication.](https://mutablelogic.github.io/picofuse/group__Network.html)
 * `wav`: Audio library for playing and recording sound.
 * `hid`: [Human Interface Device library for handling input events from keyboards, buttons and mice, plus sensor readings.](https://mutablelogic.github.io/picofuse/group__HID.html)
@@ -132,8 +132,9 @@ The following sections assume you are wishing to adapt or otherwise develop the 
 
 * The `third_party/pico-sdk` submodule (pinned to pico-sdk 2.3.0), which
   itself pulls in further submodules - tinyusb, btstack, cyw43-driver, lwip,
-  mbedtls. `make` initializes it recursively as part of `configure`, so
-  there's no need to run `git submodule update` manually.
+  mbedtls. `make` initializes it recursively as part of `configure`, with
+  the `picotool` and `littlefs` submodules, so there's no need to run
+  `git submodule update` manually.
 * An ARM GNU Toolchain (`arm-none-eabi-gcc` and friends) on `PATH`.
 * CMake 3.20+.
 * Python 3 (used by pico-sdk's own build for code generation and
@@ -192,6 +193,8 @@ left out, as when they're off:
 | `PICOFUSE_DRM` | on | the kernel's DRM headers on Linux: `linux-libc-dev` |
 | `PICOFUSE_WIFI` | on | libsystemd on Linux, for NetworkManager: `libsystemd-dev`. A Pico needs a CYW43 |
 | `PICOFUSE_USB` | off | libusb on a Mac or Linux: `libusb` (Homebrew) or `libusb-1.0-0-dev` |
+| `PICOFUSE_FATFS` | on | nothing: FatFs is in `third_party/fatfs` |
+| `PICOFUSE_LITTLEFS` | on | nothing: LittleFS is the `third_party/littlefs` submodule |
 
 Turn off one which isn't wanted:
 

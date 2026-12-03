@@ -73,6 +73,7 @@ digraph modules {
   File        [label="Files",                    URL="\ref File"];
   Network     [label="Network",                  URL="\ref Network"];
   NTP         [label="NTP",                      URL="\ref NetworkNTP"];
+  DNS         [label="DNS",                      URL="\ref NetworkDNS"];
   MQTT        [label="MQTT",                     URL="\ref NetworkMQTT"];
 
   System -> Memory;
@@ -120,13 +121,14 @@ digraph modules {
   Device -> Display;
   Touch -> FT6236;
   Touch -> STMPE610;
+  FT6236 -> Presto;
   Sensor -> BME680;
   Display -> ILI9341;
   Display -> ST7789;
   Display -> DRM;
   Display -> UC8151;
-  Display -> InkyPack;
-  Display -> PicoDisplay;
+  UC8151 -> InkyPack;
+  ST7789 -> PicoDisplay;
   Display -> Presto;
   Display -> SDL;
   Pixels -> PixelDisplay;
@@ -137,6 +139,7 @@ digraph modules {
   Filesystem -> Volume;
   Filesystem -> File;
   Network -> NTP;
+  Network -> DNS;
   Network -> MQTT;
 }
 \enddot

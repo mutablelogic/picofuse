@@ -2,7 +2,7 @@
  * @file presto.h
  * @brief Pimoroni Presto: its display, backlight and touchscreen.
  * @defgroup Presto Presto
- * @ingroup Display
+ * @ingroup Display FT6236
  *
  * Pimoroni's Presto, an RP2350B board with a 480x480 ST7701 panel on a
  * parallel RGB bus, which is fed continuously by PIO and DMA. Its display is
