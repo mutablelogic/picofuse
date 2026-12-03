@@ -1,5 +1,6 @@
 #include "types.h"
 #include <stdarg.h> // for va_list, va_arg
+#include <stdbool.h> // for bool
 #include <stddef.h> // for size_t, ptrdiff_t
 #include <stdint.h> // for uint32_t, uint64_t, int32_t, int64_t
 
@@ -44,226 +45,143 @@ static inline uint64_t _sys_printf_abs64(int64_t num,
   return (uint64_t)num;
 }
 
+/** @brief The base of the integer conversion, from the printf flags. */
+static inline unsigned _sys_printf_base(sys_printf_flags_t flags) {
+  if (flags & SYS_PRINTF_FLAG_HEX) {
+    return 16;
+  } else if (flags & SYS_PRINTF_FLAG_BIN) {
+    return 2;
+  } else if (flags & SYS_PRINTF_FLAG_OCT) {
+    return 8;
+  }
+  return 10;
+}
+
+/** @brief Whether a value has no digits at all: zero, with a precision of
+ * zero, as in C ("%.0d" of 0 is ""). */
+static inline bool _sys_printf_no_digits(const struct sys_printf_state *state, bool zero) {
+  return zero && (state->flags & SYS_PRINTF_FLAG_PRECISION) && state->precision == 0;
+}
+
+/** @brief Write a number's digits, already converted, with its sign, base
+ * prefix, leading zeros and padding.
+ *
+ * @param state The printf state containing flags, width and precision.
+ * @param digits The digits, most significant first.
+ * @param ndigits How many there are, which may be 0.
+ * @param base The base, for the prefix.
+ * @return The number of characters written to the output.
+ *
+ * Leading zeros come from the precision, the fewest digits written, when
+ * there is one, which overrides the '0' flag as in C; or else from the '0'
+ * flag, to fill the width. They're written as they're needed, not buffered,
+ * so a precision can be any size.
+ */
+static size_t _sys_printf_putnum(struct sys_printf_state *state, const char *digits,
+                                 size_t ndigits, unsigned base) {
+  sys_printf_flags_t flags = state->flags;
+
+  char sign = '\0';
+  if (flags & SYS_PRINTF_FLAG_NEG) {
+    sign = '-';
+  } else if (flags & SYS_PRINTF_FLAG_SIGN) {
+    sign = '+';
+  } else if (flags & SYS_PRINTF_FLAG_SPACE) {
+    sign = ' ';
+  }
+
+  // 0x, 0X, 0b or 0
+  char prefix[2];
+  size_t prefix_len = 0;
+  if (flags & SYS_PRINTF_FLAG_PREFIX) {
+    if (base == 16) {
+      prefix[prefix_len++] = '0';
+      prefix[prefix_len++] = (flags & SYS_PRINTF_FLAG_UPPER) ? 'X' : 'x';
+    } else if (base == 2) {
+      prefix[prefix_len++] = '0';
+      prefix[prefix_len++] = 'b';
+    } else if (base == 8) {
+      prefix[prefix_len++] = '0';
+    }
+  }
+
+  size_t head = (sign ? 1u : 0u) + prefix_len;
+  size_t zeros = 0;
+  if (flags & SYS_PRINTF_FLAG_PRECISION) {
+    zeros = state->precision > ndigits ? state->precision - ndigits : 0;
+  } else if ((flags & SYS_PRINTF_FLAG_PAD) && state->width > head + ndigits) {
+    zeros = state->width - head - ndigits;
+  }
+  size_t len = head + zeros + ndigits;
+  size_t padding = state->width > len ? state->width - len : 0;
+
+  size_t total_chars = 0;
+  if (!(flags & SYS_PRINTF_FLAG_LEFT)) {
+    for (size_t i = 0; i < padding; i++) {
+      total_chars += state->putch(state, ' ');
+    }
+  }
+  if (sign) {
+    total_chars += state->putch(state, sign);
+  }
+  for (size_t i = 0; i < prefix_len; i++) {
+    total_chars += state->putch(state, prefix[i]);
+  }
+  for (size_t i = 0; i < zeros; i++) {
+    total_chars += state->putch(state, '0');
+  }
+  for (size_t i = 0; i < ndigits; i++) {
+    total_chars += state->putch(state, digits[i]);
+  }
+  if (flags & SYS_PRINTF_FLAG_LEFT) {
+    for (size_t i = 0; i < padding; i++) {
+      total_chars += state->putch(state, ' ');
+    }
+  }
+  return total_chars;
+}
+
 /** @brief Convert a 32-bit unsigned integer to a string representation based
  * on the printf state.
  *
- * @param state The printf state containing flags and width information.
+ * @param state The printf state containing flags, width and precision.
  * @param num The 32-bit unsigned integer to convert.
  * @return The number of characters written to the output.
+ *
+ * Divides in 32 bits, which is cheaper than _sys_printf_putuv64() on a 32-bit
+ * processor; callers must not pass a value that may exceed 32 bits.
  */
 size_t _sys_printf_putuv(struct sys_printf_state *state, uint32_t num) {
-  // buffer[64] comfortably covers the 32-bit worst case (32 binary digits +
-  // 2-char prefix + sign + null); callers must not pass a value that may
-  // exceed 32 bits — use _sys_printf_putuv64() for that.
-  char buffer[64];
-  char *ptr = &buffer[63]; // Start from the end of the buffer
-  *ptr = '\0';             // Null terminate
-
-  int base = 10; // Default to decimal
-  if (state->flags & SYS_PRINTF_FLAG_HEX) {
-    base = 16; // Hexadecimal
-  } else if (state->flags & SYS_PRINTF_FLAG_BIN) {
-    base = 2; // Binary
-  } else if (state->flags & SYS_PRINTF_FLAG_OCT) {
-    base = 8; // Octal
+  char buffer[32]; // 32 binary digits, the most
+  char *ptr = &buffer[sizeof(buffer)];
+  unsigned base = _sys_printf_base(state->flags);
+  if (!_sys_printf_no_digits(state, num == 0)) {
+    do {
+      *--ptr = _sys_printf_putuv_digit((unsigned)(num % base), state->flags);
+      num /= base;
+    } while (num > 0);
   }
-
-  // Convert number to string (in reverse order)
-  size_t digits_written = 0;
-  do {
-    *--ptr = _sys_printf_putuv_digit((unsigned)(num % (uint32_t)base),
-                                      state->flags);
-    num /= (uint32_t)base;
-    digits_written++;
-  } while (num > 0);
-
-  // Count prefix length for zero padding calculation
-  size_t prefix_len = 0;
-  if (state->flags & SYS_PRINTF_FLAG_NEG ||
-      state->flags & SYS_PRINTF_FLAG_SIGN ||
-      state->flags & SYS_PRINTF_FLAG_SPACE) {
-    prefix_len++; // For +/- sign
-  }
-  if (state->flags & SYS_PRINTF_FLAG_PREFIX) {
-    if (base == 16 || base == 2) {
-      prefix_len += 2; // For 0x, 0X, 0b
-    } else if (base == 8) {
-      prefix_len += 1; // For 0
-    }
-  }
-
-  // Zero-pad the number part if PAD flag is set and width is specified
-  if ((state->flags & SYS_PRINTF_FLAG_PAD) &&
-      state->width > (digits_written + prefix_len)) {
-    size_t zero_pad_count = state->width - digits_written - prefix_len;
-    for (size_t i = 0; i < zero_pad_count; i++) {
-      *--ptr = '0';
-    }
-  }
-
-  // If prefix add 0x, 0b or 0
-  if (state->flags & SYS_PRINTF_FLAG_PREFIX) {
-    if (base == 16) {
-      if (state->flags & SYS_PRINTF_FLAG_UPPER) {
-        *--ptr = 'X'; // Add 'X' for uppercase hexadecimal
-      } else {
-        *--ptr = 'x'; // Add 'x' for lowercase hexadecimal
-      }
-      *--ptr = '0'; // Add '0' for hexadecimal prefix
-    } else if (base == 2) {
-      *--ptr = 'b'; // Add 'b' for binary
-      *--ptr = '0'; // Add '0' for binary prefix
-    } else if (base == 8) {
-      *--ptr = '0'; // Add '0' for octal prefix
-    }
-  }
-
-  // Add sign prefix AFTER number conversion
-  if (state->flags & SYS_PRINTF_FLAG_NEG) {
-    *--ptr = '-'; // Add negative sign
-  } else if (state->flags & SYS_PRINTF_FLAG_SIGN) {
-    *--ptr = '+'; // Add positive sign
-  } else if (state->flags & SYS_PRINTF_FLAG_SPACE) {
-    *--ptr = ' '; // Add leading space for positive values
-  }
-
-  // Calculate string length for width padding
-  size_t str_len = 0;
-  char *temp_ptr = ptr;
-  while (*temp_ptr) {
-    str_len++;
-    temp_ptr++;
-  }
-
-  size_t total_chars = 0;
-  size_t padding = (state->width > str_len) ? state->width - str_len : 0;
-
-  // Right-aligned by default (left padding)
-  if (!(state->flags & SYS_PRINTF_FLAG_LEFT) && padding > 0) {
-    for (size_t i = 0; i < padding; i++) {
-      total_chars += state->putch(state, ' ');
-    }
-  }
-
-  // Output the formatted number
-  while (*ptr) {
-    total_chars += state->putch(state, *ptr++);
-  }
-
-  // Left-aligned (right padding with spaces)
-  if ((state->flags & SYS_PRINTF_FLAG_LEFT) && padding > 0) {
-    for (size_t i = 0; i < padding; i++) {
-      total_chars += state->putch(state, ' ');
-    }
-  }
-
-  return total_chars;
+  return _sys_printf_putnum(state, ptr, (size_t)(&buffer[sizeof(buffer)] - ptr), base);
 }
 
 /** @brief Convert a 64-bit unsigned integer to a string representation based
  * on the printf state.
  *
- * @param state The printf state containing flags and width information.
+ * @param state The printf state containing flags, width and precision.
  * @param num The 64-bit unsigned integer to convert.
  * @return The number of characters written to the output.
  */
 size_t _sys_printf_putuv64(struct sys_printf_state *state, uint64_t num) {
-  // Worst case is 64 binary digits + 2-char prefix (0b) + optional sign/space
-  // plus null terminator.
-  char buffer[68];
-  char *ptr = &buffer[67];
-  *ptr = '\0';
-
-  int base = 10;
-  if (state->flags & SYS_PRINTF_FLAG_HEX) {
-    base = 16;
-  } else if (state->flags & SYS_PRINTF_FLAG_BIN) {
-    base = 2;
-  } else if (state->flags & SYS_PRINTF_FLAG_OCT) {
-    base = 8;
+  char buffer[64]; // 64 binary digits, the most
+  char *ptr = &buffer[sizeof(buffer)];
+  unsigned base = _sys_printf_base(state->flags);
+  if (!_sys_printf_no_digits(state, num == 0)) {
+    do {
+      *--ptr = _sys_printf_putuv_digit((unsigned)(num % base), state->flags);
+      num /= base;
+    } while (num > 0u);
   }
-
-  size_t digits_written = 0;
-  do {
-    *--ptr = _sys_printf_putuv_digit((unsigned)(num % (uint64_t)base),
-                                      state->flags);
-    num /= (uint64_t)base;
-    digits_written++;
-  } while (num > 0u);
-
-  size_t prefix_len = 0;
-  if (state->flags & SYS_PRINTF_FLAG_NEG ||
-      state->flags & SYS_PRINTF_FLAG_SIGN ||
-      state->flags & SYS_PRINTF_FLAG_SPACE) {
-    prefix_len++;
-  }
-  if (state->flags & SYS_PRINTF_FLAG_PREFIX) {
-    if (base == 16 || base == 2) {
-      prefix_len += 2;
-    } else if (base == 8) {
-      prefix_len += 1;
-    }
-  }
-
-  if ((state->flags & SYS_PRINTF_FLAG_PAD) &&
-      state->width > (digits_written + prefix_len)) {
-    size_t zero_pad_count = state->width - digits_written - prefix_len;
-    size_t available = (size_t)(ptr - buffer);
-    if (zero_pad_count > available) {
-      zero_pad_count = available;
-    }
-    for (size_t i = 0; i < zero_pad_count; i++) {
-      *--ptr = '0';
-    }
-  }
-
-  if (state->flags & SYS_PRINTF_FLAG_PREFIX) {
-    if (base == 16) {
-      *--ptr = (state->flags & SYS_PRINTF_FLAG_UPPER) ? 'X' : 'x';
-      *--ptr = '0';
-    } else if (base == 2) {
-      *--ptr = 'b';
-      *--ptr = '0';
-    } else if (base == 8) {
-      *--ptr = '0';
-    }
-  }
-
-  if (state->flags & SYS_PRINTF_FLAG_NEG) {
-    *--ptr = '-';
-  } else if (state->flags & SYS_PRINTF_FLAG_SIGN) {
-    *--ptr = '+';
-  } else if (state->flags & SYS_PRINTF_FLAG_SPACE) {
-    *--ptr = ' ';
-  }
-
-  size_t str_len = 0;
-  char *temp_ptr = ptr;
-  while (*temp_ptr) {
-    str_len++;
-    temp_ptr++;
-  }
-
-  size_t total_chars = 0;
-  size_t padding = (state->width > str_len) ? state->width - str_len : 0;
-
-  if (!(state->flags & SYS_PRINTF_FLAG_LEFT) && padding > 0) {
-    for (size_t i = 0; i < padding; i++) {
-      total_chars += state->putch(state, ' ');
-    }
-  }
-
-  while (*ptr) {
-    total_chars += state->putch(state, *ptr++);
-  }
-
-  if ((state->flags & SYS_PRINTF_FLAG_LEFT) && padding > 0) {
-    for (size_t i = 0; i < padding; i++) {
-      total_chars += state->putch(state, ' ');
-    }
-  }
-
-  return total_chars;
+  return _sys_printf_putnum(state, ptr, (size_t)(&buffer[sizeof(buffer)] - ptr), base);
 }
 
 /** @brief Convert an unsigned integer argument to a string representation

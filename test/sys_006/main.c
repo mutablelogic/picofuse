@@ -44,6 +44,42 @@ test_main_sys(0) {
   test_assert_strequal(buf, "    ok");
   test_assert(n == 6);
 
+  // A precision is the most characters written, padded to the width
+  sys_sprintf(buf, sizeof(buf), "%.3s", "abcdef");
+  test_assert_strequal(buf, "abc");
+  sys_sprintf(buf, sizeof(buf), "[%6.2s]", "abcdef");
+  test_assert_strequal(buf, "[    ab]");
+  sys_sprintf(buf, sizeof(buf), "[%-4.1s]", "xyz");
+  test_assert_strequal(buf, "[x   ]");
+  sys_sprintf(buf, sizeof(buf), "[%.0s]", "abc");
+  test_assert_strequal(buf, "[]");
+  sys_sprintf(buf, sizeof(buf), "%.10s", "short");
+  test_assert_strequal(buf, "short");
+
+  // The width and precision from arguments: a negative width left-aligns,
+  // and a negative precision is as if there were none
+  sys_sprintf(buf, sizeof(buf), "[%*s]", 5, "ab");
+  test_assert_strequal(buf, "[   ab]");
+  sys_sprintf(buf, sizeof(buf), "[%-*s]", 5, "ab");
+  test_assert_strequal(buf, "[ab   ]");
+  sys_sprintf(buf, sizeof(buf), "[%*s]", -5, "ab");
+  test_assert_strequal(buf, "[ab   ]");
+  sys_sprintf(buf, sizeof(buf), "[%.*s]", 2, "abcdef");
+  test_assert_strequal(buf, "[ab]");
+  sys_sprintf(buf, sizeof(buf), "[%.*s]", -1, "abcdef");
+  test_assert_strequal(buf, "[abcdef]");
+  sys_sprintf(buf, sizeof(buf), "[%*.*s]", 4, 1, "xyz");
+  test_assert_strequal(buf, "[   x]");
+  sys_sprintf(buf, sizeof(buf), "[%.*s|%s]", 3, "abcdef", "next");
+  test_assert_strequal(buf, "[abc|next]");
+
+  // A string of a known length, not NUL-terminated, isn't read past it
+  const char unterminated[3] = {'a', 'b', 'c'};
+  sys_sprintf(buf, sizeof(buf), "[%.*s]", 3, unterminated);
+  test_assert_strequal(buf, "[abc]");
+  sys_sprintf(buf, sizeof(buf), "[%.*s]", 0, unterminated + 3); // just past its end
+  test_assert_strequal(buf, "[]");
+
   // Same logic through the console putch implementation
   // (_sys_printf_putch) instead of the buffer one.
   size_t printed = sys_printf("%s %s\n", "console", "path");
