@@ -6,7 +6,8 @@
 
 // dev_inkypack_init() on a Pimoroni Pico Inky Pack: three boxes along the
 // bottom, under buttons A, B and C, each filled while it's the last one
-// pressed, for half a minute. Without a pack attached BUSY's pulled up, so
+// pressed, for half a minute, at the fast speed, with only the boxes which
+// change refreshed, partially. Without a pack attached BUSY's pulled up, so
 // the first refresh is done at once and it stops there. Pico-only.
 
 #define RUN_MS 30000
@@ -15,14 +16,20 @@
 
 static int _pressed = -1; // the last button pressed, 0 to 2
 
+// The box under a button
+static pix_point_t _box(pix_size_t size, int i) {
+  return (pix_point_t){.x = (int16_t)(size.w * (2 * i + 1) / 6 - BOX_W / 2),
+                       .y = (int16_t)(size.h - BOX_H - 8)};
+}
+
 static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
   (void)display;
   (void)userdata;
   pix_size_t size = bitmap->size;
   pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, size, PIX_COLOR_WHITE);
   for (int i = 0; i < 3; i++) {
-    int16_t x = (int16_t)(size.w * (2 * i + 1) / 6 - BOX_W / 2);
-    int16_t y = (int16_t)(size.h - BOX_H - 8);
+    pix_point_t box = _box(size, i);
+    int16_t x = box.x, y = box.y;
     pix_bitmap_fill_rect(bitmap, (pix_point_t){.x = x, .y = y},
                          (pix_size_t){.w = BOX_W, .h = BOX_H}, PIX_COLOR_BLACK);
     if (i != _pressed) {
@@ -42,7 +49,8 @@ test_main_hw(0) {
   hid_t *hid = hid_init(queue);
   test_assert(hid != NULL);
 
-  dev_inkypack_t *inky = dev_inkypack_init(NULL);
+  dev_uc8151_config_t config = {.speed = dev_uc8151_speed_fast, .partial = 8};
+  dev_inkypack_t *inky = dev_inkypack_init(&config);
   test_assert(inky != NULL);
   test_assert(dev_inkypack_init(NULL) == NULL); // its pins are in use
   pix_display_t *display = dev_inkypack_display(inky);
@@ -84,8 +92,13 @@ test_main_hw(0) {
       test_assert(i >= 0);
       sys_printf("[dev_inkypack] %c pressed\n", 'A' + i);
       presses++;
+      pix_size_t panel = {.w = DEV_UC8151_WIDTH, .h = DEV_UC8151_HEIGHT};
+      pix_size_t box = {.w = BOX_W, .h = BOX_H};
+      if (_pressed >= 0) {
+        pix_display_invalidate(display, _box(panel, _pressed), box);
+      }
+      pix_display_invalidate(display, _box(panel, i), box);
       _pressed = i;
-      pix_display_invalidate_all(display);
     }
     hid_event_free(e);
   }

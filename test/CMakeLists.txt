@@ -862,6 +862,7 @@ if(TEST_DISPLAY STREQUAL "inkypack")
 	picofuse_test(dev_uc8151
 		dev_uc8151/main.c
 		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 40
 	)
 endif()
 
@@ -871,6 +872,7 @@ if(TEST_DISPLAY STREQUAL "inkypack")
 	picofuse_test(dev_inkypack
 		dev_inkypack/main.c
 		LIBRARIES picofuse-dev picofuse-hid picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 40
 	)
 endif()
 

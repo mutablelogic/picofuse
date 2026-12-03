@@ -27,7 +27,8 @@
 /**
  * @defgroup Display Display
  * @ingroup Device
- * @brief Display controller drivers (ILI9341, ST7789, UC8151), and boards with them.
+ * @brief Display controller drivers (ILI9341, ST7789, and the SSD1677 and UC8151
+ * e-paper ones), boards with them, and SDL and DRM on a host.
  */
 
 #pragma once

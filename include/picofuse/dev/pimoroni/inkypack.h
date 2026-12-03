@@ -5,7 +5,9 @@
  * @ingroup UC8151
  *
  * Pimoroni's Pico Inky Pack on a Pico: a 296x128 UC8151 e-ink panel (see
- * @ref UC8151) on SPI0, and buttons A, B and C, at the pack's own pins:
+ * @ref UC8151) on SPI0, and buttons A, B and C, at the pack's own pins. The
+ * panel's config sets its speed and partial refreshes, so a press can be shown
+ * in under a second:
  *
  * | Pin | Use |
  * |---|---|
@@ -18,7 +20,10 @@
  * | GP26 | `BUSY` |
  *
  * @code
- * dev_inkypack_t *inky = dev_inkypack_init(NULL);
+ * // The fast speed, with partial refreshes of what's redrawn, and a full one
+ * // after every eighth
+ * dev_uc8151_config_t config = {.speed = dev_uc8151_speed_fast, .partial = 8};
+ * dev_inkypack_t *inky = dev_inkypack_init(&config);
  * pix_display_t *display = dev_inkypack_display(inky);
  * dev_inkypack_register_hid(inky, hid, NULL); // KEYCODE_A, _B and _C
  * @endcode
@@ -59,8 +64,8 @@ typedef struct dev_inkypack_t dev_inkypack_t;
 /**
  * @brief Initialize an Inky Pack: SPI0, its pins, the panel and its display.
  * @ingroup InkyPack
- * @param config The panel's rotation, or `NULL` for none (see
- * dev_uc8151_init()).
+ * @param config The panel's rotation, speed and partial refreshes, or `NULL`
+ * for the defaults (see dev_uc8151_init()).
  * @return Inky Pack handle, or `NULL` on failure, including pins or SPI0
  * which are in use already. The panel doesn't have to be attached: its `BUSY`
  * pin is pulled up, so it seems ready.
