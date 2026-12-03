@@ -16,7 +16,8 @@
 // writes pulses and spaces, which the kernel returns from once they're sent.
 //
 // After a timeout, the kernel reports the gap before the next pulse as a
-// space, which isn't passed on, as a timeout's already ended the frame.
+// space, which isn't passed on, as a timeout's already ended the frame. An
+// overflow, where the kernel's lost timings, is a timeout too.
 
 #define HW_INFRARED_DEFAULT_CARRIER_FREQ 38000u
 #define HW_INFRARED_DEFAULT_TIMEOUT_US 50000u
@@ -83,11 +84,13 @@ static void _hw_infrared_ready(void *context) {
         ir->idle = false;
       } else if (LIRC_IS_SPACE(word) && !ir->idle) {
         event = hw_infrared_event_space;
-      } else if (LIRC_IS_TIMEOUT(word) && !ir->idle) {
+      } else if ((LIRC_IS_TIMEOUT(word) || LIRC_IS_OVERFLOW(word)) && !ir->idle) {
+        // An overflow's lost timings, so the frame's ended as a timeout ends
+        // it, rather than joined to what comes next
         event = hw_infrared_event_timeout;
         ir->idle = true;
       } else {
-        continue; // the gap after a timeout, or an overflow
+        continue; // the gap after a timeout, or the end of one already
       }
       if (ir->callback != NULL) {
         ir->callback(ir, event, duration, ir->userdata);
@@ -258,7 +261,8 @@ bool hw_infrared_transmit(hw_infrared_t *ir, const uint32_t *durations_us, size_
     }
   }
   if (pulses < count) {
-    sys_sleep_ms((durations_us[count - 1] + 999) / 1000);
+    uint64_t ms = ((uint64_t)durations_us[count - 1] + 999) / 1000;
+    sys_sleep_ms((uint32_t)ms);
   }
   return true;
 }

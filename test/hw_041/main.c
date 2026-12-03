@@ -1,7 +1,9 @@
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Infrared: refused without a pin, or with the same one twice, and
 // elsewhere than a Pico. On a Pico, with nothing attached to GP2 and GP3:
@@ -10,9 +12,10 @@
 // reported after a timeout; transmitting takes as long as its durations,
 // and leaves the LED's pin low, whichever it ends on; deinitializing
 // releases the pins; and the pool has HW_INFRARED_CAPACITY handles. On
-// Linux, with a LIRC device which receives what it sends, as rc-loopback's
-// does ("sudo modprobe rc-loopback"), at /dev/lirc0 or LIRC_DEVICE: what's
-// sent is received, then a timeout, and the gap after it isn't a space.
+// Linux, with rc-loopback's LIRC device at /dev/lirc0 ("sudo modprobe
+// rc-loopback"), or LIRC_DEVICE, which is one known to receive what it
+// sends: what's sent is received, then a timeout, and the gap after it
+// isn't a space. Other devices don't, so aren't used.
 
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/gpio.h>
@@ -101,17 +104,38 @@ static void wait_timeout(events_t *e) {
   }
 }
 
+// Whether a LIRC device's rc-loopback's, which receives what it sends, as
+// a real one doesn't, unless it's pointed at itself
+static bool is_loopback(const char *uevent) {
+  FILE *f = fopen(uevent, "r");
+  if (f == NULL) {
+    return false;
+  }
+  char line[128];
+  bool loopback = false;
+  while (!loopback && fgets(line, sizeof(line), f) != NULL) {
+    loopback = strcmp(line, "DRV_NAME=rc-loopback\n") == 0;
+  }
+  fclose(f);
+  return loopback;
+}
+
 // What's sent is received, as long as it was, to within what the kernel
-// rounds it to
+// rounds it to, on rc-loopback, or on LIRC_DEVICE, which is one that's
+// known to receive what it sends
 static void test_device(void) {
-  const char *path = getenv("LIRC_DEVICE") != NULL ? getenv("LIRC_DEVICE") : "/dev/lirc0";
   test_assert(hw_infrared_init_device("/dev/lirc-none", NULL, NULL) == NULL);
-  hw_infrared_config_t config = {.timeout_us = 20000};
-  hw_infrared_t *ir = hw_infrared_init_device(path, path, &config);
-  if (ir == NULL) {
-    sys_printf("hw_041: no LIRC device which sends and receives at %s, so not that\n", path);
+  const char *path = getenv("LIRC_DEVICE");
+  if (path == NULL && is_loopback("/sys/class/lirc/lirc0/device/uevent")) {
+    path = "/dev/lirc0";
+  }
+  if (path == NULL) {
+    sys_printf("hw_041: no rc-loopback at /dev/lirc0, or LIRC_DEVICE, so not that\n");
     return;
   }
+  hw_infrared_config_t config = {.timeout_us = 20000};
+  hw_infrared_t *ir = hw_infrared_init_device(path, path, &config);
+  test_assert(ir != NULL);
   test_assert(hw_infrared_can_receive(ir) && hw_infrared_can_send(ir));
 
   events_t e = {0};
