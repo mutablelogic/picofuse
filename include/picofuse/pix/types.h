@@ -41,6 +41,10 @@ typedef enum {
   PIX_FMT_MONO,   ///< 1 bit a pixel, row by row, the leftmost pixel in a byte's
                   ///< most significant bit, and 1 white: a color is white if
                   ///< it's at least half as bright as white
+  PIX_FMT_GRAY4,  ///< 4 bits a pixel, row by row, the leftmost pixel in a
+                  ///< byte's high nibble, 0 black and 15 white: a color's gray
+                  ///< is the nearest of sixteen to its brightness, weighted as
+                  ///< PIX_FMT_MONO's
 } pix_format_t;
 
 /**

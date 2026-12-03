@@ -59,6 +59,8 @@ digraph modules {
   ST7701      [label="ST7701",                   URL="\ref ST7701"];
   DRM         [label="DRM",                      URL="\ref DRM"];
   UC8151      [label="UC8151",                   URL="\ref UC8151"];
+  SSD1677     [label="SSD1677",                  URL="\ref SSD1677"];
+  IT8951      [label="IT8951",                   URL="\ref IT8951"];
   InkyPack    [label="Inky Pack",                URL="\ref InkyPack"];
   PicoDisplay [label="Pico Display Pack",        URL="\ref PicoDisplay"];
   Presto      [label="Presto",                   URL="\ref Presto"];
@@ -133,6 +135,8 @@ digraph modules {
   Display -> ST7701;
   Display -> DRM;
   Display -> UC8151;
+  Display -> SSD1677;
+  Display -> IT8951;
   UC8151 -> InkyPack;
   ST7789 -> PicoDisplay;
   ST7701 -> Presto;

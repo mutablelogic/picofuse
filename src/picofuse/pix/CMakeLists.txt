@@ -3,6 +3,7 @@ picofuse_library(
     SOURCES
         bitmap.c
         display.c
+        gray4.c
         mono.c
         poll.c
         rgb565.c

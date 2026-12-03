@@ -1,11 +1,11 @@
 # The display attached, whose tests run: PICO_DISPLAY names it, and with none,
 # no display tests run. A board's are its packs and its own screen, and a
 # host's its window system, which is ignored without its library.
-set(PICO_DISPLAY "" CACHE STRING "The display attached, for its tests: inkypack, picodisplay114, picodisplay280 or presto on a board; pitft, waveshare75hd, sdl or drm on a host")
+set(PICO_DISPLAY "" CACHE STRING "The display attached, for its tests: inkypack, picodisplay114, picodisplay280 or presto on a board; pitft, waveshare75hd, waveshare97, sdl or drm on a host")
 if(DEFINED PICO_BOARD)
 	set(_test_displays inkypack picodisplay114 picodisplay280 presto)
 else()
-	set(_test_displays pitft waveshare75hd sdl drm)
+	set(_test_displays pitft waveshare75hd waveshare97 sdl drm)
 endif()
 set(TEST_DISPLAY "${PICO_DISPLAY}")
 if(TEST_DISPLAY STREQUAL "")
@@ -17,7 +17,7 @@ elseif(NOT TEST_DISPLAY IN_LIST _test_displays)
 elseif(TEST_DISPLAY STREQUAL "presto" AND NOT PICO_BOARD STREQUAL "pimoroni_presto")
 	message(WARNING "PICO_DISPLAY=presto needs PICO_BOARD=pimoroni_presto, so no display tests run")
 	set(TEST_DISPLAY "")
-elseif(TEST_DISPLAY MATCHES "^(pitft|waveshare75hd)$" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif(TEST_DISPLAY MATCHES "^(pitft|waveshare75hd|waveshare97)$" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	message(STATUS "PICO_DISPLAY=${TEST_DISPLAY} is on Linux only, so it's ignored")
 	set(TEST_DISPLAY "")
 elseif(TEST_DISPLAY STREQUAL "sdl")
@@ -857,6 +857,16 @@ if(TEST_DISPLAY STREQUAL "waveshare75hd")
 	)
 endif()
 
+# dev_it8951_display() on Waveshare's 9.7inch e-Paper HAT, on a Raspberry Pi -
+# see dev_it8951/main.c
+if(TEST_DISPLAY STREQUAL "waveshare97")
+	picofuse_test(dev_it8951
+		dev_it8951/main.c
+		LIBRARIES picofuse-dev picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 60
+	)
+endif()
+
 # dev_uc8151_display() on a Pimoroni Pico Inky Pack - see dev_uc8151/main.c
 if(TEST_DISPLAY STREQUAL "inkypack")
 	picofuse_test(dev_uc8151
@@ -967,6 +977,13 @@ picofuse_test(pix_002
 # pix_003/main.c
 picofuse_test(pix_003
 	pix_003/main.c
+	LIBRARIES picofuse-pix
+)
+
+# PIX_FMT_GRAY4's nibbles, its sixteen grays, fills across bytes and blending -
+# see pix_004/main.c
+picofuse_test(pix_004
+	pix_004/main.c
 	LIBRARIES picofuse-pix
 )
 

@@ -78,6 +78,7 @@ static SDL_PixelFormat _dev_sdl_pixel_format(pix_format_t format) {
     // SDL's packed 0xXXRRGGBB, which is these bytes on a little-endian host
     return SDL_PIXELFORMAT_XRGB8888;
   case PIX_FMT_MONO:
+  case PIX_FMT_GRAY4:
     break; // unsupported - see this function's own doc
   }
   return SDL_PIXELFORMAT_UNKNOWN;
