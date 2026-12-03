@@ -12,6 +12,14 @@ hw_infrared_t *hw_infrared_init(hw_gpio_t *rx_pin, hw_gpio_t *tx_pin,
   return NULL;
 }
 
+hw_infrared_t *hw_infrared_init_device(const char *rx_device, const char *tx_device,
+                                       const hw_infrared_config_t *config) {
+  (void)rx_device;
+  (void)tx_device;
+  (void)config;
+  return NULL;
+}
+
 void hw_infrared_deinit(hw_infrared_t *ir) { (void)ir; }
 
 bool hw_infrared_can_receive(const hw_infrared_t *ir) {

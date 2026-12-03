@@ -257,6 +257,15 @@ hw_infrared_t *hw_infrared_init(hw_gpio_t *rx_pin, hw_gpio_t *tx_pin,
   return ir;
 }
 
+// Devices are Linux's
+hw_infrared_t *hw_infrared_init_device(const char *rx_device, const char *tx_device,
+                                       const hw_infrared_config_t *config) {
+  (void)rx_device;
+  (void)tx_device;
+  (void)config;
+  return NULL;
+}
+
 void hw_infrared_deinit(hw_infrared_t *ir) {
   if (ir == NULL || sys_atomic_get(&ir->used) == 0) {
     return;
