@@ -1,3 +1,4 @@
+#include "../io.h"
 #include "private.h"
 #include <picofuse/dev/ltr559.h>
 #include <picofuse/hw.h>
@@ -47,12 +48,14 @@ struct dev_ltr559_t {
 
 static bool _dev_ltr559_write(dev_ltr559_t *ltr559, uint8_t reg,
                               uint8_t value) {
-  return hw_deviceio_write_reg(ltr559->device, reg, &value, 1u, 0u) == 1u;
+  return hw_deviceio_write_reg(ltr559->device, reg, &value, 1u,
+                               DEV_IO_TIMEOUT_MS) == 1u;
 }
 
 static bool _dev_ltr559_read(dev_ltr559_t *ltr559, uint8_t reg, uint8_t *data,
                              size_t len) {
-  return hw_deviceio_read_reg(ltr559->device, reg, data, len, 0u) == len;
+  return hw_deviceio_read_reg(ltr559->device, reg, data, len,
+                              DEV_IO_TIMEOUT_MS) == len;
 }
 
 // The gain's multiplier, or 0 for one which is reserved

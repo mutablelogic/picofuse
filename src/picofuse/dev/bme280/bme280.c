@@ -1,3 +1,4 @@
+#include "../io.h"
 #include "private.h"
 #include <picofuse/dev/bme280.h>
 #include <picofuse/hw.h>
@@ -64,13 +65,15 @@ struct dev_bme280_t {
 static bool _dev_bme280_write(dev_bme280_t *bme280, uint8_t reg,
                               uint8_t value) {
   uint8_t addr = bme280->is_spi ? (reg & 0x7Fu) : reg;
-  return hw_deviceio_write_reg(bme280->device, addr, &value, 1u, 0u) == 1u;
+  return hw_deviceio_write_reg(bme280->device, addr, &value, 1u,
+                               DEV_IO_TIMEOUT_MS) == 1u;
 }
 
 static bool _dev_bme280_read(dev_bme280_t *bme280, uint8_t reg, uint8_t *data,
                              size_t len) {
   uint8_t addr = bme280->is_spi ? (reg | 0x80u) : reg;
-  return hw_deviceio_read_reg(bme280->device, addr, data, len, 0u) == len;
+  return hw_deviceio_read_reg(bme280->device, addr, data, len,
+                              DEV_IO_TIMEOUT_MS) == len;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

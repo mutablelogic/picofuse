@@ -1,4 +1,5 @@
 #include "stmpe610.h"
+#include "../io.h"
 #include <picofuse/dev/stmpe610.h>
 #include <picofuse/sys.h>
 #include <string.h>
@@ -15,7 +16,7 @@
 static bool _dev_stmpe610_read_reg8(dev_stmpe610_t *stmpe610, uint8_t reg,
                                     uint8_t *out) {
   uint8_t buf[3] = {(uint8_t)(reg | STMPE610_READ_BIT), 0x00, 0x00};
-  if (hw_deviceio_xfr(stmpe610->device, buf, 2, 1, 0u) != 3) {
+  if (hw_deviceio_xfr(stmpe610->device, buf, 2, 1, DEV_IO_TIMEOUT_MS) != 3) {
     return false;
   }
   *out = buf[2];
@@ -24,7 +25,8 @@ static bool _dev_stmpe610_read_reg8(dev_stmpe610_t *stmpe610, uint8_t reg,
 
 static bool _dev_stmpe610_write_reg(dev_stmpe610_t *stmpe610, uint8_t reg,
                                     uint8_t value) {
-  return hw_deviceio_write_reg(stmpe610->device, reg, &value, 1, 0u) == 1;
+  return hw_deviceio_write_reg(stmpe610->device, reg, &value, 1,
+                               DEV_IO_TIMEOUT_MS) == 1;
 }
 
 static bool _dev_stmpe610_probe(dev_stmpe610_t *stmpe610) {

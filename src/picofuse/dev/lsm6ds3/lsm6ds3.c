@@ -1,3 +1,4 @@
+#include "../io.h"
 #include "private.h"
 #include <picofuse/dev/lsm6ds3.h>
 #include <picofuse/hw.h>
@@ -48,13 +49,15 @@ struct dev_lsm6ds3_t {
 static bool _dev_lsm6ds3_write(dev_lsm6ds3_t *lsm6ds3, uint8_t reg,
                                uint8_t value) {
   uint8_t addr = lsm6ds3->is_spi ? (reg & 0x7Fu) : reg;
-  return hw_deviceio_write_reg(lsm6ds3->device, addr, &value, 1u, 0u) == 1u;
+  return hw_deviceio_write_reg(lsm6ds3->device, addr, &value, 1u,
+                               DEV_IO_TIMEOUT_MS) == 1u;
 }
 
 static bool _dev_lsm6ds3_read(dev_lsm6ds3_t *lsm6ds3, uint8_t reg,
                               uint8_t *data, size_t len) {
   uint8_t addr = lsm6ds3->is_spi ? (reg | 0x80u) : reg;
-  return hw_deviceio_read_reg(lsm6ds3->device, addr, data, len, 0u) == len;
+  return hw_deviceio_read_reg(lsm6ds3->device, addr, data, len,
+                              DEV_IO_TIMEOUT_MS) == len;
 }
 
 static int16_t _dev_lsm6ds3_s16(const uint8_t *data) {
