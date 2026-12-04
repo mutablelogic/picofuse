@@ -1,3 +1,4 @@
+#include "../io.h"
 #include <picofuse/dev/tca9555.h>
 #include <picofuse/sys.h>
 
@@ -24,7 +25,8 @@ struct dev_tca9555_t {
 
 static bool _dev_tca9555_read16(dev_tca9555_t *tca9555, uint8_t reg, uint16_t *value) {
   uint8_t data[2];
-  if (hw_deviceio_read_reg(tca9555->device, reg, data, sizeof(data), 0u) != sizeof(data)) {
+  if (hw_deviceio_read_reg(tca9555->device, reg, data, sizeof(data),
+                           DEV_IO_TIMEOUT_MS) != sizeof(data)) {
     return false;
   }
   *value = (uint16_t)(data[0] | (data[1] << 8));
@@ -33,7 +35,8 @@ static bool _dev_tca9555_read16(dev_tca9555_t *tca9555, uint8_t reg, uint16_t *v
 
 static bool _dev_tca9555_write16(dev_tca9555_t *tca9555, uint8_t reg, uint16_t value) {
   uint8_t data[2] = {(uint8_t)value, (uint8_t)(value >> 8)};
-  return hw_deviceio_write_reg(tca9555->device, reg, data, sizeof(data), 0u) == sizeof(data);
+  return hw_deviceio_write_reg(tca9555->device, reg, data, sizeof(data),
+                               DEV_IO_TIMEOUT_MS) == sizeof(data);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

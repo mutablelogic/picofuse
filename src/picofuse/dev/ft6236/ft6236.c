@@ -1,4 +1,5 @@
 #include "ft6236.h"
+#include "../io.h"
 #include <picofuse/dev/ft6236.h>
 #include <picofuse/sys.h>
 #include <string.h>
@@ -43,7 +44,8 @@ static bool _dev_ft6236_read_frame(dev_ft6236_t *ft6236, uint8_t *buffer,
     return false;
   }
   return hw_deviceio_read_reg(ft6236->device, FT6236_REG_DATA_START, buffer,
-                              FT6236_DATA_LENGTH, 0u) == FT6236_DATA_LENGTH;
+                              FT6236_DATA_LENGTH,
+                              DEV_IO_TIMEOUT_MS) == FT6236_DATA_LENGTH;
 }
 
 // FT6X36's own track ID is a 4-bit field (0-15, 0xF reserved invalid) -
