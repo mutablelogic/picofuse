@@ -262,6 +262,13 @@ function(picofuse_library)
 
     add_library(${_ARG_NAME} STATIC ${_ARG_SOURCES})
 
+    # On a board, each function and variable in a section of its own, so a program's
+    # --gc-sections drops those it doesn't use, rather than keeping a whole object
+    # file for one of them
+    if(PICO_BOARD)
+        target_compile_options(${_ARG_NAME} PRIVATE -ffunction-sections -fdata-sections)
+    endif()
+
     foreach(_LIB IN LISTS _ARG_LIBRARIES)
         if(NOT TARGET ${_LIB}_static)
             message(FATAL_ERROR "picofuse_library: ${_LIB} was not built via picofuse_add_pico_sdk_library()/picofuse_add_pico_sdk_bundle()")

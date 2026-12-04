@@ -189,11 +189,16 @@ endif()
 # Set include directories for project headers
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/picosdk_executable.cmake)
 
-# Compile options
+# Compile options: a release is built for speed on a host, and for size on a board,
+# whose flash and RAM are small
+set(_picofuse_release_opt -O3)
+if(DEFINED PICO_BOARD)
+    set(_picofuse_release_opt -Os)
+endif()
 add_compile_options(
     "-Wall"
     "-Wextra"
-    "$<$<CONFIG:Release>:-O3>"
+    "$<$<CONFIG:Release>:${_picofuse_release_opt}>"
     "$<$<CONFIG:Release>:-DNDEBUG>"
     "-DSYSTEM_NAME_${SYSTEM_NAME_UPPER}"
     "-DSYSTEM_NAME=\"${SYSTEM_NAME_LOWER}\""
