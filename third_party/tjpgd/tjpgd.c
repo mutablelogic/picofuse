@@ -720,7 +720,7 @@ static JRESULT mcu_load (
 			for (i = 0; i < 64; bp[i++] = 128) ;
 
 		} else {							/* Load Y/C blocks from input stream */
-			id = cmp ? 1 : 0;						/* Huffman table ID of this component */
+			id = jd->huffid[cmp];					/* Huffman table ID of this component (picofuse) */
 
 			/* Extract a DC element from input stream */
 			d = huffext(jd, id, 0);					/* Extract a huffman coded data (bit length) */
@@ -1059,7 +1059,8 @@ JRESULT jd_prepare (
 			for (i = 0; i < jd->ncomp; i++) {
 				b = seg[2 + 2 * i];	/* Get huffman table ID */
 				if (b != 0x00 && b != 0x11)	return JDR_FMT3;	/* Err: Different table number for DC/AC element */
-				n = i ? 1 : 0;							/* Component class */
+				n = b & 1;								/* Huffman table ID of this component (picofuse) */
+				jd->huffid[i] = (uint8_t)n;
 				if (!jd->huffbits[n][0] || !jd->huffbits[n][1]) {	/* Check huffman table for this component */
 					return JDR_FMT1;					/* Err: Nnot loaded */
 				}

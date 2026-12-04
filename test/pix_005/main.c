@@ -5,9 +5,9 @@
 #include <test/test.h>
 
 // pix_jpeg_*: JPEGs from a stream, of 32x32 in four colored quadrants, drawn
-// into bitmaps: at their size, 4:4:4 and 4:2:0, into RGB888 and RGB565; at
-// half; at an origin, clipped; into a bitmap shorter than it, which stops
-// once it's past its bottom; and grayscale. The scale which fits, the pool,
+// into bitmaps: at their size, 4:4:4 and 4:2:0, into RGB888 and RGB565; with
+// their Huffman tables swapped; at half; at an origin, clipped; into a bitmap
+// shorter than it, which stops once it's past its bottom; and grayscale. The scale which fits, the pool,
 // and a second draw refused, as are a stream which isn't a JPEG, and a
 // progressive one.
 
@@ -91,6 +91,11 @@ test_main_sys(0) {
   // 4:2:0, as most are
   memset(rgb, 0, sizeof(rgb));
   test_assert(draw(quad420_jpg, quad420_jpg_len, &bitmap, (pix_point_t){0, 0}, 0));
+  check_quadrants(&bitmap, SIZE);
+
+  // Its Huffman tables the other way round, as the scan's header says
+  memset(rgb, 0, sizeof(rgb));
+  test_assert(draw(swapped_jpg, swapped_jpg_len, &bitmap, (pix_point_t){0, 0}, 0));
   check_quadrants(&bitmap, SIZE);
 
   // At half, and at an origin, which only the bottom right quadrant's within

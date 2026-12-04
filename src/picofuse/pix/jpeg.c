@@ -38,10 +38,11 @@ static size_t _pix_jpeg_input(JDEC *jdec, uint8_t *buf, size_t n) {
   char skipped[64];
   while (done < n) {
     size_t want = n - done;
-    char *into = (char *)buf + done;
-    if (buf == NULL) {
-      want = want < sizeof(skipped) ? want : sizeof(skipped);
-      into = skipped;
+    char *into = skipped;
+    if (buf != NULL) {
+      into = (char *)buf + done;
+    } else if (want > sizeof(skipped)) {
+      want = sizeof(skipped);
     }
     size_t read = sys_iostream_read(jpeg->stream, into, want);
     if (read == 0) {
