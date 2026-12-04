@@ -22,6 +22,11 @@ hw_led_t *dev_presto_backlight(dev_presto_t *presto) {
   return NULL;
 }
 
+hw_buzzer_t *dev_presto_buzzer(dev_presto_t *presto) {
+  (void)presto;
+  return NULL;
+}
+
 hid_device_t *dev_presto_register_hid(dev_presto_t *presto, hid_t *instance, void *userdata) {
   (void)presto;
   (void)instance;

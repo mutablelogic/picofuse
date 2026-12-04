@@ -1,0 +1,145 @@
+#include <picofuse/hw/buzzer.h>
+#include <picofuse/sys.h>
+
+#ifdef SYSTEM_NAME_PICO
+#include "../../sys/pico/sync.h"
+// The timer's callback is an interrupt on a Pico, and a PWM's level is only a
+// register, so it's silenced within the critical section
+#define _HW_BUZZER_LOCK() _sys_sync_pool_lock()
+#define _HW_BUZZER_UNLOCK() _sys_sync_pool_unlock()
+#else
+#include <pthread.h>
+// The timer's callback is a thread of its own on a host
+static pthread_mutex_t _hw_buzzer_lock = PTHREAD_MUTEX_INITIALIZER;
+#define _HW_BUZZER_LOCK() pthread_mutex_lock(&_hw_buzzer_lock)
+#define _HW_BUZZER_UNLOCK() pthread_mutex_unlock(&_hw_buzzer_lock)
+#endif
+
+///////////////////////////////////////////////////////////////////////////////
+// TYPES
+
+struct hw_buzzer_t {
+  hw_pwm_t *pwm;
+  sys_timer_t *timer; // which silences the tone sounding, or NULL
+};
+
+///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// At zero, which holds the pin low, and still enabled: on a Pico, disabling it
+// stops the output where it is, which can be high
+static void _hw_buzzer_silence(hw_buzzer_t *buzzer) {
+  hw_pwm_set_duty_percent(buzzer->pwm, 0.0f);
+}
+
+// Stops the timer, outside the lock, as its deinit waits for a callback which
+// takes it
+static void _hw_buzzer_cancel(hw_buzzer_t *buzzer) {
+  _HW_BUZZER_LOCK();
+  sys_timer_t *timer = buzzer->timer;
+  buzzer->timer = NULL;
+  _HW_BUZZER_UNLOCK();
+  sys_timer_deinit(timer);
+}
+
+// The duration's up: silenced, unless another tone's taken over, and the timer's
+// released, which is safe within its own callback
+static void _hw_buzzer_timer_cb(sys_timer_t *timer) {
+  hw_buzzer_t *buzzer = (hw_buzzer_t *)sys_timer_userdata(timer);
+  _HW_BUZZER_LOCK();
+  bool current = buzzer->timer == timer;
+  if (current) {
+    buzzer->timer = NULL;
+    _hw_buzzer_silence(buzzer);
+  }
+  _HW_BUZZER_UNLOCK();
+  if (current) {
+    sys_timer_deinit(timer);
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// LIFECYCLE
+
+hw_buzzer_t *hw_buzzer_init_pwm(hw_pwm_t *pwm) {
+  if (pwm == NULL) {
+    return NULL;
+  }
+  hw_buzzer_t *buzzer = sys_malloc(sizeof(hw_buzzer_t));
+  if (buzzer == NULL) {
+    return NULL;
+  }
+  *buzzer = (hw_buzzer_t){.pwm = pwm};
+  if (!hw_pwm_set_duty_percent(pwm, 0.0f)) {
+    sys_free(buzzer);
+    return NULL;
+  }
+  hw_pwm_set_enabled(pwm, true);
+  return buzzer;
+}
+
+void hw_buzzer_deinit(hw_buzzer_t *buzzer) {
+  if (buzzer == NULL) {
+    return;
+  }
+  hw_buzzer_stop(buzzer);
+  sys_free(buzzer);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// METHODS
+
+bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duration_ms) {
+  if (buzzer == NULL) {
+    return false;
+  }
+  _hw_buzzer_cancel(buzzer);
+  if (frequency_hz == 0) {
+    _hw_buzzer_silence(buzzer);
+    return false;
+  }
+
+  // The timer first, so there's nothing to undo but silence if there isn't one
+  sys_timer_t *timer = NULL;
+  if (duration_ms > 0) {
+    timer = sys_timer_init(duration_ms, _hw_buzzer_timer_cb, buzzer);
+    if (timer == NULL) {
+      _hw_buzzer_silence(buzzer);
+      return false;
+    }
+  }
+
+  // Silent while the period changes, as on Linux a duty can't be longer than it,
+  // then a square wave
+  _hw_buzzer_silence(buzzer);
+  bool ok = hw_pwm_set_period_ns(buzzer->pwm, 1000000000ull / frequency_hz) &&
+            hw_pwm_set_duty_percent(buzzer->pwm, 50.0f);
+  if (ok) {
+    hw_pwm_set_enabled(buzzer->pwm, true);
+  }
+  if (ok && timer != NULL) {
+    _HW_BUZZER_LOCK();
+    buzzer->timer = timer;
+    _HW_BUZZER_UNLOCK();
+    ok = sys_timer_start(timer);
+    if (!ok) {
+      _HW_BUZZER_LOCK();
+      buzzer->timer = NULL;
+      _HW_BUZZER_UNLOCK();
+    }
+  }
+  if (!ok) {
+    _hw_buzzer_silence(buzzer);
+    sys_timer_deinit(timer);
+  }
+  return ok;
+}
+
+bool hw_buzzer_stop(hw_buzzer_t *buzzer) {
+  if (buzzer == NULL) {
+    return false;
+  }
+  _hw_buzzer_cancel(buzzer);
+  _hw_buzzer_silence(buzzer);
+  return true;
+}

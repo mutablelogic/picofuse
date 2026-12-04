@@ -9,7 +9,7 @@
 // dev_presto_init() on a Pimoroni Presto: corners on grey - red top left,
 // blue top right, green bottom left and white bottom right - then eight bars,
 // white, red, green, blue, cyan, magenta, yellow and black from the left, then
-// the corners upside down, and the backlight dimmed and back; then at 480x480,
+// the corners upside down, the backlight dimmed and back, and a beep; then at 480x480,
 // at 150 MHz, the corners, the bars, and a white square moving across them,
 // and at 200 MHz, the bars and the square, with PSRAM checked as each is
 // shown. Pico-only, on the pimoroni_presto board.
@@ -167,6 +167,7 @@ test_main_hw(0) {
   }
   test_assert(dev_presto_display(NULL) == NULL);
   test_assert(dev_presto_backlight(NULL) == NULL);
+  test_assert(dev_presto_buzzer(NULL) == NULL);
   dev_presto_deinit(NULL);
 
   // 240x240, with the defaults: corners, and then bars
@@ -201,6 +202,10 @@ test_main_hw(0) {
     _wait(100);
   }
   test_assert(hw_led_set_brightness(backlight, 0, 100.0f));
+  hw_buzzer_t *buzzer = dev_presto_buzzer(presto);
+  test_assert(buzzer != NULL);
+  test_assert(hw_buzzer_tone(buzzer, 880, 100));
+  _wait(200);
   dev_presto_deinit(presto);
 
   // 480x480, at 150 MHz and then 200 MHz: corners, bars, and a square moving

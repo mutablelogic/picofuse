@@ -34,6 +34,9 @@ struct dev_presto_t {
   hw_gpio_t *backlight_pin;
   hw_pwm_t *backlight_pwm;
   hw_led_t *backlight;
+  hw_gpio_t *buzzer_pin;
+  hw_pwm_t *buzzer_pwm;
+  hw_buzzer_t *buzzer;
   uint16_t size, rotation;
 
   // The touchscreen, from the first dev_presto_register_hid(), and its HID
@@ -245,6 +248,9 @@ static void _dev_presto_free(dev_presto_t *presto) {
   hw_led_deinit(presto->backlight);
   hw_pwm_deinit(presto->backlight_pwm);
   hw_gpio_deinit(presto->backlight_pin);
+  hw_buzzer_deinit(presto->buzzer);
+  hw_pwm_deinit(presto->buzzer_pwm);
+  hw_gpio_deinit(presto->buzzer_pin);
   pix_display_deinit(presto->display);
   _dev_st7701_deinit(presto->st7701);
 }
@@ -292,6 +298,17 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
     presto->backlight =
         presto->backlight_pwm == NULL ? NULL : hw_led_init_pwm(presto->backlight_pwm);
     ok = presto->backlight != NULL;
+  }
+
+  // The buzzer, silent
+  if (ok) {
+    hw_pwm_config_t pwm = {
+        .period_ns = PRESTO_PWM_PERIOD_NS, .duty_percent = 0.0f, .enabled = true};
+    presto->buzzer_pin = hw_gpio_init(0, PRESTO_BUZZER_PIN, hw_gpio_pwm);
+    presto->buzzer_pwm =
+        presto->buzzer_pin == NULL ? NULL : hw_pwm_init(presto->buzzer_pin, NULL, NULL, &pwm);
+    presto->buzzer = presto->buzzer_pwm == NULL ? NULL : hw_buzzer_init_pwm(presto->buzzer_pwm);
+    ok = presto->buzzer != NULL;
   }
 
   // The panel, and the display
@@ -348,6 +365,10 @@ pix_display_t *dev_presto_display(dev_presto_t *presto) {
 
 hw_led_t *dev_presto_backlight(dev_presto_t *presto) {
   return presto == NULL ? NULL : presto->backlight;
+}
+
+hw_buzzer_t *dev_presto_buzzer(dev_presto_t *presto) {
+  return presto == NULL ? NULL : presto->buzzer;
 }
 
 hid_device_t *dev_presto_register_hid(dev_presto_t *presto, hid_t *instance, void *userdata) {
