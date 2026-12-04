@@ -51,10 +51,12 @@ hw_block_t *dev_presto_sdcard_init(void) {
     _dev_presto_sdcard =
         _dev_presto_sdcard_spi == NULL ? NULL : hw_sdcard_init(_dev_presto_sdcard_spi);
   }
-  if (_dev_presto_sdcard == NULL) {
+  // What it's got, as once it's released, another core can start it
+  hw_block_t *sdcard = _dev_presto_sdcard;
+  if (sdcard == NULL) {
     _dev_presto_sdcard_release();
   }
-  return _dev_presto_sdcard;
+  return sdcard;
 }
 
 void dev_presto_sdcard_deinit(hw_block_t *sdcard) {
