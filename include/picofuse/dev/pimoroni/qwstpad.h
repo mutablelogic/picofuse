@@ -2,7 +2,7 @@
  * @file qwstpad.h
  * @brief Pimoroni's Qw/ST Pad, a game pad on I2C.
  * @defgroup QwSTPad Qw/ST Pad
- * @ingroup Device
+ * @ingroup TCA9555
  *
  * Ten buttons and four LEDs, on a TCA9555 GPIO expander (see tca9555.h), on a
  * Qw/ST (Qwiic, STEMMA QT) connector. Its interrupt isn't on the connector,

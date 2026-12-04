@@ -52,6 +52,8 @@ digraph modules {
   Sensor      [label="Sensor",                   URL="\ref Sensor"];
   Display     [label="Display",                  URL="\ref Display"];
   BME680      [label="BME680",                   URL="\ref BME680"];
+  TCA9555     [label="TCA9555",                  URL="\ref TCA9555"];
+  QwSTPad     [label="Qw/ST Pad",                URL="\ref QwSTPad"];
   FT6236      [label="FT6236",                   URL="\ref FT6236"];
   STMPE610    [label="STMPE610",                 URL="\ref STMPE610"];
   ILI9341     [label="ILI9341",                  URL="\ref ILI9341"];
@@ -130,6 +132,8 @@ digraph modules {
   Touch -> STMPE610;
   FT6236 -> Presto;
   Sensor -> BME680;
+  Device -> TCA9555;
+  TCA9555 -> QwSTPad;
   Display -> ILI9341;
   Display -> ST7789;
   Display -> ST7701;
