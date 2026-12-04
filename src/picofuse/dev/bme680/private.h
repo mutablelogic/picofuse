@@ -1,5 +1,15 @@
 #pragma once
+#include <picofuse/dev/bme680.h>
 #include <stdint.h>
+
+// A measurement in two halves, for a caller which can't block for it, such
+// as HID (see hid.c): _dev_bme680_start() starts one in forced mode, which
+// takes _dev_bme680_duration_ms(), and _dev_bme680_fetch() reads it once
+// it's done, returning 1 with data, 0 if it isn't done yet, or -1 on an
+// error. dev_bme680_read() is the two, waiting in between.
+bool _dev_bme680_start(dev_bme680_t *bme680);
+uint32_t _dev_bme680_duration_ms(const dev_bme680_t *bme680);
+int _dev_bme680_fetch(dev_bme680_t *bme680, dev_bme680_data_t *data);
 
 #define BME680_LEN_COEFF1 23u
 #define BME680_LEN_COEFF2 14u
