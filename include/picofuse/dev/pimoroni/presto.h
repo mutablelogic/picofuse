@@ -1,6 +1,6 @@
 /**
  * @file presto.h
- * @brief Pimoroni Presto: its display, backlight and touchscreen.
+ * @brief Pimoroni Presto: its display, backlight, buzzer and touchscreen.
  * @defgroup Presto Presto
  * @ingroup Display FT6236
  *
@@ -139,6 +139,15 @@ pix_display_t *dev_presto_display(dev_presto_t *presto);
  * @p presto is `NULL`.
  */
 hw_led_t *dev_presto_backlight(dev_presto_t *presto);
+
+/**
+ * @brief Return the buzzer, a piezo on GP43.
+ * @ingroup Presto
+ * @param presto The Presto.
+ * @return The buzzer, which is released with the Presto, or `NULL` if
+ * @p presto is `NULL`.
+ */
+hw_buzzer_t *dev_presto_buzzer(dev_presto_t *presto);
 
 /**
  * @brief Register the touchscreen as a HID touch source.

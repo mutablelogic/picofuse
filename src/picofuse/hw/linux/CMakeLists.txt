@@ -44,6 +44,7 @@ picofuse_library(
         ../led/led.c
         ../usb/usb.c
         ../led/blink.c
+        ../buzzer/buzzer.c
         ../led/gpio.c
         ../led/pwm.c
         ../led/rgb.c

@@ -10,6 +10,7 @@
 #pragma once
 #include "hw/adc.h"
 #include "hw/block.h"
+#include "hw/buzzer.h"
 #include "hw/deviceio.h"
 #include "hw/flash.h"
 #include "hw/gpio.h"
