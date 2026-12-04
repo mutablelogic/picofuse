@@ -50,6 +50,7 @@ digraph modules {
   Device      [label="Device",                   URL="\ref Device"];
   Touch       [label="Touch",                    URL="\ref Touch"];
   Sensor      [label="Sensor",                   URL="\ref Sensor"];
+  DeviceGPIO  [label="GPIO",                     URL="\ref DeviceGPIO"];
   Display     [label="Display",                  URL="\ref Display"];
   BME280      [label="BME280",                   URL="\ref BME280"];
   BME680      [label="BME680",                   URL="\ref BME680"];
@@ -142,7 +143,8 @@ digraph modules {
   BME280 -> MultiSensor;
   LSM6DS3 -> MultiSensor;
   LTR559 -> MultiSensor;
-  Device -> TCA9555;
+  Device -> DeviceGPIO;
+  DeviceGPIO -> TCA9555;
   TCA9555 -> QwSTPad;
   Display -> ILI9341;
   Display -> ST7789;

@@ -21,7 +21,14 @@
 /**
  * @defgroup Sensor Sensor
  * @ingroup Device
- * @brief Environmental and other sensor drivers (BME680).
+ * @brief Environmental, light and motion sensor drivers (BME280, BME680,
+ * LSM6DS3 and LTR559).
+ */
+
+/**
+ * @defgroup DeviceGPIO GPIO
+ * @ingroup Device
+ * @brief GPIO expander drivers (TCA9555), and boards with them.
  */
 
 /**
