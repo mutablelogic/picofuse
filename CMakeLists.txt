@@ -150,6 +150,13 @@ if(DEFINED PICO_BOARD)
         HEADER_DEPS ${_pico_sdk_bundle_headers}
     )
 
+    # The SDK's panics, such as its allocator's "Out of memory", go through
+    # sys_panicf(), so they're written where picofuse's output goes, with the
+    # "[PANIC] " the testrunner looks for, not to the SDK's own stdio, which
+    # picofuse doesn't use
+    target_compile_definitions(picosdk_static PRIVATE
+        PICO_PANIC_FUNCTION=sys_panicf PICO_PANIC_FUNCTION_DOES_NOT_RETURN=1)
+
     # Add the combined pico SDK libraries target
     picofuse_add_pico_sdk_libs_target(pico_sdk_libs)
     target_include_directories(picosdk_static PRIVATE
