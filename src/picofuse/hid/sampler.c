@@ -100,6 +100,9 @@ hid_device_t *_hid_register_sampler(hid_t *instance, const char *name,
   if (interval_ms < duration_ms + HID_SAMPLER_MARGIN_MS) {
     interval_ms = duration_ms + HID_SAMPLER_MARGIN_MS;
   }
+  if (interval_ms > HID_SAMPLER_INTERVAL_MAX_MS) {
+    interval_ms = HID_SAMPLER_INTERVAL_MAX_MS;
+  }
 
   // Registered without its callbacks, which are published once its context
   // is set, as a poll on another core could otherwise read it half set

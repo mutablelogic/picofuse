@@ -139,9 +139,12 @@ typedef struct {
 // Defined in sampler.c. Registers a sensor, of class hid_class_sensor, whose
 // handle is hid_device_handle()'s. interval_ms is between the starts of
 // samples, 0 for HID_SAMPLER_INTERVAL_MS, and at least duration_ms and a
-// margin.
+// margin. It's at most HID_SAMPLER_INTERVAL_MAX_MS, about 24 days, as the
+// sampler's times are 32 bits, which must not wrap between polls.
 #define HID_SAMPLER_INTERVAL_MS 5000u
+#define HID_SAMPLER_INTERVAL_MAX_MS 0x7FFFFFFFu
 #define HID_SAMPLER_MARGIN_MS 50u
-hid_device_t *_hid_register_sampler(hid_t *instance, const char *name, void *handle,
-                                    const _hid_sampler_t *sampler, uint32_t interval_ms,
-                                    uint32_t duration_ms, void *userdata);
+hid_device_t *_hid_register_sampler(hid_t *instance, const char *name,
+                                    void *handle, const _hid_sampler_t *sampler,
+                                    uint32_t interval_ms, uint32_t duration_ms,
+                                    void *userdata);
