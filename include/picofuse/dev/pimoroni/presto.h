@@ -1,6 +1,6 @@
 /**
  * @file presto.h
- * @brief Pimoroni Presto: its display, backlight, buzzer and touchscreen.
+ * @brief Pimoroni Presto: its display, backlight, buzzer, touchscreen and SD card slot.
  * @defgroup Presto Presto
  * @ingroup Display FT6236
  *
@@ -28,7 +28,7 @@
  * an interrupt a frame, and at 480 a row, on the core which calls
  * dev_presto_init(), which can be held up for a while without it showing, by
  * other interrupts, or the other core. Writing to flash stops it for a moment. It's only built for the `pimoroni_presto` board, and
- * dev_presto_init() returns `NULL` everywhere else.
+ * dev_presto_init() and dev_presto_sdcard_init() return `NULL` everywhere else.
  *
  * @code
  * dev_presto_config_t config = {.size = dev_presto_size_480,
@@ -148,6 +148,27 @@ hw_led_t *dev_presto_backlight(dev_presto_t *presto);
  * @p presto is `NULL`.
  */
 hw_buzzer_t *dev_presto_buzzer(dev_presto_t *presto);
+
+/**
+ * @brief Start the SD card slot, on SPI0 with the card's chip select on GP39,
+ * apart from the display, so it can be used without it.
+ * @ingroup Presto
+ * @return The slot as a block device (see sdcard.h), which has no blocks
+ * until a card's inserted, which hw_poll() checks for, or `NULL` if it's
+ * started already, its pins are in use, or it isn't a Presto.
+ *
+ * Read and write it as any SD card, and mount it as a volume (see
+ * fs/volume.h).
+ */
+hw_block_t *dev_presto_sdcard_init(void);
+
+/**
+ * @brief Release the SD card slot, and its SPI device and pins, after any
+ * volume on it.
+ * @ingroup Presto
+ * @param sdcard The slot, from dev_presto_sdcard_init(), or `NULL`.
+ */
+void dev_presto_sdcard_deinit(hw_block_t *sdcard);
 
 /**
  * @brief Register the touchscreen as a HID touch source.
