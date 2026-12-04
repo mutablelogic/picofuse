@@ -71,13 +71,14 @@ bool dev_tca9555_configure(dev_tca9555_t *tca9555, uint16_t inputs,
   if (tca9555 == NULL || !hw_deviceio_lock(tca9555->device)) {
     return false;
   }
-  // The levels first, so a pin which becomes an output starts at its own
-  bool ok = _dev_tca9555_write16(tca9555, TCA9555_REG_OUTPUT, outputs) &&
-            _dev_tca9555_write16(tca9555, TCA9555_REG_POLARITY, invert) &&
-            _dev_tca9555_write16(tca9555, TCA9555_REG_CONFIG, inputs);
+  // The levels first, so a pin which becomes an output starts at its own, and
+  // they're kept once they're written, whether or not the rest is
+  bool ok = _dev_tca9555_write16(tca9555, TCA9555_REG_OUTPUT, outputs);
   if (ok) {
     tca9555->outputs = outputs;
   }
+  ok = ok && _dev_tca9555_write16(tca9555, TCA9555_REG_POLARITY, invert) &&
+       _dev_tca9555_write16(tca9555, TCA9555_REG_CONFIG, inputs);
   hw_deviceio_unlock(tca9555->device);
   return ok;
 }
