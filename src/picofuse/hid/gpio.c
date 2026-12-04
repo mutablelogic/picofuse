@@ -176,7 +176,7 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   uint32_t id =
       ((uint32_t)hw_gpio_bank(gpio) << 16) | (uint32_t)hw_gpio_pin(gpio);
   hid_device_t *device = hid_register(instance, _hid_gpio_name, id,
-                                      hid_type_gpio, hid_class_unknown, 0,
+                                      hid_type_gpio, config->hid_class, 0,
                                       userdata, _hid_gpio_device_callbacks);
   if (device == NULL) {
     hw_gpio_deinit(gpio);

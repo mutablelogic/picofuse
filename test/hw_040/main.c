@@ -193,6 +193,17 @@ static void _test_hid(void) {
   hid_device_t *button = hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL);
   test_assert(button != NULL);
 
+  // Its class is unknown, unless its config says what it is
+  hid_class_t hid_class = hid_class_joystick;
+  test_assert(hid_device_info(button, NULL, NULL, NULL, &hid_class) &&
+              hid_class == hid_class_unknown);
+  test_assert(hid_deregister(hid, button));
+  config.hid_class = hid_class_joystick;
+  button = hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL);
+  test_assert(button != NULL);
+  test_assert(hid_device_info(button, NULL, NULL, NULL, &hid_class) &&
+              hid_class == hid_class_joystick);
+
   _flip(PIN_A, true);
   _flip(PIN_A, false);
   hid_state_t states[2];

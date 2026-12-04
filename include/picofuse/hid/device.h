@@ -82,6 +82,25 @@ typedef struct {
 } hid_device_callbacks_t;
 
 /**
+ * @brief Coarse semantic classification of a HID device.
+ * @ingroup HID
+ *
+ * Unlike hid_type_t (which identifies the backend mechanism, e.g. gpio vs
+ * evdev vs timer), this describes what kind of thing the device is to an
+ * application. For evdev devices this is determined heuristically from the
+ * event/key/axis capability bits the kernel reports for the device node;
+ * see hid_evdev_list().
+ */
+typedef enum {
+  hid_class_unknown = 0,
+  hid_class_keyboard = 1,
+  hid_class_mouse = 2,
+  hid_class_joystick = 3,
+  hid_class_touchscreen = 4,
+  hid_class_sensor = 5,
+} hid_class_t;
+
+/**
  * @brief A GPIO input's `debounce_ms` for every edge, however close together
  * (see hid_gpio_config_t).
  * @ingroup HID
@@ -109,26 +128,10 @@ typedef struct {
                                ///< or for Caps Lock, Num Lock and Scroll Lock
   uint16_t repeat_delay_ms;    ///< How long it's held before it first repeats:
                                ///< 0 for 500ms
+  hid_class_t hid_class;       ///< What it is, as hid_device_info() reports,
+                               ///< such as hid_class_joystick for a game's
+                               ///< buttons: 0 for hid_class_unknown
 } hid_gpio_config_t;
-
-/**
- * @brief Coarse semantic classification of a HID device.
- * @ingroup HID
- *
- * Unlike hid_type_t (which identifies the backend mechanism, e.g. gpio vs
- * evdev vs timer), this describes what kind of thing the device is to an
- * application. For evdev devices this is determined heuristically from the
- * event/key/axis capability bits the kernel reports for the device node;
- * see hid_evdev_list().
- */
-typedef enum {
-  hid_class_unknown = 0,
-  hid_class_keyboard = 1,
-  hid_class_mouse = 2,
-  hid_class_joystick = 3,
-  hid_class_touchscreen = 4,
-  hid_class_sensor = 5,
-} hid_class_t;
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
