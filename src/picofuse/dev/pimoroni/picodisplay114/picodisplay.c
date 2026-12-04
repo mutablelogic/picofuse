@@ -23,7 +23,7 @@
 // TYPES
 
 struct dev_picodisplay_t {
-  hw_gpio_t *sck, *mosi, *miso, *cs, *dc, *te;
+  hw_gpio_t *sck, *mosi, *cs, *dc, *te;
   hw_deviceio_t *spi;
   dev_st7789_t *st7789;
   pix_display_t *display;
@@ -35,9 +35,9 @@ struct dev_picodisplay_t {
   hw_led_t *led;
 };
 
-// The 1.14", which has no MISO, so GP4 and GP5 are left for the board's I2C
+// The 1.14"
 static const _dev_picodisplay_model_t _picodisplay_114 = {
-    .width = 135, .height = 240, .miso = _DEV_PICODISPLAY_NO_MISO, .led = {6, 7, 8}};
+    .width = 135, .height = 240, .led = {6, 7, 8}};
 
 // The one pack, of either size, which a board can only have one of, and
 // whether it's in use
@@ -75,7 +75,7 @@ static void _picodisplay_free(dev_picodisplay_t *pack) {
   pix_display_deinit(pack->display);
   dev_st7789_deinit(pack->st7789);
   hw_deviceio_deinit(pack->spi);
-  hw_gpio_t *pins[] = {pack->te, pack->dc, pack->cs, pack->miso, pack->mosi, pack->sck};
+  hw_gpio_t *pins[] = {pack->te, pack->dc, pack->cs, pack->mosi, pack->sck};
   for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
     hw_gpio_deinit(pins[i]);
   }
@@ -117,20 +117,16 @@ dev_picodisplay_t *_dev_picodisplay_init(const _dev_picodisplay_model_t *model,
   if (ok) {
     pack->sck = hw_gpio_init(0, PICODISPLAY_SCK, hw_gpio_spi);
     pack->mosi = hw_gpio_init(0, PICODISPLAY_MOSI, hw_gpio_spi);
-    if (model->miso != _DEV_PICODISPLAY_NO_MISO) {
-      pack->miso = hw_gpio_init(0, model->miso, hw_gpio_spi);
-    }
     pack->cs = hw_gpio_init(0, PICODISPLAY_CS, hw_gpio_none);
     pack->dc = hw_gpio_init(0, PICODISPLAY_DC, hw_gpio_none);
     pack->te = hw_gpio_init(0, PICODISPLAY_TE, hw_gpio_input);
     ok = pack->sck != NULL && pack->mosi != NULL && pack->cs != NULL && pack->dc != NULL &&
-         pack->te != NULL &&
-         (pack->miso != NULL || model->miso == _DEV_PICODISPLAY_NO_MISO);
+         pack->te != NULL;
   }
   if (ok) {
     hw_spi_config_t spi_config = {
         .cs_active_low = true, .mode = hw_spi_mode_0, .bits_per_word = 8};
-    pack->spi = hw_spi_init(PICODISPLAY_SPI, pack->sck, pack->mosi, pack->miso, NULL,
+    pack->spi = hw_spi_init(PICODISPLAY_SPI, pack->sck, pack->mosi, NULL, NULL,
                             PICODISPLAY_SPI_HZ, &spi_config);
     ok = pack->spi != NULL;
   }
