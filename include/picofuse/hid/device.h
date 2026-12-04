@@ -104,6 +104,10 @@ typedef struct {
                         ///< button's contacts bounce: 0 for 20ms, or
                         ///< @ref HID_GPIO_DEBOUNCE_NONE for every edge, as for
                         ///< a signal from a chip
+  uint16_t repeat_interval_ms; ///< While it's held, it's pressed again, with
+                               ///< `hid_state_repeat`, this often, or never if 0
+  uint16_t repeat_delay_ms;    ///< How long it's held before it first repeats:
+                               ///< 0 for 500ms
 } hid_gpio_config_t;
 
 /**
@@ -189,12 +193,15 @@ hid_device_t *hid_register(hid_t *instance, const char *name, uint32_t id,
  * @param instance HID instance that owns the GPIO registration.
  * @param pin GPIO pin index, in the config's bank.
  * @param keycode HID keycode reported for this input.
- * @param config Its bank, pull, inversion and debounce, or `NULL` for the
- * defaults.
+ * @param config Its bank, pull, inversion, debounce and repeat, or `NULL` for
+ * the defaults.
  * @param userdata Opaque user data retrievable via hid_device_userdata(). To
  * reach the backing hw_gpio_t* handle instead, use hid_device_handle().
  * @return Registered HID device descriptor, or NULL on failure, including a
  * mode other than an input's.
+ *
+ * Once an edge's bouncing is over, the pin is read again, so a press or release
+ * whose edge was ignored as bounce is still reported, by hid_poll().
  */
 hid_device_t *hid_register_gpio(hid_t *instance, uint8_t pin, uint16_t keycode,
                                 const hid_gpio_config_t *config, void *userdata);

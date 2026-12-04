@@ -37,6 +37,15 @@ struct hid_device_t {
   // Edges closer than this to the last are ignored, or none are if 0 - see
   // hid_gpio_config_t
   uint16_t gpio_debounce_ms;
+  // A held button repeats every gpio_repeat_interval_ms, or never if 0, from
+  // gpio_repeat_delay_ms after it's pressed
+  uint16_t gpio_repeat_delay_ms;
+  uint16_t gpio_repeat_interval_ms;
+  // An edge was seen, so the pin's read once its bouncing's over, in case the
+  // last edge was one which was ignored - see gpio.c's _hid_gpio_device_read()
+  bool gpio_settling;
+  uint64_t gpio_edge_ms;   // when the last edge was accepted
+  uint64_t gpio_repeat_ms; // when a held button next repeats
 
   // The caller's own opaque pointer, from whichever hid_register*()
   // function's `userdata` parameter created this device - always this and
