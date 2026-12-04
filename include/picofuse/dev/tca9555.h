@@ -2,7 +2,7 @@
  * @file tca9555.h
  * @brief TI TCA9555 (and NXP PCA9555) 16-bit I2C GPIO expander.
  * @defgroup TCA9555 TCA9555
- * @ingroup Device
+ * @ingroup DeviceGPIO
  *
  * Sixteen pins, as two ports of eight, each an input or an output. Bit n of
  * a 16-bit value is port 0's pin n for n < 8, and port 1's pin n - 8 after.

@@ -21,7 +21,14 @@
 /**
  * @defgroup Sensor Sensor
  * @ingroup Device
- * @brief Environmental and other sensor drivers (BME680).
+ * @brief Environmental, light and motion sensor drivers (BME280, BME680,
+ * LSM6DS3 and LTR559).
+ */
+
+/**
+ * @defgroup DeviceGPIO GPIO
+ * @ingroup Device
+ * @brief GPIO expander drivers (TCA9555), and boards with them.
  */
 
 /**
@@ -38,6 +45,7 @@
 #include "dev/ft6236.h"
 #include "dev/ili9341.h"
 #include "dev/it8951.h"
+#include "dev/lsm6ds3.h"
 #include "dev/ltr559.h"
 #include "dev/pimoroni/inkypack.h"
 #include "dev/pimoroni/picodisplay.h"
