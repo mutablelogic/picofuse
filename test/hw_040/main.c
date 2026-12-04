@@ -13,7 +13,8 @@
 // for its own edges, with its own userdata; one which is stopped isn't; one
 // set while the pin's an output is called once it's an input again; a HID
 // button's presses and releases arrive as its key, those close together only
-// once it's not debounced; and one set on the second core, and stopped on the
+// once it's not debounced, or once the pin's read again by hid_poll(), and a
+// held one's repeats; and one set on the second core, and stopped on the
 // first, no longer interrupts the second. Elsewhere, setting and stopping one
 // on a pin, if there's GPIO.
 
@@ -65,6 +66,42 @@ static int _keys(sys_event_queue_t *queue, hid_t *hid, hid_state_t states[2]) {
     }
   }
   return n;
+}
+
+// Polls HID for a while, as a run loop does, counting a HID button's key events:
+// presses, repeats and releases, and whether a release was the last. There's
+// one button at a time, so its key isn't checked.
+typedef struct {
+  int pressed, repeated, released;
+  bool released_last;
+} _counts_t;
+
+static _counts_t _poll_ms(sys_event_queue_t *queue, hid_t *hid, uint32_t ms) {
+  _counts_t counts = {0};
+  uint64_t until = sys_timestamp_ms() + ms;
+  do {
+    hid_poll(hid);
+    sys_event_t event;
+    while ((event = sys_event_queue_try_pop(queue)) != NULL) {
+      if (hid_event_owned(hid, event)) {
+        hid_event_t *e = (hid_event_t *)event;
+        if (e->type == hid_event_type_keycode) {
+          hid_state_t state = e->data.keycode.state;
+          if ((state & hid_state_repeat) != 0) {
+            counts.repeated++;
+          } else if ((state & hid_state_on) != 0) {
+            counts.pressed++;
+          } else {
+            counts.released++;
+          }
+          counts.released_last = (state & hid_state_on) == 0;
+        }
+        hid_event_free(e);
+      }
+    }
+    sys_sleep_ms(5);
+  } while (sys_timestamp_ms() < until);
+  return counts;
 }
 
 static void _test_edges(void) {
@@ -163,12 +200,64 @@ static void _test_hid(void) {
   test_assert((states[0] & hid_state_on) != 0);
   test_assert((states[1] & hid_state_on) == 0);
 
-  // Pressed and released quickly, which is only a press while it's debounced, and
-  // both when it isn't
+  // Pressed and released quickly: the release is an edge ignored as bounce, so
+  // it's only a press, until HID's polled once the bouncing's over, when the pin's
+  // read, and it's released too
   _flip_ms(PIN_A, true, QUICK_MS);
   _flip(PIN_A, false);
   test_assert(_keys(queue, hid, states) == 1 && (states[0] & hid_state_on) != 0);
+  _counts_t counts = _poll_ms(queue, hid, SETTLE_MS);
+  test_assert(counts.pressed == 0 && counts.released == 1 && counts.repeated == 0);
+
+  // Without a repeat interval, a held button doesn't repeat
+  _flip_ms(PIN_A, true, 0);
+  counts = _poll_ms(queue, hid, 700);
+  test_assert(counts.pressed == 1 && counts.repeated == 0 && counts.released == 0);
+  _flip_ms(PIN_A, false, 0);
+  counts = _poll_ms(queue, hid, SETTLE_MS);
+  test_assert(counts.released == 1 && counts.repeated == 0);
   test_assert(hid_deregister(hid, button));
+
+  // With one, held for 400ms, it repeats from 200ms every 50ms, about 4 times
+  config.repeat_interval_ms = 50;
+  config.repeat_delay_ms = 200;
+  button = hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL);
+  test_assert(button != NULL);
+  _flip_ms(PIN_A, true, 0);
+  counts = _poll_ms(queue, hid, 400);
+  test_assert(counts.pressed == 1 && counts.repeated >= 3 && counts.repeated <= 5);
+  _flip_ms(PIN_A, false, 0);
+  counts = _poll_ms(queue, hid, 200);
+  test_assert(counts.released == 1 && counts.repeated == 0 && counts.released_last);
+
+  // Its delay's 500ms without one: none by 400ms
+  config.repeat_delay_ms = 0;
+  test_assert(hid_deregister(hid, button));
+  button = hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL);
+  test_assert(button != NULL);
+  _flip_ms(PIN_A, true, 0);
+  counts = _poll_ms(queue, hid, 400);
+  test_assert(counts.pressed == 1 && counts.repeated == 0);
+  counts = _poll_ms(queue, hid, 300);
+  test_assert(counts.repeated >= 2);
+  _flip_ms(PIN_A, false, 0);
+  counts = _poll_ms(queue, hid, SETTLE_MS);
+  test_assert(counts.released == 1 && counts.released_last);
+  test_assert(hid_deregister(hid, button));
+
+  // Caps Lock toggles once a press, so it doesn't repeat, even with an interval
+  button = hid_register_gpio(hid, PIN_A, KEYCODE_CAPSLOCK, &config, NULL);
+  test_assert(button != NULL);
+  _flip_ms(PIN_A, true, 0);
+  counts = _poll_ms(queue, hid, 700);
+  test_assert(counts.pressed == 1 && counts.repeated == 0);
+  _flip_ms(PIN_A, false, 0);
+  counts = _poll_ms(queue, hid, SETTLE_MS);
+  test_assert(counts.released == 1);
+  config.repeat_interval_ms = 0;
+  test_assert(hid_deregister(hid, button));
+
+  // Both edges of a quick press, when it isn't debounced
   config.debounce_ms = HID_GPIO_DEBOUNCE_NONE;
   test_assert(hid_register_gpio(hid, PIN_A, KEYCODE_A, &config, NULL) != NULL);
   _flip_ms(PIN_A, true, QUICK_MS);

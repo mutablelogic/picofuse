@@ -115,7 +115,7 @@ bool dev_inkypack_register_hid(dev_inkypack_t *inky, hid_t *instance, void *user
       {DEV_INKYPACK_BUTTON_C, KEYCODE_C},
   };
   hid_device_t *devices[3] = {NULL};
-  hid_gpio_config_t config = {.mode = hw_gpio_pullup, .invert = true};
+  hid_gpio_config_t config = {.mode = hw_gpio_pullup, .invert = true, .repeat_interval_ms = 100};
   for (size_t i = 0; i < 3; i++) {
     // Pressed low, so a falling edge is a press
     devices[i] = hid_register_gpio(instance, buttons[i].pin, buttons[i].keycode, &config,
