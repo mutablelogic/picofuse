@@ -138,8 +138,9 @@ test_main_sys(0) {
   writer = sys_file_open(path, sys_iostream_event_write | sys_iostream_event_truncate);
   test_assert(writer != NULL);
   sys_iostream_close(writer);
-  struct stat st;
-  test_assert(stat(path, &st) == 0 && st.st_size == 0);
+  reader = sys_file_open(path, sys_iostream_event_read);
+  test_assert(reader != NULL && sys_iostream_read(reader, buf, sizeof(buf)) == 0);
+  sys_iostream_close(reader);
   unlink(path);
 #endif
 }
