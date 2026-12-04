@@ -290,7 +290,10 @@ static void _dev_st7701_setup(_dev_st7701_t *st, uint16_t rotation) {
               "\x00\x11\x18\x0e\x11\x06\x07\x08\x07\x22\x04\x12\x0f\xaa\x31\x18");
   _ST7701_CMD(st, ST7701_NVGAMCTRL,
               "\x00\x11\x19\x0e\x12\x07\x08\x08\x08\x22\x04\x11\x11\xa9\x32\x18");
-  _ST7701_CMD(st, ST7701_RGBCTRL, "\x80\x2e\x0e"); // HV mode, back porches
+  // HV mode, data sampled on the dot clock's falling edge, half a dot clock from
+  // where it changes: on the rising edge, at 480, pixels which changed many bits
+  // were sometimes caught mid-change, as bright lines in gradients. Back porches.
+  _ST7701_CMD(st, ST7701_RGBCTRL, "\x82\x2e\x0e");
 
   _dev_st7701_bank(st, 1);
   _ST7701_CMD(st, ST7701_VHRS, "\x60");    // 4.7375 V
