@@ -52,6 +52,8 @@ picofuse_library(
         ft6236/hid.c
         ili9341/ili9341.c
         it8951/it8951.c
+        lsm6ds3/hid.c
+        lsm6ds3/lsm6ds3.c
         ltr559/hid.c
         ltr559/ltr559.c
         dbi/dbi.c

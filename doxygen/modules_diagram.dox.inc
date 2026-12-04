@@ -53,6 +53,7 @@ digraph modules {
   Display     [label="Display",                  URL="\ref Display"];
   BME280      [label="BME280",                   URL="\ref BME280"];
   BME680      [label="BME680",                   URL="\ref BME680"];
+  LSM6DS3     [label="LSM6DS3",                  URL="\ref LSM6DS3"];
   LTR559      [label="LTR559",                   URL="\ref LTR559"];
   TCA9555     [label="TCA9555",                  URL="\ref TCA9555"];
   QwSTPad     [label="Qw/ST Pad",                URL="\ref QwSTPad"];
@@ -135,6 +136,7 @@ digraph modules {
   FT6236 -> Presto;
   Sensor -> BME280;
   Sensor -> BME680;
+  Sensor -> LSM6DS3;
   Sensor -> LTR559;
   Device -> TCA9555;
   TCA9555 -> QwSTPad;

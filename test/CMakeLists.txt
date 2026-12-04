@@ -1310,6 +1310,15 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_lsm6ds3_* against a still LSM6DS3TR-C on the default I2C bus, at either
+# address - passes having done nothing without one, see dev_lsm6ds3/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_lsm6ds3
+		dev_lsm6ds3/main.c
+		LIBRARIES picofuse-hw picofuse-hid picofuse-dev
+	)
+endif()
+
 # dev_ltr559_* against an LTR559 on the default I2C bus - passes having done
 # nothing without one, see dev_ltr559/main.c
 if(DEFINED PICO_BOARD)
