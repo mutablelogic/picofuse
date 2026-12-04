@@ -1301,6 +1301,15 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_bme280_* against a BME280 or BMP280 on the default I2C bus, at either
+# address - passes having done nothing without one, see dev_bme280/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_bme280
+		dev_bme280/main.c
+		LIBRARIES picofuse-hw picofuse-hid picofuse-dev
+	)
+endif()
+
 # dev_bme680_* against a real sensor, detected over I2C (both addresses)
 # or SPI - see the detection order/reasoning in dev_bme680/main.c.
 if(DEFINED PICO_BOARD)

@@ -32,6 +32,7 @@
  */
 
 #pragma once
+#include "dev/bme280.h"
 #include "dev/bme680.h"
 #include "dev/drm.h"
 #include "dev/ft6236.h"

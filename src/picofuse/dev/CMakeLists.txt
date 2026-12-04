@@ -44,6 +44,8 @@ picofuse_library(
     NAME picofuse-dev
     ${_presto_sdk}
     SOURCES
+        bme280/bme280.c
+        bme280/hid.c
         bme680/bme680.c
         bme680/hid.c
         ft6236/ft6236.c

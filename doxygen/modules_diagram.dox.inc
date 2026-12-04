@@ -51,6 +51,7 @@ digraph modules {
   Touch       [label="Touch",                    URL="\ref Touch"];
   Sensor      [label="Sensor",                   URL="\ref Sensor"];
   Display     [label="Display",                  URL="\ref Display"];
+  BME280      [label="BME280",                   URL="\ref BME280"];
   BME680      [label="BME680",                   URL="\ref BME680"];
   TCA9555     [label="TCA9555",                  URL="\ref TCA9555"];
   QwSTPad     [label="Qw/ST Pad",                URL="\ref QwSTPad"];
@@ -131,6 +132,7 @@ digraph modules {
   Touch -> FT6236;
   Touch -> STMPE610;
   FT6236 -> Presto;
+  Sensor -> BME280;
   Sensor -> BME680;
   Device -> TCA9555;
   TCA9555 -> QwSTPad;

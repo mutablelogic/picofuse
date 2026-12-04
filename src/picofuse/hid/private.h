@@ -118,3 +118,30 @@ bool _hid_event_push(hid_event_t *event);
 hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
                                  uint16_t keycode, bool invert,
                                  const hid_gpio_config_t *config, void *userdata);
+
+// Defined in sampler.c. A sensor which HID samples on an interval: start()
+// starts a measurement, which takes the duration it's registered with, or is
+// NULL for a sensor which is always measuring, and fetch() queues a sample's
+// events (with hid_event_queue_metric_float() and the like) once it's done.
+// A poll never waits for the sensor: a measurement is started on one poll and
+// fetched on a later one, and each poll sets when the next is.
+typedef enum {
+  _hid_sample_pending, // not done yet
+  _hid_sample_failed,  // or nothing was queued
+  _hid_sample_queued,  // an event at least was queued
+} _hid_sample_t;
+
+typedef struct {
+  bool (*start)(void *handle);
+  _hid_sample_t (*fetch)(void *handle, hid_device_t *device);
+} _hid_sampler_t;
+
+// Defined in sampler.c. Registers a sensor, of class hid_class_sensor, whose
+// handle is hid_device_handle()'s. interval_ms is between the starts of
+// samples, 0 for HID_SAMPLER_INTERVAL_MS, and at least duration_ms and a
+// margin.
+#define HID_SAMPLER_INTERVAL_MS 5000u
+#define HID_SAMPLER_MARGIN_MS 50u
+hid_device_t *_hid_register_sampler(hid_t *instance, const char *name, void *handle,
+                                    const _hid_sampler_t *sampler, uint32_t interval_ms,
+                                    uint32_t duration_ms, void *userdata);

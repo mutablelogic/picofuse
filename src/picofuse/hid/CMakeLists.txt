@@ -15,6 +15,7 @@ picofuse_library(
         hid.c
         iostream.c
         keycode.c
+        sampler.c
         signal.c
         timer.c
         userbutton.c
