@@ -69,7 +69,8 @@ static int _keys(sys_event_queue_t *queue, hid_t *hid, hid_state_t states[2]) {
 }
 
 // Polls HID for a while, as a run loop does, counting a HID button's key events:
-// presses, repeats and releases, and whether a release was the last
+// presses, repeats and releases, and whether a release was the last. There's
+// one button at a time, so its key isn't checked.
 typedef struct {
   int pressed, repeated, released;
   bool released_last;
@@ -84,7 +85,7 @@ static _counts_t _poll_ms(sys_event_queue_t *queue, hid_t *hid, uint32_t ms) {
     while ((event = sys_event_queue_try_pop(queue)) != NULL) {
       if (hid_event_owned(hid, event)) {
         hid_event_t *e = (hid_event_t *)event;
-        if (e->type == hid_event_type_keycode && e->data.keycode.keycode == KEYCODE_A) {
+        if (e->type == hid_event_type_keycode) {
           hid_state_t state = e->data.keycode.state;
           if ((state & hid_state_repeat) != 0) {
             counts.repeated++;
@@ -242,6 +243,17 @@ static void _test_hid(void) {
   _flip_ms(PIN_A, false, 0);
   counts = _poll_ms(queue, hid, SETTLE_MS);
   test_assert(counts.released == 1 && counts.released_last);
+  test_assert(hid_deregister(hid, button));
+
+  // Caps Lock toggles once a press, so it doesn't repeat, even with an interval
+  button = hid_register_gpio(hid, PIN_A, KEYCODE_CAPSLOCK, &config, NULL);
+  test_assert(button != NULL);
+  _flip_ms(PIN_A, true, 0);
+  counts = _poll_ms(queue, hid, 700);
+  test_assert(counts.pressed == 1 && counts.repeated == 0);
+  _flip_ms(PIN_A, false, 0);
+  counts = _poll_ms(queue, hid, SETTLE_MS);
+  test_assert(counts.released == 1);
   config.repeat_interval_ms = 0;
   test_assert(hid_deregister(hid, button));
 

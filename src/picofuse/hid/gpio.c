@@ -131,6 +131,12 @@ static bool _hid_gpio_device_read(hid_device_t *device, void *userdata) {
     if (pressed != was) {
       queued = hid_event_queue_keycode(device, pressed ? hid_state_on : hid_state_off,
                                        keycode);
+      if (!queued) {
+        // The event pool's full, so it's read again on the next poll
+        _HID_LOCK();
+        device->gpio_settling = true;
+        _HID_UNLOCK();
+      }
     }
   }
 
@@ -189,7 +195,11 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   device->gpio_debounce_ms = config->debounce_ms == 0                      ? HID_GPIO_DEBOUNCE_MS
                              : config->debounce_ms == HID_GPIO_DEBOUNCE_NONE ? 0
                                                                            : config->debounce_ms;
-  device->gpio_repeat_interval_ms = config->repeat_interval_ms;
+  // A lock key toggles once a press, so it doesn't repeat, as a keyboard's
+  // doesn't
+  bool lock = keycode == KEYCODE_CAPSLOCK || keycode == KEYCODE_NUMLOCK ||
+              keycode == KEYCODE_SCROLLLOCK;
+  device->gpio_repeat_interval_ms = lock ? 0 : config->repeat_interval_ms;
   device->gpio_repeat_delay_ms =
       config->repeat_delay_ms == 0 ? HID_GPIO_REPEAT_DELAY_MS : config->repeat_delay_ms;
   memcpy(device->context, &gpio, sizeof(gpio));

@@ -105,7 +105,8 @@ typedef struct {
                         ///< @ref HID_GPIO_DEBOUNCE_NONE for every edge, as for
                         ///< a signal from a chip
   uint16_t repeat_interval_ms; ///< While it's held, it's pressed again, with
-                               ///< `hid_state_repeat`, this often, or never if 0
+                               ///< `hid_state_repeat`, this often, or never if 0,
+                               ///< or for Caps Lock, Num Lock and Scroll Lock
   uint16_t repeat_delay_ms;    ///< How long it's held before it first repeats:
                                ///< 0 for 500ms
 } hid_gpio_config_t;
