@@ -14,7 +14,7 @@
  *
  * | Pin | 1.14" | 2.8" |
  * |---|---|---|
- * | GP4, GP5 | GP4 SPI0 MISO, which the pack doesn't use | The QW/ST connector's I2C SDA and SCL, left free |
+ * | GP4, GP5 | Free, for the board's I2C, such as a QW/ST connector | The QW/ST connector's I2C SDA and SCL, left free |
  * | GP6, GP7, GP8 | The RGB LED's red, green and blue, lit low | Free |
  * | GP12, GP13, GP14, GP15 | Buttons A, B, X and Y, pressed low | The same |
  * | GP16 | `/DC` | The same |
@@ -146,7 +146,8 @@ hw_led_t *dev_picodisplay_led(dev_picodisplay_t *pack);
  * A press reports @ref KEYCODE_A, @ref KEYCODE_B, @ref KEYCODE_X or @ref
  * KEYCODE_Y with `hid_state_on`, and a release the same with `hid_state_off`.
  * A button held for half a second is pressed again every 100ms, with
- * `hid_state_repeat` too. Each is its own HID device, as hid_register_gpio() registers pulled up and
+ * `hid_state_repeat` too. Each is its own HID device, of class
+ * hid_class_joystick, as hid_register_gpio() registers pulled up and
  * inverted, named "gpio-input", whose id is its pin.
  */
 bool dev_picodisplay_register_hid(dev_picodisplay_t *pack, hid_t *instance, void *userdata);

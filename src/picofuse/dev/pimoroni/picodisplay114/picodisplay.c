@@ -35,9 +35,9 @@ struct dev_picodisplay_t {
   hw_led_t *led;
 };
 
-// The 1.14": GP4 is MISO, which it doesn't use, as an SPI needed one
+// The 1.14", which has no MISO, so GP4 and GP5 are left for the board's I2C
 static const _dev_picodisplay_model_t _picodisplay_114 = {
-    .width = 135, .height = 240, .miso = 4, .led = {6, 7, 8}};
+    .width = 135, .height = 240, .miso = _DEV_PICODISPLAY_NO_MISO, .led = {6, 7, 8}};
 
 // The one pack, of either size, which a board can only have one of, and
 // whether it's in use
@@ -190,7 +190,10 @@ bool dev_picodisplay_register_hid(dev_picodisplay_t *pack, hid_t *instance, void
       {DEV_PICODISPLAY_BUTTON_Y, KEYCODE_Y},
   };
   hid_device_t *devices[4] = {NULL};
-  hid_gpio_config_t config = {.mode = hw_gpio_pullup, .invert = true, .repeat_interval_ms = 100};
+  hid_gpio_config_t config = {.mode = hw_gpio_pullup,
+                               .invert = true,
+                               .repeat_interval_ms = 100,
+                               .hid_class = hid_class_joystick};
   for (size_t i = 0; i < 4; i++) {
     // Pressed low, so a falling edge is a press
     devices[i] = hid_register_gpio(instance, buttons[i].pin, buttons[i].keycode, &config,

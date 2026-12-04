@@ -118,8 +118,9 @@ dev_uc8151_t *dev_inkypack_uc8151(dev_inkypack_t *inky);
  * A press reports @ref KEYCODE_A, @ref KEYCODE_B or @ref KEYCODE_C with
  * `hid_state_on`, and a release the same with `hid_state_off`. A button held
  * for half a second is pressed again every 100ms, with `hid_state_repeat` too.
- * Each is its own HID device, as hid_register_gpio() registers pulled up and inverted, named
- * "gpio-input", whose id is its pin.
+ * Each is its own HID device, of class hid_class_joystick, as
+ * hid_register_gpio() registers pulled up and inverted, named "gpio-input",
+ * whose id is its pin.
  */
 bool dev_inkypack_register_hid(dev_inkypack_t *inky, hid_t *instance, void *userdata);
 
