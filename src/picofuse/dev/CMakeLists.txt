@@ -53,11 +53,13 @@ picofuse_library(
         dbi/dbi.c
         dbi/display.c
         st7789/st7789.c
+        tca9555/tca9555.c
         ssd1677/ssd1677.c
         uc8151/uc8151.c
         pimoroni/inkypack/inkypack.c
         pimoroni/picodisplay114/picodisplay.c
         pimoroni/picodisplay280/picodisplay28.c
+        pimoroni/qwstpad/qwstpad.c
         ${_presto_src}
         stmpe610/stmpe610.c
         stmpe610/hid.c
