@@ -35,6 +35,8 @@ digraph modules {
   ADC         [label="ADC",                      URL="\ref ADC"];
   PWM         [label="PWM",                      URL="\ref PWM"];
   LED         [label="LED",                      URL="\ref LED"];
+  Buzzer      [label="Buzzer",                   URL="\ref Buzzer"];
+  Infrared    [label="Infrared",                 URL="\ref Infrared"];
   WiFi        [label="WiFi",                     URL="\ref WiFi"];
   UART        [label="UART",                     URL="\ref UART"];
   DeviceIO    [label="Device I/O",               URL="\ref DeviceIO"];
@@ -118,6 +120,8 @@ digraph modules {
   Hardware -> ADC;
   Hardware -> PWM;
   Hardware -> LED;
+  Hardware -> Buzzer;
+  Hardware -> Infrared;
   Hardware -> WiFi;
   Hardware -> UART;
   Hardware -> DeviceIO;
