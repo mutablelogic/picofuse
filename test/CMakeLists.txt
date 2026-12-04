@@ -1310,6 +1310,16 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_tca9555_* and dev_qwstpad_* against a Qw/ST Pad on the default I2C bus,
+# at any of its addresses - passes having done nothing without one, see
+# dev_qwstpad/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_qwstpad
+		dev_qwstpad/main.c
+		LIBRARIES picofuse-hw picofuse-hid picofuse-dev
+	)
+endif()
+
 # dev_ft6236_* against Presto's own touch panel over I2C - no-ops cleanly
 # on any other board (its PRESTO_TOUCH_* pins won't be defined),
 # see dev_ft6236/main.c.
