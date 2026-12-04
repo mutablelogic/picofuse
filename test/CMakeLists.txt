@@ -1081,14 +1081,14 @@ if(PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
 	)
 endif()
 
-# fs_volume_init() on the SD card in a Pimoroni Presto's slot, read only - see
+# fs_volume_init() on the SD card in a Pimoroni Presto's slot, from
+# dev_presto_sdcard_init(), read only - see
 # fs_002/main.c
 if(PICO_BOARD STREQUAL "pimoroni_presto")
 	picofuse_test(fs_002
 		fs_002/main.c
-		LIBRARIES picofuse-fs picofuse-hw
+		LIBRARIES picofuse-dev picofuse-fs picofuse-hw
 	)
-	target_link_libraries(fs_002 PRIVATE hardware_spi_headers)
 endif()
 
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired

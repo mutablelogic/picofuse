@@ -31,12 +31,12 @@ if(PICOFUSE_DRM AND NOT DEFINED PICO_BOARD AND CMAKE_SYSTEM_NAME STREQUAL "Linux
     endif()
 endif()
 
-# The Presto's ST7701 - only on its own board, as it needs the RP2350B's pins
-# and the SDK's PIO and DMA
+# The Presto's ST7701 and SD card slot - only on its own board, as they need the
+# RP2350B's pins and the SDK's PIO and DMA
 set(_presto_src pimoroni/presto/stub.c)
 set(_presto_sdk)
 if(PICO_BOARD STREQUAL "pimoroni_presto")
-    set(_presto_src pimoroni/presto/presto.c st7701/st7701.c)
+    set(_presto_src pimoroni/presto/presto.c pimoroni/presto/sdcard.c st7701/st7701.c)
     set(_presto_sdk LIBRARIES picosdk HEADERS pico_stdlib_headers)
 endif()
 

@@ -3,6 +3,14 @@
 
 // The Presto everywhere but the pimoroni_presto board, where there's no Presto
 
+hw_block_t *dev_presto_sdcard_init(void) {
+  return NULL;
+}
+
+void dev_presto_sdcard_deinit(hw_block_t *sdcard) {
+  (void)sdcard;
+}
+
 dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
   (void)config;
   return NULL;

@@ -1,19 +1,21 @@
-#include <pico.h>
+#include <picofuse/dev/pimoroni/presto.h>
 #include <picofuse/fs.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
-#include "../presto_sd.h"
 
-// The SD card in a Pimoroni Presto's slot, mounted: its filesystem, label and
-// space. Read only, so a card's contents are safe. Without a card, or one
-// with a filesystem it doesn't know, it's skipped. Presto-only.
+// The SD card in a Pimoroni Presto's slot, from dev_presto_sdcard_init(),
+// which is started once at a time, and again once it's released, mounted: its
+// filesystem, label and space. Read only, so a card's contents are safe.
+// Without a card, or one with a filesystem it doesn't know, it's skipped.
+// Presto-only.
 
 test_main_hw(0) {
-  presto_sd_pins_t pins;
-  hw_deviceio_t *spi = presto_sd_spi(&pins);
-  test_assert(spi != NULL);
-  hw_block_t *card = hw_sdcard_init(spi);
+  hw_block_t *card = dev_presto_sdcard_init();
+  test_assert(card != NULL);
+  test_assert(dev_presto_sdcard_init() == NULL);
+  dev_presto_sdcard_deinit(card);
+  card = dev_presto_sdcard_init();
   test_assert(card != NULL);
 
   if (!(hw_sdcard_status(card) & hw_sdcard_ready)) {
@@ -38,6 +40,5 @@ test_main_hw(0) {
     }
   }
 
-  hw_block_deinit(card);
-  presto_sd_spi_deinit(spi, &pins);
+  dev_presto_sdcard_deinit(card);
 }
