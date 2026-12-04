@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include <picofuse/hid/event.h>
 #include <picofuse/hw.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -364,5 +365,36 @@ uint32_t dev_bme680_measurement_duration_ms(const dev_bme680_config_t *config);
  * @retval false Read failed.
  */
 bool dev_bme680_read(dev_bme680_t *bme680, dev_bme680_data_t *data);
+
+/**
+ * @brief Register a BME680 as a HID sensor, which samples it on an interval
+ * and publishes its readings as metric events.
+ * @ingroup BME680
+ * @param instance HID instance that owns the registration.
+ * @param bme680 BME680 handle, from dev_bme680_init().
+ * @param interval_ms Time between the starts of samples, in milliseconds.
+ * 0 is 5000 ms. It's at least a measurement's duration (see
+ * dev_bme680_measurement_duration_ms()) and a margin.
+ * @param userdata Opaque user data retrievable via hid_device_userdata() on
+ * the returned device. To reach @p bme680 itself instead, use
+ * hid_device_handle().
+ * @return Registered HID device descriptor, named `"bme680"`, of class
+ * hid_class_sensor, or `NULL` on failure.
+ *
+ * Each sample publishes hid_event_type_metric events: `"temp"` (`"C"`),
+ * `"pressure"` (`"Pa"`), `"humidity"` (`"%"`) and, when the gas heater is
+ * enabled and its reading is valid, `"gas"` (`"ohm"`). Every sample is
+ * published, changed or not.
+ *
+ * A poll never waits for the sensor: a measurement is started on one poll
+ * and read on a later one, once it's done, so HID polls the device about as
+ * often as a measurement takes. Don't call dev_bme680_read() on @p bme680
+ * while it's registered.
+ *
+ * hid_deregister() leaves @p bme680 initialized: release it with
+ * dev_bme680_deinit() afterwards.
+ */
+hid_device_t *dev_bme680_register_hid(hid_t *instance, dev_bme680_t *bme680,
+                                      uint32_t interval_ms, void *userdata);
 
 /** @} */

@@ -45,6 +45,7 @@ picofuse_library(
     ${_presto_sdk}
     SOURCES
         bme680/bme680.c
+        bme680/hid.c
         ft6236/ft6236.c
         ft6236/hid.c
         ili9341/ili9341.c

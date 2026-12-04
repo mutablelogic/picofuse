@@ -541,11 +541,10 @@ uint32_t dev_bme680_measurement_duration_ms(const dev_bme680_config_t *config) {
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-bool dev_bme680_read(dev_bme680_t *bme680, dev_bme680_data_t *data) {
-  if (bme680 == NULL || data == NULL) {
+bool _dev_bme680_start(dev_bme680_t *bme680) {
+  if (bme680 == NULL) {
     return false;
   }
-
   uint8_t ctrl_meas = 0u;
   ctrl_meas = BME680_SET_BITS(ctrl_meas, BME680_OST_MSK, BME680_OST_POS,
                               _dev_bme680_default_os(bme680->config.os_temp));
@@ -553,39 +552,25 @@ bool dev_bme680_read(dev_bme680_t *bme680, dev_bme680_data_t *data) {
                               _dev_bme680_default_os(bme680->config.os_press));
   ctrl_meas =
       BME680_SET_BITS_POS_0(ctrl_meas, BME680_MODE_MSK, BME680_FORCED_MODE);
+  return _dev_bme680_write_register(bme680, DEV_BME680_REG_CTRL_MEAS,
+                                    ctrl_meas);
+}
 
-  if (!_dev_bme680_write_register(bme680, DEV_BME680_REG_CTRL_MEAS,
-                                  ctrl_meas)) {
-    return false;
+uint32_t _dev_bme680_duration_ms(const dev_bme680_t *bme680) {
+  return _dev_bme680_measurement_duration_ms(&bme680->config);
+}
+
+int _dev_bme680_fetch(dev_bme680_t *bme680, dev_bme680_data_t *data) {
+  if (bme680 == NULL || data == NULL) {
+    return -1;
   }
-
-  // Poll until the configured measurement should be done, plus a fixed
-  // margin for scheduling jitter/ADC tolerance - rather than a fixed
-  // retry budget that's either wasteful for a fast (low-oversampling, no
-  // gas heater) profile or, worse, too short for a slow one (max
-  // oversampling on all three plus a long heater duration comfortably
-  // exceeds what a fixed budget tuned for the defaults would allow).
-  uint32_t max_wait_ms =
-      _dev_bme680_measurement_duration_ms(&bme680->config) +
-      BME680_MEAS_POLL_MARGIN_MS;
-
   uint8_t field[BME680_LEN_FIELD] = {0};
-  bool got_new_data = false;
-  for (uint32_t waited_ms = 0; waited_ms < max_wait_ms;
-       waited_ms += BME680_MEAS_POLL_MS) {
-    sys_sleep_ms(BME680_MEAS_POLL_MS);
-
-    if (!_dev_bme680_read_registers(bme680, DEV_BME680_REG_FIELD0, field,
-                                    sizeof(field))) {
-      return false;
-    }
-    if ((field[0] & BME680_FIELD_NEW_DATA_MSK) != 0u) {
-      got_new_data = true;
-      break;
-    }
+  if (!_dev_bme680_read_registers(bme680, DEV_BME680_REG_FIELD0, field,
+                                  sizeof(field))) {
+    return -1;
   }
-  if (!got_new_data) {
-    return false;
+  if ((field[0] & BME680_FIELD_NEW_DATA_MSK) == 0u) {
+    return 0;
   }
 
   uint32_t adc_pres = ((uint32_t)field[2] * 4096u) |
@@ -626,6 +611,29 @@ bool dev_bme680_read(dev_bme680_t *bme680, dev_bme680_data_t *data) {
   data->pressure_pa = (float)pressure_pa;
   data->humidity_pct = (float)humidity_x1000 / 1000.0f;
   data->gas_resistance_ohms = (float)gas_ohms;
+  return 1;
+}
 
-  return true;
+bool dev_bme680_read(dev_bme680_t *bme680, dev_bme680_data_t *data) {
+  if (bme680 == NULL || data == NULL || !_dev_bme680_start(bme680)) {
+    return false;
+  }
+
+  // Poll until the configured measurement should be done, plus a fixed
+  // margin for scheduling jitter/ADC tolerance - rather than a fixed
+  // retry budget that's either wasteful for a fast (low-oversampling, no
+  // gas heater) profile or, worse, too short for a slow one (max
+  // oversampling on all three plus a long heater duration comfortably
+  // exceeds what a fixed budget tuned for the defaults would allow).
+  uint32_t max_wait_ms =
+      _dev_bme680_duration_ms(bme680) + BME680_MEAS_POLL_MARGIN_MS;
+  for (uint32_t waited_ms = 0; waited_ms < max_wait_ms;
+       waited_ms += BME680_MEAS_POLL_MS) {
+    sys_sleep_ms(BME680_MEAS_POLL_MS);
+    int fetched = _dev_bme680_fetch(bme680, data);
+    if (fetched != 0) {
+      return fetched > 0;
+    }
+  }
+  return false;
 }
