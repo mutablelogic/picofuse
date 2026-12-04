@@ -5,11 +5,12 @@
 #include <pico.h> // the board's pins
 #endif
 
-// Buzzer: refused without a PWM, a handle or a frequency. On a Pimoroni
-// Presto, its piezo on GP43: a tone's a square wave at its frequency, which is
-// silenced, at zero, when its duration's up, or not at all without one, or by
+// Buzzer: refused without a PWM or a handle. On a Pimoroni Presto, its piezo
+// on GP43: a tone's a square wave at its frequency, which is silenced, at
+// zero, when its duration's up, or not at all without one, or by
 // hw_buzzer_stop(); a tone replaces one sounding, whose timer doesn't silence
-// it; and a scale, C to C, to hear.
+// it; a frequency out of range is refused, and silent, and the range's ends
+// are made; and a scale, C to C, to hear.
 
 #if defined(PRESTO_BUZZER_PIN)
 static void _check_tone(hw_pwm_t *pwm, uint32_t frequency_hz) {
@@ -56,10 +57,19 @@ static void _buzzer(void) {
   _check_tone(pwm, 659);
   test_assert(hw_buzzer_stop(buzzer));
 
-  // A frequency of 0 is refused, and silent
-  test_assert(hw_buzzer_tone(buzzer, 440, 0));
-  test_assert(!hw_buzzer_tone(buzzer, 0, 100));
-  test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
+  // A frequency out of range is refused, and silent; the range's ends are made
+  static const uint32_t refused[] = {0, HW_BUZZER_FREQUENCY_MIN - 1,
+                                     HW_BUZZER_FREQUENCY_MAX + 1, 1000000000u};
+  for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+    test_assert(hw_buzzer_tone(buzzer, 440, 0));
+    test_assert(!hw_buzzer_tone(buzzer, refused[i], 100));
+    test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
+  }
+  test_assert(hw_buzzer_tone(buzzer, HW_BUZZER_FREQUENCY_MIN, 0));
+  _check_tone(pwm, HW_BUZZER_FREQUENCY_MIN);
+  test_assert(hw_buzzer_tone(buzzer, HW_BUZZER_FREQUENCY_MAX, 0));
+  _check_tone(pwm, HW_BUZZER_FREQUENCY_MAX);
+  test_assert(hw_buzzer_stop(buzzer));
 
   // C major, each note 150 ms and a 50 ms gap
   static const uint32_t scale[] = {262, 294, 330, 349, 392, 440, 494, 523};

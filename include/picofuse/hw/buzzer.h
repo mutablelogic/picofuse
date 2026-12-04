@@ -21,6 +21,21 @@
 #include <stdint.h>
 
 ///////////////////////////////////////////////////////////////////////////////
+// CONSTANTS
+
+/**
+ * @brief The lowest frequency of a tone, in hertz.
+ * @ingroup Buzzer
+ */
+#define HW_BUZZER_FREQUENCY_MIN 20u
+
+/**
+ * @brief The highest frequency of a tone, in hertz.
+ * @ingroup Buzzer
+ */
+#define HW_BUZZER_FREQUENCY_MAX 20000u
+
+///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
 /**
@@ -66,12 +81,14 @@ void hw_buzzer_deinit(hw_buzzer_t *buzzer);
  * @brief Sound a tone, which replaces any that's sounding.
  * @ingroup Buzzer
  * @param buzzer Buzzer handle.
- * @param frequency_hz Its frequency, in hertz.
+ * @param frequency_hz Its frequency, in hertz, from @ref HW_BUZZER_FREQUENCY_MIN
+ * to @ref HW_BUZZER_FREQUENCY_MAX, which are heard, and which a Pico's PWM
+ * makes at any of its clocks.
  * @param duration_ms How long it sounds for, in milliseconds, or 0 until
  * hw_buzzer_stop(). It returns at once, and a timer silences it.
  * @retval true It's sounding.
- * @retval false The handle is `NULL`, the frequency is 0 or can't be made, or
- * there's no timer free, and it's silent.
+ * @retval false The handle is `NULL`, the frequency is out of range or can't
+ * be made, or there's no timer free, and it's silent.
  */
 bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duration_ms);
 

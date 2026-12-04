@@ -43,9 +43,14 @@ static void _hw_buzzer_cancel(hw_buzzer_t *buzzer) {
 }
 
 // The duration's up: silenced, unless another tone's taken over, and the timer's
-// released, which is safe within its own callback
+// released, which is safe within its own callback. There's no userdata once the
+// timer's being released, by a tone replacing it or a stop, which silence it
+// themselves.
 static void _hw_buzzer_timer_cb(sys_timer_t *timer) {
   hw_buzzer_t *buzzer = (hw_buzzer_t *)sys_timer_userdata(timer);
+  if (buzzer == NULL) {
+    return;
+  }
   _HW_BUZZER_LOCK();
   bool current = buzzer->timer == timer;
   if (current) {
@@ -94,7 +99,7 @@ bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duratio
     return false;
   }
   _hw_buzzer_cancel(buzzer);
-  if (frequency_hz == 0) {
+  if (frequency_hz < HW_BUZZER_FREQUENCY_MIN || frequency_hz > HW_BUZZER_FREQUENCY_MAX) {
     _hw_buzzer_silence(buzzer);
     return false;
   }
