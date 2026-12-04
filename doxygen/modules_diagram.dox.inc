@@ -57,6 +57,7 @@ digraph modules {
   LTR559      [label="LTR559",                   URL="\ref LTR559"];
   TCA9555     [label="TCA9555",                  URL="\ref TCA9555"];
   QwSTPad     [label="Qw/ST Pad",                URL="\ref QwSTPad"];
+  MultiSensor [label="Multi-Sensor Stick"];
   FT6236      [label="FT6236",                   URL="\ref FT6236"];
   STMPE610    [label="STMPE610",                 URL="\ref STMPE610"];
   ILI9341     [label="ILI9341",                  URL="\ref ILI9341"];
@@ -138,6 +139,9 @@ digraph modules {
   Sensor -> BME680;
   Sensor -> LSM6DS3;
   Sensor -> LTR559;
+  BME280 -> MultiSensor;
+  LSM6DS3 -> MultiSensor;
+  LTR559 -> MultiSensor;
   Device -> TCA9555;
   TCA9555 -> QwSTPad;
   Display -> ILI9341;
