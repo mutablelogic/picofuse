@@ -32,6 +32,7 @@ static hw_deviceio_t *_find(void) {
     dev_tca9555_t *tca9555 =
         hw_i2c_detect(device, _addresses[i]) ? dev_tca9555_init(device) : NULL;
     if (tca9555 != NULL) {
+      sys_printf("[dev_qwstpad] at 0x%02X\n", _addresses[i]);
       dev_tca9555_deinit(tca9555);
       return device;
     }
@@ -125,6 +126,7 @@ static void _test_pad(hw_deviceio_t *device) {
 test_main_hw(0) {
   hw_deviceio_t *device = _find();
   if (device == NULL) {
+    sys_printf("[dev_qwstpad] no Qw/ST Pad on the default I2C bus\n");
     return;
   }
   _test_tca9555(device);
