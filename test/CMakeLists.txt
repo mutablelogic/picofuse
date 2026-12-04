@@ -998,6 +998,13 @@ picofuse_test(pix_004
 	LIBRARIES picofuse-pix
 )
 
+# pix_jpeg_*: JPEGs from a stream, drawn into bitmaps at scales and origins,
+# and those which can't be refused - see pix_005/main.c
+picofuse_test(pix_005
+	pix_005/main.c
+	LIBRARIES picofuse-pix
+)
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)

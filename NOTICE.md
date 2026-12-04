@@ -8,7 +8,7 @@ Copyright the picofuse contributors
 This product is licensed under the Apache License, Version 2.0 (see
 [LICENSE](LICENSE)). It builds against, and for Pico targets statically
 links, third-party components pulled in via the `third_party/pico-sdk`
-and `third_party/littlefs` submodules, and FatFs, vendored in `third_party/fatfs`. Their licenses are reproduced in full alongside their source,
+and `third_party/littlefs` submodules, and FatFs and TJpgDec, vendored in `third_party/fatfs` and `third_party/tjpgd`. Their licenses are reproduced in full alongside their source,
 and summarized here:
 
 ## Raspberry Pi Pico SDK
@@ -68,6 +68,13 @@ and summarized here:
 - Copyright: Copyright (C) 2025, ChaN, all right reserved.
 - License: FatFs license, a 1-clause BSD-style license (see `third_party/fatfs/LICENSE.txt`)
 
+## TJpgDec
+
+- Path: `third_party/tjpgd`
+- Copyright: Copyright (C) 2021, ChaN, all right reserved.
+- License: TJpgDec license, a 1-clause BSD-style license, in the header of
+  `third_party/tjpgd/tjpgd.c`
+
 ## Pimoroni Presto ST7701 driver
 
 - Path: `src/picofuse/dev/st7701`, adapted from <https://github.com/pimoroni/presto>
@@ -101,4 +108,5 @@ Not all of the above are linked into every build:
 - cyw43-driver and lwIP: boards with a CYW43, such as `pico_w`, `pico2_w` and
   `pimoroni_presto`
 - the ST7701 driver: `pimoroni_presto`
+- TJpgDec: programs which decode JPEGs (`pix/jpeg.h`)
 - BTstack and LittleFS: not yet linked, vendored for planned use
