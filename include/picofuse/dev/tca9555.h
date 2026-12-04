@@ -46,8 +46,10 @@ typedef struct dev_tca9555_t dev_tca9555_t;
  * @ingroup TCA9555
  * @param device I2C device for the chip, such as from hw_i2c_init_default()
  * with its address. It isn't released by dev_tca9555_deinit().
- * @return A handle, or `NULL` if the chip doesn't answer, or there's no
- * memory. Its pins are as they were: after power-on, every one an input.
+ * @return A handle, or `NULL` if the chip doesn't answer, or isn't a TCA9555,
+ * or there's no memory. Its pins are as they were: after power-on, every one
+ * an input. It has no ID, so it's checked by writing its polarity registers,
+ * which are put back as they were.
  */
 dev_tca9555_t *dev_tca9555_init(hw_deviceio_t *device);
 

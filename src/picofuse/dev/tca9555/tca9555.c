@@ -52,10 +52,21 @@ dev_tca9555_t *dev_tca9555_init(hw_deviceio_t *device) {
   }
   tca9555->device = device;
 
-  // It has no ID, so it's there if its output registers can be read, which
-  // are kept, so setting some outputs leaves the others
-  if (!_dev_tca9555_read16(tca9555, TCA9555_REG_OUTPUT, &tca9555->outputs)) {
-    sys_debugf("dev", "tca9555_init: no answer");
+  // It has no ID, so it's one if its polarity registers keep what's written,
+  // which is their inverse and then what they were, as something else at its
+  // address, such as an LTR559 at 0x23, won't. Its output registers are kept,
+  // so setting some outputs leaves the others.
+  uint16_t polarity = 0, check = 0;
+  if (!_dev_tca9555_read16(tca9555, TCA9555_REG_POLARITY, &polarity) ||
+      !_dev_tca9555_write16(tca9555, TCA9555_REG_POLARITY,
+                            (uint16_t)~polarity) ||
+      !_dev_tca9555_read16(tca9555, TCA9555_REG_POLARITY, &check) ||
+      check != (uint16_t)~polarity ||
+      !_dev_tca9555_write16(tca9555, TCA9555_REG_POLARITY, polarity) ||
+      !_dev_tca9555_read16(tca9555, TCA9555_REG_POLARITY, &check) ||
+      check != polarity ||
+      !_dev_tca9555_read16(tca9555, TCA9555_REG_OUTPUT, &tca9555->outputs)) {
+    sys_debugf("dev", "tca9555_init: not a TCA9555");
     sys_free(tca9555);
     return NULL;
   }
