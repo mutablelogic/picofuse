@@ -1310,6 +1310,15 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# dev_ltr559_* against an LTR559 on the default I2C bus - passes having done
+# nothing without one, see dev_ltr559/main.c
+if(DEFINED PICO_BOARD)
+	picofuse_test(dev_ltr559
+		dev_ltr559/main.c
+		LIBRARIES picofuse-hw picofuse-hid picofuse-dev
+	)
+endif()
+
 # dev_bme680_* against a real sensor, detected over I2C (both addresses)
 # or SPI - see the detection order/reasoning in dev_bme680/main.c.
 if(DEFINED PICO_BOARD)

@@ -38,6 +38,7 @@
 #include "dev/ft6236.h"
 #include "dev/ili9341.h"
 #include "dev/it8951.h"
+#include "dev/ltr559.h"
 #include "dev/pimoroni/inkypack.h"
 #include "dev/pimoroni/picodisplay.h"
 #include "dev/pimoroni/presto.h"
