@@ -113,7 +113,7 @@ test_main_hw(0) {
   // Two samples' metrics, within three seconds, each polled without waiting
   // for the sensor
   int temps = 0, pressures = 0, humidities = 0;
-  uint64_t longest_poll_ms = 0;
+  uint64_t longest_poll_ms = 0, first_ms = 0, second_ms = 0;
   for (int i = 0; i < 300 && temps < 2; i++) {
     uint64_t before = sys_timestamp_ms();
     hid_poll(instance);
@@ -131,6 +131,11 @@ test_main_hw(0) {
       if (strcmp(metric, "temp") == 0) {
         test_assert(value >= -40.0f && value <= 85.0f);
         temps++;
+        if (temps == 1) {
+          first_ms = sys_timestamp_ms();
+        } else {
+          second_ms = sys_timestamp_ms();
+        }
       } else if (strcmp(metric, "pressure") == 0) {
         test_assert(value >= 30000.0f && value <= 110000.0f);
         pressures++;
@@ -145,10 +150,15 @@ test_main_hw(0) {
     }
     sys_sleep_ms(10);
   }
-  sys_printf("[dev_bme680] hid samples=%d longest poll=%llums\n", temps,
+  sys_printf("[dev_bme680] hid samples=%d apart=%llums longest poll=%llums\n",
+             temps, (unsigned long long)(second_ms - first_ms),
              (unsigned long long)longest_poll_ms);
   test_assert(temps == 2 && pressures == 2 && humidities == 2);
   test_assert(longest_poll_ms < 20);
+
+  // The interval asked for, within this loop's own 10ms between polls, not
+  // rounded up to a measurement's duration
+  test_assert(second_ms - first_ms >= 480 && second_ms - first_ms <= 530);
 
   test_assert(hid_deregister(instance, hid));
   hid_deinit(instance);

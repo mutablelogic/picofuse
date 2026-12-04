@@ -8,9 +8,6 @@
 // The interval between samples when the caller passes 0, as hid_register_adc()'s
 #define BME680_HID_DEFAULT_INTERVAL_MS 5000u
 
-// The shortest poll, while a measurement is waited for
-#define BME680_HID_MIN_POLL_MS 10u
-
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
@@ -29,12 +26,25 @@ _Static_assert(sizeof(_dev_bme680_hid_ctx_t) <= HID_DEVICE_CONTEXT_SIZE,
                "HID_DEVICE_CONTEXT_SIZE");
 
 ///////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// The next poll's at a deadline, which is a sample's start or its fetch, so
+// the interval isn't rounded up to a fixed poll's
+static void _dev_bme680_hid_next(hid_device_t *device, uint64_t now,
+                                 uint64_t deadline) {
+  uint64_t wait = deadline > now ? deadline - now : 1u;
+  _HID_LOCK();
+  device->polling_interval_ms = (uint32_t)wait;
+  _HID_UNLOCK();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
-// Polled about as often as a measurement takes: starts one when a sample's
-// due, and fetches it on a later poll once it's done, so a poll never waits
-// for the sensor. A measurement which isn't done in time is given up on, and
-// the next sample's started when it's due.
+// Starts a measurement when a sample's due, and fetches it on a later poll
+// once it's done, so a poll never waits for the sensor, and each poll sets
+// when the next is. A measurement which isn't done in time is given up on,
+// and the next sample's started when it's due.
 static bool _dev_bme680_hid_read(hid_device_t *device, void *userdata) {
   (void)userdata;
   _dev_bme680_hid_ctx_t *ctx = (_dev_bme680_hid_ctx_t *)device->context;
@@ -42,16 +52,16 @@ static bool _dev_bme680_hid_read(hid_device_t *device, void *userdata) {
 
   if (!ctx->measuring) {
     if (ctx->started_ms != 0 && now - ctx->started_ms < ctx->interval_ms) {
+      _dev_bme680_hid_next(device, now, ctx->started_ms + ctx->interval_ms);
       return false;
     }
     if (!_dev_bme680_start(ctx->bme680)) {
+      _dev_bme680_hid_next(device, now, now + ctx->interval_ms);
       return false;
     }
     ctx->started_ms = now;
     ctx->measuring = true;
-    return false;
-  }
-  if (now - ctx->started_ms < ctx->duration_ms) {
+    _dev_bme680_hid_next(device, now, now + ctx->duration_ms);
     return false;
   }
 
@@ -59,19 +69,21 @@ static bool _dev_bme680_hid_read(hid_device_t *device, void *userdata) {
   int fetched = _dev_bme680_fetch(ctx->bme680, &data);
   if (fetched == 0 &&
       now - ctx->started_ms < ctx->duration_ms + BME680_MEAS_POLL_MARGIN_MS) {
+    _dev_bme680_hid_next(device, now, now + BME680_MEAS_POLL_MS);
     return false;
   }
   ctx->measuring = false;
+  _dev_bme680_hid_next(device, now, ctx->started_ms + ctx->interval_ms);
   if (fetched <= 0) {
     return false;
   }
 
+  // Every metric's tried, and it's input if any was queued
   bool queued = hid_event_queue_metric_float(device, "temp", "C", data.temperature_c);
-  queued = hid_event_queue_metric_float(device, "pressure", "Pa", data.pressure_pa) && queued;
-  queued = hid_event_queue_metric_float(device, "humidity", "%", data.humidity_pct) && queued;
+  queued |= hid_event_queue_metric_float(device, "pressure", "Pa", data.pressure_pa);
+  queued |= hid_event_queue_metric_float(device, "humidity", "%", data.humidity_pct);
   if (data.gas_resistance_ohms > 0.0f) {
-    queued = hid_event_queue_metric_float(device, "gas", "ohm", data.gas_resistance_ohms) &&
-             queued;
+    queued |= hid_event_queue_metric_float(device, "gas", "ohm", data.gas_resistance_ohms);
   }
   return queued;
 }
@@ -95,12 +107,12 @@ hid_device_t *dev_bme680_register_hid(hid_t *instance, dev_bme680_t *bme680,
   if (interval_ms < duration_ms + BME680_MEAS_POLL_MARGIN_MS) {
     interval_ms = duration_ms + BME680_MEAS_POLL_MARGIN_MS;
   }
-  uint32_t poll_ms = duration_ms < BME680_HID_MIN_POLL_MS ? BME680_HID_MIN_POLL_MS
-                                                         : duration_ms;
 
+  // Registered without its callbacks, which are published once its context
+  // is set, as a poll on another core could otherwise read it half set
   hid_device_t *device = hid_register(instance, "bme680", 0, hid_type_other,
-                                      hid_class_sensor, poll_ms, userdata,
-                                      _dev_bme680_hid_callbacks);
+                                      hid_class_sensor, 0, userdata,
+                                      (hid_device_callbacks_t){0});
   if (device == NULL) {
     return NULL;
   }
@@ -109,5 +121,8 @@ hid_device_t *dev_bme680_register_hid(hid_t *instance, dev_bme680_t *bme680,
   ctx->bme680 = bme680;
   ctx->interval_ms = interval_ms;
   ctx->duration_ms = duration_ms;
+  _HID_LOCK();
+  device->callbacks = _dev_bme680_hid_callbacks;
+  _HID_UNLOCK();
   return device;
 }
