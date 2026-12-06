@@ -31,6 +31,7 @@ option(PICOFUSE_WIFI "Enable Wi-Fi on boards with a CYW43" ON)
 option(PICOFUSE_USB "Enable USB support" OFF)
 option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, without PICOFUSE_USB" ON)
 option(PICOFUSE_STDIO_USB_RESET "With PICOFUSE_STDIO_USB, picotool can reboot a Pico into BOOTSEL, or run what's in flash, over USB" ON)
+option(PICOFUSE_BOOTSEL_DRIVE "With PICOFUSE_STDIO_USB_RESET, BOOTSEL shows its USB drive when picotool reboots into it, which a Mac then says wasn't ejected" OFF)
 set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 1000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
 # A board's tests run over USB alone, with no debug probe: testrunner loads each
@@ -133,6 +134,11 @@ if(DEFINED PICO_BOARD)
             # Its driver's registered here, as the SDK only does it for pico_stdio_usb
             add_compile_definitions(PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=1
                 PICO_USB_RESET_INCLUDE_DEFAULT_APP_DRIVER_CB=1)
+            # BOOTSEL without its drive, only picotool's interface, so a Mac doesn't
+            # mount one, and warn it wasn't ejected when picotool runs the program
+            if(NOT PICOFUSE_BOOTSEL_DRIVE)
+                add_compile_definitions(PICO_USB_RESET_BOOTSEL_INTERFACE_DISABLE_MASK=1)
+            endif()
         else()
             add_compile_definitions(PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=0)
         endif()
