@@ -13,17 +13,39 @@
 #define NET_032_WAIT_MS (5 * 1000)
 #define NET_032_POLL_MS 20
 
-static sys_atomic_t g_done;
+static sys_atomic_t g_done;  // a callback's done what it's for
+static sys_atomic_t g_ready; // a connection's read callback is set
 
-// Waits for g_done to be set, and clears it
-static bool _wait_done(void) {
+// What a connection's read callback has had so far, as a TCP read may be in
+// parts, and it doesn't wait for the rest, which its own thread brings. One
+// connection at a time, so it's reset before each.
+static char g_buf[4];
+static size_t g_got;
+
+// Waits for a flag to be set, and clears it
+static bool _wait(sys_atomic_t *flag) {
   uint64_t start = sys_timestamp_ms();
-  while (sys_atomic_get(&g_done) == 0 && sys_timestamp_ms() - start < NET_032_WAIT_MS) {
+  while (sys_atomic_get(flag) == 0 && sys_timestamp_ms() - start < NET_032_WAIT_MS) {
     sys_sleep_ms(NET_032_POLL_MS);
   }
-  bool done = sys_atomic_get(&g_done) != 0;
-  sys_atomic_set(&g_done, 0);
-  return done;
+  bool set = sys_atomic_get(flag) != 0;
+  sys_atomic_set(flag, 0);
+  return set;
+}
+
+// A listener on the port, retried, as one deinitialized from its callback
+// releases the port once that returns, a little after it's said it's done
+static net_listener_t *_listen(net_proto_t proto, const net_addr_t *addr,
+                               net_accept_callback_t callback) {
+  net_listener_t *listener = NULL;
+  uint64_t start = sys_timestamp_ms();
+  while (listener == NULL && sys_timestamp_ms() - start < NET_032_WAIT_MS) {
+    listener = net_listener_init(proto, addr, NET_032_PORT, callback, NULL);
+    if (listener == NULL) {
+      sys_sleep_ms(NET_032_POLL_MS);
+    }
+  }
+  return listener;
 }
 
 // A client connection, retried while the listener's thread starts
@@ -66,13 +88,11 @@ static void _accept_once(net_listener_t *listener, sys_iostream_t *conn,
 }
 
 static void _listener_once(net_proto_t proto, const net_addr_t *loopback) {
-  net_listener_t *listener =
-      net_listener_init(proto, loopback, NET_032_PORT, _accept_once, NULL);
-  test_assert(listener != NULL);
+  test_assert(_listen(proto, loopback, _accept_once) != NULL);
   sys_iostream_t *client = _connect(proto, loopback);
   test_assert(client != NULL);
   test_assert(sys_iostream_write(client, "ping", 4) == 4);
-  test_assert(_wait_done());
+  test_assert(_wait(&g_done));
   sys_iostream_close(client);
 }
 
@@ -82,8 +102,8 @@ static void _listener_once(net_proto_t proto, const net_addr_t *loopback) {
 static void _on_read(sys_iostream_t *conn, sys_iostream_mode_t event, void *userdata) {
   (void)event;
   (void)userdata;
-  char buf[4];
-  if (_read(conn, buf, sizeof(buf)) == sizeof(buf) && memcmp(buf, "ping", 4) == 0) {
+  g_got += sys_iostream_read(conn, g_buf + g_got, sizeof(g_buf) - g_got);
+  if (g_got == sizeof(g_buf) && memcmp(g_buf, "ping", 4) == 0) {
     sys_iostream_write(conn, "pong", 4);
     sys_iostream_close(conn); // from its own thread, mid-loop
     sys_atomic_set(&g_done, 1);
@@ -97,6 +117,7 @@ static void _accept_watch(net_listener_t *listener, sys_iostream_t *conn,
   (void)remote_port;
   (void)userdata;
   test_assert(sys_iostream_set_callback(conn, _on_read, NULL));
+  sys_atomic_set(&g_ready, 1);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -121,17 +142,18 @@ test_main_sys(0) {
   sys_printf("[net_032] listeners deinitialized from their callbacks\n");
 
   // The connection, with the peer still connected, so the thread's mid-loop
-  net_listener_t *listener =
-      net_listener_init(net_proto_tcp, &loopback, NET_032_PORT, _accept_watch, NULL);
+  net_listener_t *listener = _listen(net_proto_tcp, &loopback, _accept_watch);
   test_assert(listener != NULL);
   for (int i = 0; i < 3; i++) {
+    g_got = 0;
     sys_iostream_t *client = _connect(net_proto_tcp, &loopback);
     test_assert(client != NULL);
+    test_assert(_wait(&g_ready)); // so the ping isn't before the callback
     test_assert(sys_iostream_write(client, "ping", 4) == 4);
     char buf[4];
     test_assert(_read(client, buf, sizeof(buf)) == sizeof(buf));
     test_assert(memcmp(buf, "pong", 4) == 0);
-    test_assert(_wait_done());
+    test_assert(_wait(&g_done));
     sys_iostream_close(client);
   }
   net_listener_deinit(listener);
