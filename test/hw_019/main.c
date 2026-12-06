@@ -124,6 +124,14 @@ test_main_hw(0) {
   // the raw SDK register directly (test-only - not worth a hw_uart_config_t
   // knob that exists purely to make testing easier).
   uart_get_hw(uart1)->cr |= UART_UARTCR_LBE_BITS;
+
+  // The receiver may have been part-way through a character from the floating
+  // pin as it's switched, which would misframe the first sent: a few character
+  // times to settle, and what it took dropped
+  sys_sleep_ms(2);
+  char drain[8];
+  while (sys_iostream_read(uart2, drain, sizeof(drain)) > 0) {
+  }
   test_assert(sys_iostream_write(uart2, "ping", 4) == 4);
   test_assert(hw_uart_flush(uart2, 1000) == true);
 
