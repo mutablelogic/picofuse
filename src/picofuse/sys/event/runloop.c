@@ -124,8 +124,9 @@ static void _sys_runloop_worker(void *arg) {
     sys_event_t event = sys_event_queue_timed_pop_worker(runloop->queue, false,
                                                          _SYS_RUNLOOP_WORKER_WAIT_MS);
     if (event == NULL) {
-      if (sys_atomic_get(&runloop->shutdown_requested) &&
-          sys_event_queue_empty(runloop->queue)) {
+      // Any's empty: once it's stopping, worker 0 drains what's left of both rings,
+      // so this one doesn't wait for main's, which it can't take
+      if (sys_atomic_get(&runloop->shutdown_requested)) {
         break;
       }
       continue;
