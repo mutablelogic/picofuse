@@ -10,6 +10,14 @@
 
 #include "../block/private.h"
 
+// Its blocks, which are read and written at once: a multiple of a page, which
+// flash programs, and a part of a sector, which it erases, so a filesystem's
+// buffers for them are small
+#define HW_FLASH_BLOCK_BYTES 512u
+static_assert(HW_FLASH_BLOCK_BYTES % FLASH_PAGE_SIZE == 0 &&
+                  FLASH_SECTOR_SIZE % HW_FLASH_BLOCK_BYTES == 0,
+              "a flash block is whole pages, and a part of a sector");
+
 // How long the other core has to stop for an erase or a write
 #define HW_FLASH_LOCKOUT_TIMEOUT_US 1000000u
 
@@ -18,8 +26,8 @@ extern char __flash_binary_end;
 typedef struct hw_flash_block_state_t {
   uintptr_t offset_bytes;
   size_t size_bytes;
-  size_t erase_size_bytes;
-  size_t write_size_bytes;
+  size_t erase_size_bytes; // a sector
+  size_t block_size_bytes; // HW_FLASH_BLOCK_BYTES
 } hw_flash_block_state_t;
 
 typedef struct hw_flash_reservation_t {
@@ -50,7 +58,7 @@ static hw_flash_reservation_t _hw_flash_reservations[BLOCK_MAX_CAPACITY] = {0};
 
 static bool _hw_flash_block_allocated(const hw_flash_block_state_t *state) {
   return state != NULL && state->size_bytes > 0u &&
-         state->erase_size_bytes > 0u && state->write_size_bytes > 0u;
+         state->erase_size_bytes > 0u && state->block_size_bytes > 0u;
 }
 
 static bool _hw_flash_block_valid(const hw_block_t *block,
@@ -63,7 +71,7 @@ static bool _hw_flash_block_index_valid(const hw_block_t *block,
                                         const hw_flash_block_state_t *state,
                                         size_t index) {
   return _hw_flash_block_valid(block, state) &&
-         index < state->size_bytes / state->erase_size_bytes;
+         index < state->size_bytes / state->block_size_bytes;
 }
 
 static bool _hw_flash_block_bounds(uintptr_t *free_start,
@@ -208,8 +216,8 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
   }
 
   hw_block_t *block = _hw_block_alloc_handle(&_hw_flash_block_callbacks, NULL,
-                                             aligned_size / FLASH_SECTOR_SIZE,
-                                             FLASH_SECTOR_SIZE);
+                                             aligned_size / HW_FLASH_BLOCK_BYTES,
+                                             HW_FLASH_BLOCK_BYTES);
   hw_flash_block_state_t *state = _hw_block_context(block);
   static_assert(sizeof(*state) <= BLOCK_CONTEXT_SIZE,
                 "flash block state exceeds BLOCK_CONTEXT_SIZE");
@@ -217,12 +225,13 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
     mutex_exit(&_hw_flash_lock);
     return NULL;
   }
+  _hw_block_set_erase_size(block, FLASH_SECTOR_SIZE); // a multiple, as asserted
 
   *state = (hw_flash_block_state_t){
       .offset_bytes = offset,
       .size_bytes = aligned_size,
       .erase_size_bytes = FLASH_SECTOR_SIZE,
-      .write_size_bytes = FLASH_PAGE_SIZE,
+      .block_size_bytes = HW_FLASH_BLOCK_BYTES,
   };
   block->userdata = state;
   _hw_flash_reservations[reservation_index] = (hw_flash_reservation_t){
@@ -251,8 +260,8 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_read_cb)(
     return false;
   }
 
-  uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
-  memcpy(dst, (const void *)(XIP_BASE + offset), state->erase_size_bytes);
+  uintptr_t offset = state->offset_bytes + index * state->block_size_bytes;
+  memcpy(dst, (const void *)(XIP_BASE + offset), state->block_size_bytes);
   mutex_exit(&_hw_flash_lock);
   return true;
 }
@@ -273,12 +282,13 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_erase_cb)(
     hw_block_t *block, void *userdata, size_t index) {
   const hw_flash_block_state_t *state = userdata;
   mutex_enter_blocking(&_hw_flash_lock);
-  if (!_hw_flash_block_index_valid(block, state, index)) {
+  if (!_hw_flash_block_index_valid(block, state, index) ||
+      (index * state->block_size_bytes) % state->erase_size_bytes != 0u) {
     mutex_exit(&_hw_flash_lock);
     return false;
   }
 
-  uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
+  uintptr_t offset = state->offset_bytes + index * state->block_size_bytes;
   if (!_hw_flash_lockout_start()) {
     mutex_exit(&_hw_flash_lock);
     return false;
@@ -300,13 +310,13 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_write_cb)(
     return false;
   }
 
-  uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
+  uintptr_t offset = state->offset_bytes + index * state->block_size_bytes;
   if (!_hw_flash_lockout_start()) {
     mutex_exit(&_hw_flash_lock);
     return false;
   }
   uint32_t irq_state = save_and_disable_interrupts();
-  flash_range_program((uint32_t)offset, src, state->erase_size_bytes);
+  flash_range_program((uint32_t)offset, src, state->block_size_bytes);
   restore_interrupts(irq_state);
   _hw_flash_lockout_end();
   mutex_exit(&_hw_flash_lock);

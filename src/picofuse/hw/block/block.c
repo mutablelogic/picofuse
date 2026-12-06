@@ -54,6 +54,7 @@ hw_block_t *_hw_block_alloc_handle(const hw_block_callbacks_t *callbacks,
       block->userdata = userdata;
       block->count = count;
       block->size = size;
+      block->erase_size = size;
       block->callbacks = callbacks;
       _HW_BLOCK_UNLOCK();
       return block;
@@ -105,6 +106,18 @@ size_t hw_block_size(const hw_block_t *block) {
   return _hw_block_valid(block) ? block->size : 0u;
 }
 
+size_t hw_block_erase_size(const hw_block_t *block) {
+  return _hw_block_valid(block) ? block->erase_size : 0u;
+}
+
+bool _hw_block_set_erase_size(hw_block_t *block, size_t erase_size) {
+  if (!_hw_block_valid(block) || erase_size == 0u || erase_size % block->size != 0u) {
+    return false;
+  }
+  block->erase_size = erase_size;
+  return true;
+}
+
 bool hw_block_read(const hw_block_t *block, size_t index, void *dst) {
   if (!_hw_block_valid(block) || dst == NULL ||
       block->callbacks->read == NULL) {
@@ -115,7 +128,8 @@ bool hw_block_read(const hw_block_t *block, size_t index, void *dst) {
 }
 
 bool hw_block_erase(hw_block_t *block, size_t index) {
-  if (!_hw_block_valid(block) || block->callbacks->erase == NULL) {
+  if (!_hw_block_valid(block) || block->callbacks->erase == NULL ||
+      index % (block->erase_size / block->size) != 0u) {
     return false;
   }
 

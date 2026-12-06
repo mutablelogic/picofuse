@@ -151,9 +151,19 @@ uint32_t hw_block_generation(const hw_block_t *block);
  * @brief Return the block size in bytes.
  * @ingroup Block
  * @param block Block handle.
- * @return Block size in bytes, or `0` when invalid.
+ * @return Block size in bytes, which is read and written at once, or `0` when
+ * invalid.
  */
 size_t hw_block_size(const hw_block_t *block);
+
+/**
+ * @brief Return how many bytes one erase clears.
+ * @ingroup Block
+ * @param block Block handle.
+ * @return A multiple of @ref hw_block_size, which is larger where the device
+ * erases more than it writes at once, as flash does, or `0` when invalid.
+ */
+size_t hw_block_erase_size(const hw_block_t *block);
 
 /** @} */
 
@@ -175,12 +185,18 @@ size_t hw_block_size(const hw_block_t *block);
 bool hw_block_read(const hw_block_t *block, size_t index, void *dst);
 
 /**
- * @brief Erase one block.
+ * @brief Erase the blocks of one erase, from @p index.
  * @ingroup Block
  * @param block Block handle.
- * @param index Block index to erase.
+ * @param index The first block of an erase: a multiple of
+ * @ref hw_block_erase_size over @ref hw_block_size, which is any block where
+ * they're the same.
  * @retval true Erase succeeded.
- * @retval false Invalid arguments or backend failure.
+ * @retval false Invalid arguments, an index which isn't the first block of an
+ * erase, or backend failure.
+ *
+ * Flash needs its blocks erased before they're written again, and other
+ * devices don't, so erasing them does nothing.
  */
 bool hw_block_erase(hw_block_t *block, size_t index);
 

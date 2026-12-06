@@ -2,8 +2,8 @@
 #include <lfs.h>
 #include <string.h>
 
-// LittleFS: its blocks are several of the device's, 4 KB at least, read and
-// written a device block at a time
+// LittleFS: its blocks are several of the device's, 4 KB at least, and whole
+// erases, read and written a device block at a time
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -30,7 +30,7 @@ static int _fs_littlefs_prog(const struct lfs_config *c, lfs_block_t block, lfs_
   return _fs_volume_write(volume, index, buffer, size / volume->sector) ? LFS_ERR_OK : LFS_ERR_IO;
 }
 
-// Each of the device's blocks in it: nothing, for most but flash
+// The erases in it: nothing, for most but flash
 static int _fs_littlefs_erase(const struct lfs_config *c, lfs_block_t block) {
   fs_volume_t *volume = c->context;
   size_t per = c->block_size / volume->sector;
@@ -111,7 +111,8 @@ static bool _fs_littlefs_mount(fs_volume_t *volume) {
   uint8_t *buffer = volume->scratch;
   bool first = _fs_littlefs_magic(volume, buffer, 0);
   bool mounted = false;
-  for (size_t size = volume->sector; !mounted && size <= FS_LITTLEFS_BLOCK_MAX; size *= 2) {
+  size_t erase = volume->sector * volume->erase;
+  for (size_t size = erase; !mounted && size <= FS_LITTLEFS_BLOCK_MAX; size *= 2) {
     if (first || _fs_littlefs_magic(volume, buffer, size / volume->sector)) {
       mounted = _fs_littlefs_try(volume, size);
     }
@@ -120,8 +121,9 @@ static bool _fs_littlefs_mount(fs_volume_t *volume) {
 }
 
 static bool _fs_littlefs_format(fs_volume_t *volume) {
-  size_t block_size = volume->sector > FS_LITTLEFS_BLOCK ? volume->sector : FS_LITTLEFS_BLOCK;
-  if (block_size % volume->sector != 0) {
+  size_t erase = volume->sector * volume->erase;
+  size_t block_size = erase > FS_LITTLEFS_BLOCK ? erase : FS_LITTLEFS_BLOCK;
+  if (block_size % erase != 0) {
     return false;
   }
   uint64_t bytes = (uint64_t)hw_block_count(volume->block) * volume->sector;

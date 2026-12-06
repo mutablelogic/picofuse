@@ -57,6 +57,7 @@ static hw_block_t *_test_block_alloc(void) {
 test_main_hw(0) {
   test_assert(hw_block_count(NULL) == 0u);
   test_assert(hw_block_size(NULL) == 0u);
+  test_assert(hw_block_erase_size(NULL) == 0u);
   test_assert(!hw_block_read(NULL, 0, NULL));
   test_assert(!hw_block_erase(NULL, 0));
   test_assert(!hw_block_write(NULL, 0, NULL));
@@ -74,6 +75,7 @@ test_main_hw(0) {
   uint8_t read_data[8] = {0};
   test_assert(hw_block_count(block) == 1u);
   test_assert(hw_block_size(block) == sizeof(write_data));
+  test_assert(hw_block_erase_size(block) == hw_block_size(block)); // memory's, any block
   test_assert(!hw_block_read(block, 1, read_data));
   test_assert(hw_block_write(block, 0, write_data));
   test_assert(hw_block_read(block, 0, read_data));
