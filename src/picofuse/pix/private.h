@@ -79,17 +79,21 @@ typedef struct pix_display_ops_t {
    * @return `true` if the backend could take a redraw now, such as once a
    * page flip has finished, whether or not anything has changed.
    *
-   * Called by poll.c's own pix_poll() for every allocated display, on
-   * every call - not just whichever one ends up drawn that round. This is
-   * what should pump a backend's own event queue (SDL's, say), since every
-   * open display needs that regardless of whose turn it is to redraw; see
-   * e.g. dev/sdl/sdl.c's _dev_sdl_poll(). pix_poll() decides whether a
-   * ready display is due: it has to have changed, and its interval has to
-   * have passed. Of however many are due, it only draws the fairest
-   * (longest-waiting), so the rest just wait their turn. NULL is always
-   * ready.
+   * Called by poll.c's own pix_poll() for every allocated display whose
+   * draw isn't already posted, on every call. This is what should pump a
+   * backend's own event queue (SDL's, say); see e.g. dev/sdl/sdl.c's
+   * _dev_sdl_poll(). pix_poll() decides whether a ready display is due: it
+   * has to have changed, and its interval has to have passed, and then it
+   * posts its draw. NULL is always ready.
    */
   bool (*poll)(pix_display_t *display);
+
+  /**
+   * @brief Whether the display is the main worker's: its poll and draw are
+   * only on the main worker (see sys_runloop_main()), and its draws are
+   * posted to the main ring, as SDL's must be on the thread which started it.
+   */
+  bool main;
 
   /**
    * @brief Deinitialize the display and release resources.
@@ -129,14 +133,8 @@ struct pix_display_t {
   // Whether it's been drawn, as `ts` can be 0 for a draw in the first ms
   bool drawn;
 
-  // Timestamp of the last time this display was actually drawn - stamped
-  // by pix_poll() only for whichever display it picks to draw each round,
-  // never for a display that merely reported due but lost out to a fairer
-  // (longer-waiting) one in the same pass. That's what keeps multiple due
-  // displays taking fair turns instead of one starving the others: an
-  // unselected-but-due display keeps its old (smaller) `ts`, so it's first
-  // in line next round. pix_poll() compares it with `interval_ms` too, to
-  // decide whether it's due at all.
+  // When it was last drawn, stamped by pix_draw() once it has, which
+  // pix_poll() compares with `interval_ms` to decide whether it's due
   uint64_t ts;
 
   // App-supplied draw callback and its opaque userdata - guarded by
@@ -158,6 +156,11 @@ struct pix_display_t {
   // ops/ts), and an atomic read/write is safe to mix with that regardless.
   sys_atomic_t polling;
 
+  // Nonzero while its draw is posted, from pix_poll() until pix_draw() has
+  // drawn it, so there's one in the queue at most, and an event for it is
+  // only drawn while it's set
+  sys_atomic_t posted;
+
   _Alignas(max_align_t) uint8_t context[PIX_DISPLAY_CONTEXT_SIZE];
 };
 
@@ -172,6 +175,11 @@ static inline pix_display_t *_pix_bitmap_display(const pix_bitmap_t *bitmap) {
   return (pix_display_t *)((const uint8_t *)bitmap -
                            offsetof(pix_display_t, bitmap));
 }
+
+// The display manager: one, as HID's is (see pix_init())
+struct pix_t {
+  sys_event_queue_t *queue; // NULL until pix_init()
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
@@ -223,7 +231,7 @@ void _pix_display_free(pix_display_t *display);
  * actually returns a bitmap, runs the callback and unlocks - a no-op
  * otherwise, when a failed lock leaves the area changed. Doesn't call
  * `ops->poll()` or touch `ts` itself - poll.c's own `pix_poll()` polls every
- * display first, and stamps `ts` once this has drawn (see
+ * display first, and its `pix_draw()` stamps `ts` once this has drawn (see
  * `pix_display_t::ts`'s own doc). Not public API, and not safety-checked
  * against @p display going invalid concurrently - the caller must already
  * hold it claimed (see `pix_display_t::polling`).

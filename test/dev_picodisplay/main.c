@@ -3,6 +3,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // dev_picodisplay_init() on a Pimoroni Pico Display Pack: the RGB LED red,
@@ -32,7 +33,7 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
 static void _wait(uint32_t ms) {
   uint64_t start = sys_timestamp_ms();
   while (sys_timestamp_ms() - start < ms) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
 }
@@ -96,7 +97,7 @@ test_main_hw(0) {
   uint64_t start = sys_timestamp_ms();
   while (pressed != 0xFu && sys_timestamp_ms() - start < RUN_MS) {
     hid_poll(hid);
-    pix_poll();
+    test_pix_poll();
     sys_event_t event = sys_event_queue_timed_pop(queue, 10);
     if (event == NULL || !hid_event_owned(hid, event)) {
       continue;

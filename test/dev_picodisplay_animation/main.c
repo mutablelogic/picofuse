@@ -1,6 +1,7 @@
 #include <picofuse/dev/pimoroni/picodisplay.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // A Pico Display Pack's whole screen animated at each rotation, 90, 270, 0 and
@@ -52,7 +53,7 @@ test_main_hw(0) {
     uint64_t start = sys_timestamp_ms();
     while (sys_timestamp_ms() - start < RUN_MS) {
       pix_display_invalidate_all(display);
-      pix_poll();
+      test_pix_poll();
     }
     uint64_t elapsed = sys_timestamp_ms() - start;
     sys_printf("[dev_picodisplay_animation] rotation %u: %u frames in %u ms, %u frames a second\n",

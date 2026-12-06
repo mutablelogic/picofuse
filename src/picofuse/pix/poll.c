@@ -1,6 +1,9 @@
 #include "private.h"
+#include <picofuse/sys/runloop.h>
+#include <picofuse/sys/sleep.h>
 #include <picofuse/sys/timestamp.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifndef SYSTEM_NAME_PICO
 #include <pthread.h>
@@ -8,7 +11,29 @@ pthread_mutex_t _pix_display_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+// The display manager, as there's one (see pix_init())
+static pix_t _pix_instance = {0};
+
+// The slot each poll starts from, a slot on each time, so every display gets
+// the queue's room in turn
+static sys_atomic_t _pix_poll_start = {0};
+
+///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+static bool _pix_valid(const pix_t *pix) {
+  return pix == &_pix_instance && pix->queue != NULL;
+}
+
+/** @brief Clears every display's posted draw, so none is lost to a queue the
+ * display manager no longer posts to. */
+static void _pix_unpost_all(void) {
+  for (size_t i = 0; i < PIX_DISPLAY_POOL_CAPACITY; i++) {
+    sys_atomic_set(&_pix_display_pool[i].posted, 0);
+  }
+}
 
 /** @brief Tries to claim @p display (see pix_display_t::polling's own doc)
  * for an in-flight poll - `false` if it isn't allocated, or is already
@@ -26,66 +51,127 @@ static bool _pix_poll_claim(pix_display_t *display) {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
+pix_t *pix_init(sys_event_queue_t *queue) {
+  if (queue == NULL) {
+    return NULL;
+  }
+  _PIX_DISPLAY_LOCK();
+  bool started = _pix_instance.queue != NULL;
+  if (!started) {
+    _pix_instance.queue = queue;
+  }
+  _PIX_DISPLAY_UNLOCK();
+  if (started) {
+    return NULL;
+  }
+  _pix_unpost_all();
+  return &_pix_instance;
+}
+
+void pix_deinit(pix_t *pix) {
+  if (!_pix_valid(pix)) {
+    return;
+  }
+  _PIX_DISPLAY_LOCK();
+  pix->queue = NULL;
+  _PIX_DISPLAY_UNLOCK();
+  _pix_unpost_all();
+}
+
 /**
  * PIX_DISPLAY_POOL_CAPACITY is small (a handful of displays at most), so a
- * single linear scan of the whole pool, every call, is already the
- * efficient answer here - cheaper, in both time and code, than keeping
- * some sorted structure in sync across every alloc/free/unlock for a pool
- * this size.
- *
- * Every allocated display gets ops->poll() called on it this round, not
- * just whichever one ends up drawn - see pix_display_ops_t::poll's own
- * doc on why (event pumping). A display is due when its backend reports
- * it's ready, and it's changed, and its interval has passed - see
- * _pix_display_due(). Of however many are due in the same pass, only the
- * fairest (smallest `ts`, i.e. the one that's gone longest
- * since it was last actually drawn) gets _pix_display_draw()'d - see
- * pix_display_t::ts's own doc on why that's what keeps multiple due
- * displays with different intervals taking fair turns, rather than a
- * long-interval one's stale `ts` letting it starve a short-interval one
- * that's genuinely due more often.
+ * linear scan of the whole pool, every call, is the efficient answer. Each
+ * display is claimed while it's polled, so a worker polling at the same time
+ * skips it, and a display whose draw is posted isn't polled until it's drawn.
  */
-bool pix_poll(void) {
-  pix_display_t *candidate = NULL;
-  uint64_t candidate_ts = 0;
-
-  for (size_t i = 0; i < PIX_DISPLAY_POOL_CAPACITY; i++) {
-    pix_display_t *display = &_pix_display_pool[i];
+bool pix_poll(pix_t *pix) {
+  if (!_pix_valid(pix)) {
+    return false;
+  }
+  bool main = sys_runloop_main();
+  bool posted = false;
+  size_t start = sys_atomic_inc(&_pix_poll_start) % PIX_DISPLAY_POOL_CAPACITY;
+  for (size_t n = 0; n < PIX_DISPLAY_POOL_CAPACITY; n++) {
+    pix_display_t *display = &_pix_display_pool[(start + n) % PIX_DISPLAY_POOL_CAPACITY];
     if (!_pix_poll_claim(display)) {
       continue;
     }
 
-    uint64_t ts_before = display->ts;
-    bool ready = display->ops->poll == NULL || display->ops->poll(display);
-    bool due = ready && _pix_display_due(display, sys_timestamp_ms());
-    if (!due || (candidate != NULL && ts_before >= candidate_ts)) {
+    // The main worker's, such as SDL's, are only polled there
+    if ((display->ops->main && !main) || sys_atomic_get(&display->posted) != 0u) {
       sys_atomic_set(&display->polling, 0);
       continue;
     }
 
-    // The fairest due display seen so far this round - release whichever
-    // one previously held that title (if any), keep this one claimed
-    // until the scan finishes.
-    if (candidate != NULL) {
-      sys_atomic_set(&candidate->polling, 0);
+    bool ready = display->ops->poll == NULL || display->ops->poll(display);
+    if (ready && _pix_display_due(display, sys_timestamp_ms())) {
+      // Set first, as the worker which takes it may draw it at once; cleared
+      // again if the queue's full, so it's posted at the next poll
+      sys_atomic_set(&display->posted, 1);
+      sys_event_t event = (sys_event_t)display;
+      bool pushed = display->ops->main ? sys_event_queue_try_push_main(pix->queue, event)
+                                       : sys_event_queue_try_push(pix->queue, event);
+      if (pushed) {
+        posted = true;
+      } else {
+        sys_atomic_set(&display->posted, 0);
+      }
     }
-    candidate = display;
-    candidate_ts = ts_before;
+    sys_atomic_set(&display->polling, 0);
   }
+  return posted;
+}
 
-  if (candidate == NULL) {
+bool pix_event_owned(const pix_t *pix, sys_event_t event) {
+  if (!_pix_valid(pix) || event == NULL) {
     return false;
   }
 
-  // Only the winner's `ts` advances, and only once it's drawn, so one whose
-  // backend couldn't be locked is tried again next time, without waiting for
-  // its interval - see pix_display_t::ts's own doc
-  uint64_t now = sys_timestamp_ms();
-  bool drawn = _pix_display_draw(candidate);
-  if (drawn) {
-    candidate->ts = now;
-    candidate->drawn = true;
+  // Compare addresses as integers, as they may not point into the same object
+  uintptr_t start = (uintptr_t)_pix_display_pool;
+  uintptr_t at = (uintptr_t)event;
+  return at >= start && at - start < sizeof(_pix_display_pool) &&
+         (at - start) % sizeof(pix_display_t) == 0;
+}
+
+bool pix_draw(pix_t *pix, sys_event_t event) {
+  if (!pix_event_owned(pix, event)) {
+    return false;
   }
-  sys_atomic_set(&candidate->polling, 0);
+  pix_display_t *display = (pix_display_t *)event;
+
+  // Claimed, once a poll which has it for a moment lets it go. A display which
+  // was deinitialized, or whose draw isn't posted, isn't drawn; nor is the main
+  // worker's off it, from an event for a display which had its slot before,
+  // as its own is in the main ring.
+  bool main = sys_runloop_main();
+  for (;;) {
+    _PIX_DISPLAY_LOCK();
+    bool gone = display->ops == NULL || sys_atomic_get(&display->posted) == 0u ||
+                (display->ops->main && !main);
+    bool claimed = !gone && sys_atomic_get(&display->polling) == 0u;
+    if (claimed) {
+      sys_atomic_set(&display->polling, 1);
+    }
+    _PIX_DISPLAY_UNLOCK();
+    if (gone) {
+      return false;
+    }
+    if (claimed) {
+      break;
+    }
+    sys_sleep_ms(1);
+  }
+
+  // Its `ts` advances once it's drawn, so one whose backend couldn't be locked
+  // is posted again at the next poll, without waiting for its interval
+  uint64_t now = sys_timestamp_ms();
+  bool drawn = _pix_display_draw(display);
+  if (drawn) {
+    display->ts = now;
+    display->drawn = true;
+  }
+  sys_atomic_set(&display->posted, 0);
+  sys_atomic_set(&display->polling, 0);
   return drawn;
 }

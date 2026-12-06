@@ -87,7 +87,9 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
  *   event of `sys_env_signal_quit`.
  *
  * It's polled every 10 ms, and its events are read with the displays' too, so
- * pix_poll() and hid_poll() have to be called from the same thread.
+ * pix_poll() and hid_poll() have to be called from the same thread, the one
+ * SDL was started on - in a run loop, the main worker, where pix_poll() polls
+ * SDL's displays and their draws are posted.
  */
 hid_device_t *dev_sdl_register_hid(hid_t *instance, void *userdata);
 

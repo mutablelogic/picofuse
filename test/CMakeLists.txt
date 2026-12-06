@@ -992,7 +992,7 @@ if(TEST_DISPLAY STREQUAL "sdl")
 	)
 endif()
 
-# pix_poll() redraws a display only when it's changed, its interval has
+# The display manager draws a display only when it's changed, its interval has
 # passed and its backend is ready, with the area which changed - see
 # pix_001/main.c
 picofuse_test(pix_001
@@ -1032,6 +1032,14 @@ picofuse_test(pix_005
 # pix_006/main.c
 picofuse_test(pix_006
 	pix_006/main.c
+	LIBRARIES picofuse-pix
+)
+
+# The display manager in a run loop on every core: draws on any worker, one at
+# a time, the main worker's display only there, and the interval kept - see
+# pix_007/main.c
+picofuse_test(pix_007
+	pix_007/main.c
 	LIBRARIES picofuse-pix
 )
 

@@ -2,6 +2,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 #include <unistd.h>
 
@@ -75,7 +76,7 @@ static uint32_t _refresh(pix_display_t *display, dev_ssd1677_t *ssd1677, pix_siz
   pix_display_invalidate(display, (pix_point_t){.y = (int16_t)(panel.h - 88)},
                          (pix_size_t){.w = panel.w, .h = 64});
   while (_draws == draws && sys_timestamp_ms() - start < 1000) {
-    pix_poll();
+    test_pix_poll();
   }
   test_assert(_draws == draws + 1);
   while (dev_ssd1677_busy(ssd1677) && sys_timestamp_ms() - start < 10000) {
@@ -83,7 +84,7 @@ static uint32_t _refresh(pix_display_t *display, dev_ssd1677_t *ssd1677, pix_siz
   }
   uint32_t ms = (uint32_t)(sys_timestamp_ms() - start);
   test_assert(!dev_ssd1677_busy(ssd1677));
-  pix_poll();
+  test_pix_poll();
   return ms;
 }
 
@@ -125,13 +126,13 @@ test_main_hw(0) {
 
   // The first redraw's a full refresh, and the rest partial ones, each only
   // once the one before's done
-  test_assert(pix_poll() && _draws == 1);
+  test_assert(test_pix_poll() && _draws == 1);
   bool refreshing = dev_ssd1677_busy(ssd1677);
-  test_assert(!refreshing || !pix_poll());
+  test_assert(!refreshing || !test_pix_poll());
   while (dev_ssd1677_busy(ssd1677) && sys_timestamp_ms() - start < 10000) {
     sys_sleep_ms(5);
   }
-  pix_poll();
+  test_pix_poll();
   sys_printf("[dev_ssd1677] %ux%u full refresh in %ums%s\n", panel.w, panel.h,
              (unsigned)(sys_timestamp_ms() - start), refreshing ? "" : ", so there's no panel attached");
   for (int i = 0; i < MOVES; i++) {

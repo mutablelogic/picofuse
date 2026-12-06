@@ -3,6 +3,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 #include "../presto_sd.h"
 
@@ -82,7 +83,7 @@ test_main_hw(0) {
   uint64_t start = sys_timestamp_ms();
   while (sys_timestamp_ms() - start < WATCH_MS) {
     hw_poll();
-    pix_poll();
+    test_pix_poll();
     if (_changed) {
       _changed = false;
       char when[24];

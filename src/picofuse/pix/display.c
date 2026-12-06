@@ -57,6 +57,7 @@ pix_display_t *_pix_display_alloc(const pix_display_ops_t *ops, pix_size_t size,
                                      .fmt = format,
                                      .op = PIX_BLEND};
     sys_atomic_init(&display->polling, 0);
+    sys_atomic_init(&display->posted, 0);
     display->ops = ops;
   }
   _PIX_DISPLAY_UNLOCK();
@@ -71,7 +72,11 @@ void _pix_display_free(pix_display_t *display) {
   if (!_pix_display_valid(display)) {
     return;
   }
+  // With its flags, so a display which takes the slot next starts clear, and
+  // an event for this one which is still queued isn't drawn
   _PIX_DISPLAY_LOCK();
+  sys_atomic_set(&display->posted, 0);
+  sys_atomic_set(&display->polling, 0);
   display->ops = NULL;
   _PIX_DISPLAY_UNLOCK();
 }
@@ -260,5 +265,4 @@ void pix_display_deinit(pix_display_t *display) {
     display->ops->deinit(display);
   }
   _pix_display_free(display);
-  sys_atomic_set(&display->polling, 0);
 }

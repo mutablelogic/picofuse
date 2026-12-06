@@ -1,9 +1,10 @@
 #include "../../src/picofuse/pix/private.h"
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
-// pix_poll() only redraws a display which has changed, whose interval has
+// test_pix_poll() only redraws a display which has changed, whose interval has
 // passed, and whose backend is ready, and the draw callback gets the area
 // which changed. With a backend of its own, in memory, so it runs anywhere.
 
@@ -83,16 +84,16 @@ test_main_sys(0) {
   // and stays changed
   test_assert(pix_display_dirty(display, &origin, &size));
   test_assert(_rect(origin, size, 0, 0, WIDTH, HEIGHT));
-  test_assert(!pix_poll());
+  test_assert(!test_pix_poll());
   test_assert(pix_display_dirty(display, NULL, NULL));
 
   // With one, it's drawn once, all over, and then not again until it changes
   pix_display_set_callback(display, _draw, &_draws);
-  test_assert(pix_poll());
+  test_assert(test_pix_poll());
   test_assert(_draws == 1 && _rect(_origin, _size, 0, 0, WIDTH, HEIGHT));
   test_assert(_rect(_unlocked_origin, _unlocked_size, 0, 0, WIDTH, HEIGHT));
   test_assert(!pix_display_dirty(display, NULL, NULL));
-  test_assert(!pix_poll() && !pix_poll());
+  test_assert(!test_pix_poll() && !test_pix_poll());
   test_assert(_draws == 1 && _locks == 1);
 
   // An area, drawn as it is
@@ -100,7 +101,7 @@ test_main_sys(0) {
                          (pix_size_t){.w = 4, .h = 3});
   test_assert(pix_display_dirty(display, &origin, &size));
   test_assert(_rect(origin, size, 10, 5, 4, 3));
-  test_assert(pix_poll());
+  test_assert(test_pix_poll());
   test_assert(_draws == 2 && _rect(_origin, _size, 10, 5, 4, 3));
   test_assert(_rect(_unlocked_origin, _unlocked_size, 10, 5, 4, 3));
 
@@ -109,7 +110,7 @@ test_main_sys(0) {
                          (pix_size_t){.w = 3, .h = 3});
   pix_display_invalidate(display, (pix_point_t){.x = 30, .y = 4},
                          (pix_size_t){.w = 2, .h = 2});
-  test_assert(pix_poll());
+  test_assert(test_pix_poll());
   test_assert(_draws == 3 && _rect(_origin, _size, 2, 4, 30, 19));
 
   // Clipped to the display, and nothing if it's empty or outside it
@@ -117,7 +118,7 @@ test_main_sys(0) {
                          (pix_size_t){.w = 10, .h = 10});
   test_assert(pix_display_dirty(display, &origin, &size));
   test_assert(_rect(origin, size, 0, HEIGHT - 2, 5, 2));
-  test_assert(pix_poll() && _draws == 4);
+  test_assert(test_pix_poll() && _draws == 4);
   pix_display_invalidate(display, (pix_point_t){.x = WIDTH, .y = 0},
                          (pix_size_t){.w = 10, .h = 10});
   pix_display_invalidate(display, (pix_point_t){.x = -20, .y = -20},
@@ -125,44 +126,44 @@ test_main_sys(0) {
   pix_display_invalidate(display, (pix_point_t){.x = 3, .y = 3},
                          (pix_size_t){.w = 0, .h = 10});
   test_assert(!pix_display_dirty(display, NULL, NULL));
-  test_assert(!pix_poll() && _draws == 4);
+  test_assert(!test_pix_poll() && _draws == 4);
 
   // The whole display
   pix_display_invalidate_all(display);
-  test_assert(pix_poll() && _draws == 5 && _rect(_origin, _size, 0, 0, WIDTH, HEIGHT));
+  test_assert(test_pix_poll() && _draws == 5 && _rect(_origin, _size, 0, 0, WIDTH, HEIGHT));
 
   // Not while the backend isn't ready, when it stays changed
   _ready = false;
   pix_display_invalidate_all(display);
-  test_assert(!pix_poll() && _draws == 5);
+  test_assert(!test_pix_poll() && _draws == 5);
   _ready = true;
-  test_assert(pix_poll() && _draws == 6);
+  test_assert(test_pix_poll() && _draws == 6);
 
   // An area changed while it's drawn is drawn next time
   _invalidate_while_drawing = true;
   pix_display_invalidate_all(display);
-  test_assert(pix_poll() && _draws == 7);
+  test_assert(test_pix_poll() && _draws == 7);
   test_assert(pix_display_dirty(display, &origin, &size));
   test_assert(_rect(origin, size, 1, 1, 1, 1));
-  test_assert(pix_poll() && _draws == 8 && _rect(_origin, _size, 1, 1, 1, 1));
+  test_assert(test_pix_poll() && _draws == 8 && _rect(_origin, _size, 1, 1, 1, 1));
 
   // At most once an interval, however often it changes
   pix_display_set_interval(display, 200);
   pix_display_invalidate_all(display);
-  test_assert(!pix_poll()); // drawn just now
+  test_assert(!test_pix_poll()); // drawn just now
   sys_sleep_ms(100);
-  test_assert(!pix_poll() && _draws == 8);
+  test_assert(!test_pix_poll() && _draws == 8);
   sys_sleep_ms(150);
-  test_assert(pix_poll() && _draws == 9);
+  test_assert(test_pix_poll() && _draws == 9);
   pix_display_invalidate_all(display);
-  test_assert(!pix_poll() && _draws == 9);
+  test_assert(!test_pix_poll() && _draws == 9);
   pix_display_set_interval(display, 0);
-  test_assert(pix_poll() && _draws == 10);
+  test_assert(test_pix_poll() && _draws == 10);
 
   // No callback, so not drawn, and still changed
   pix_display_set_callback(display, NULL, NULL);
   pix_display_invalidate_all(display);
-  test_assert(!pix_poll() && pix_display_dirty(display, NULL, NULL));
+  test_assert(!test_pix_poll() && pix_display_dirty(display, NULL, NULL));
 
   pix_display_deinit(display);
   test_assert(!pix_display_dirty(display, NULL, NULL));
@@ -176,13 +177,13 @@ test_main_sys(0) {
   pix_display_set_interval(display, 10000);
   int draws = _draws;
   _fail_lock = true;
-  test_assert(!pix_poll() && _draws == draws);
+  test_assert(!test_pix_poll() && _draws == draws);
   test_assert(pix_display_dirty(display, &origin, &size));
   test_assert(_rect(origin, size, 0, 0, WIDTH, HEIGHT));
   _fail_lock = false;
-  test_assert(pix_poll() && _draws == draws + 1);
+  test_assert(test_pix_poll() && _draws == draws + 1);
   test_assert(_rect(_origin, _size, 0, 0, WIDTH, HEIGHT));
   pix_display_invalidate_all(display);
-  test_assert(!pix_poll()); // now it's drawn, its interval holds
+  test_assert(!test_pix_poll()); // now it's drawn, its interval holds
   pix_display_deinit(display);
 }

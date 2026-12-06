@@ -3,6 +3,7 @@
 #include <picofuse/hid.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // dev_sdl_register_hid(): SDL's events, pushed onto its queue as if they'd
@@ -58,7 +59,7 @@ static void _collect(hid_t *hid, sys_event_queue_t *queue, int expected) {
   uint64_t start = sys_timestamp_ms();
   while (_count < expected && sys_timestamp_ms() - start < 1000) {
     hid_poll(hid);
-    pix_poll();
+    test_pix_poll();
     sys_event_t event;
     while (_count < EVENTS && (event = sys_event_queue_try_pop(queue)) != NULL) {
       test_assert(hid_event_owned(hid, event));
