@@ -40,9 +40,14 @@ struct net_listener_t {
   sys_waitgroup_t *wg;
   net_accept_callback_t callback;
   void *userdata;
+  bool released; // deinitialized from its own callback, so its thread frees it
 };
 
 static net_listener_t _net_listener_pool[NET_LISTENER_CAPACITY];
+
+// The listener whose callback this thread is calling, so a deinit from within it
+// leaves the freeing to the thread, rather than waiting on itself (#117)
+static _Thread_local net_listener_t *_net_listener_calling;
 
 ///////////////////////////////////////////////////////////////////////////////
 // UDP DATAGRAM STREAM (single-shot: one read, one optional write, close)
@@ -99,6 +104,33 @@ static net_listener_t *_net_listener_alloc(void) {
   return NULL;
 }
 
+// Its wait group and socket, and its slot
+static void _net_listener_free(net_listener_t *listener) {
+  sys_waitgroup_deinit(listener->wg);
+  close(listener->fd);
+  sys_atomic_dec(&listener->claimed);
+}
+
+// Calls the callback, and returns false if it deinitialized the listener
+static bool _net_listener_call(net_listener_t *listener, sys_iostream_t *stream,
+                               const net_addr_t *remote, uint16_t remote_port) {
+  _net_listener_calling = listener;
+  listener->callback(listener, stream, remote, remote_port, listener->userdata);
+  _net_listener_calling = NULL;
+  return !listener->released;
+}
+
+// The thread's end: freed here if it was deinitialized from its callback, as
+// nothing waits for it, or else by net_listener_deinit(), once it's done
+static void _net_listener_exit(net_listener_t *listener) {
+  sys_atomic_set(&listener->running, 0);
+  bool released = listener->released;
+  sys_waitgroup_done(listener->wg);
+  if (released) {
+    _net_listener_free(listener);
+  }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // ACCEPT THREADS
 
@@ -138,12 +170,12 @@ static void _net_listener_tcp_thread(void *arg) {
     net_addr_t remote;
     uint16_t remote_port;
     _net_sockaddr_to_addr(&sa, &remote, &remote_port);
-    listener->callback(listener, conn, &remote, remote_port,
-                       listener->userdata);
+    if (!_net_listener_call(listener, conn, &remote, remote_port)) {
+      break;
+    }
   }
 
-  sys_atomic_set(&listener->running, 0);
-  sys_waitgroup_done(listener->wg);
+  _net_listener_exit(listener);
 }
 
 static void _net_listener_udp_thread(void *arg) {
@@ -195,12 +227,12 @@ static void _net_listener_udp_thread(void *arg) {
     net_addr_t remote;
     uint16_t remote_port;
     _net_sockaddr_to_addr(&ctx->remote, &remote, &remote_port);
-    listener->callback(listener, stream, &remote, remote_port,
-                       listener->userdata);
+    if (!_net_listener_call(listener, stream, &remote, remote_port)) {
+      break;
+    }
   }
 
-  sys_atomic_set(&listener->running, 0);
-  sys_waitgroup_done(listener->wg);
+  _net_listener_exit(listener);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -249,6 +281,7 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
   listener->fd = fd;
   listener->callback = callback;
   listener->userdata = userdata;
+  listener->released = false;
   listener->wg = sys_waitgroup_init();
   if (listener->wg == NULL) {
     close(fd);
@@ -283,8 +316,10 @@ void net_listener_deinit(net_listener_t *listener) {
     return;
   }
   sys_atomic_set(&listener->running, 0);
+  if (_net_listener_calling == listener) {
+    listener->released = true; // its thread frees it, once its callback returns
+    return;
+  }
   sys_waitgroup_wait(listener->wg);
-  sys_waitgroup_deinit(listener->wg);
-  close(listener->fd);
-  sys_atomic_dec(&listener->claimed);
+  _net_listener_free(listener);
 }

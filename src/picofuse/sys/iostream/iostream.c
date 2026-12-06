@@ -51,10 +51,9 @@ void sys_iostream_close(sys_iostream_t *s) {
     return;
   }
   // ops->close() runs outside the lock - a backend's own close (e.g. a
-  // POSIX net/uart stream's) can block for a while joining its own
-  // background thread (see issue #117 on that having its own separate,
-  // unrelated deadlock risk), and holding this pool-wide lock
-  // for that long would stall every other stream's alloc/close too.
+  // POSIX net stream's) can block for a while joining its own background
+  // thread, and holding this pool-wide lock for that long would stall every
+  // other stream's alloc/close too.
   if (s->ops->close != NULL) {
     s->ops->close(s);
   }
