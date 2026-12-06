@@ -2,6 +2,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/regs/spi.h>
@@ -101,10 +102,10 @@ test_main_hw(0) {
   test_assert(pix_display_dirty(display, &origin, &size));
   sys_printf("[dev_ili9341] %ux%u on %s\n", size.w, size.h, where);
   uint64_t start = sys_timestamp_ms();
-  test_assert(pix_poll() && _draws == 1);
+  test_assert(test_pix_poll() && _draws == 1);
   pix_display_invalidate(display, (pix_point_t){0}, (pix_size_t){.w = 1, .h = 1});
   while (_draws < 2 && sys_timestamp_ms() - start < 2000) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(1);
   }
   sys_printf("[dev_ili9341] the whole panel in %ums\n", (unsigned)(sys_timestamp_ms() - start));
@@ -113,7 +114,7 @@ test_main_hw(0) {
   // Nothing changes, so nothing's drawn
   int settled = _draws;
   for (int i = 0; i < 50; i++) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(2);
   }
   int still = _draws - settled;
@@ -127,7 +128,7 @@ test_main_hw(0) {
                          (pix_size_t){.w = SQUARE, .h = SQUARE});
   while (sys_timestamp_ms() - start < RUN_MS) {
     polls++;
-    if (pix_poll()) {
+    if (test_pix_poll()) {
       int previous = _square;
       _square = (_square + 4) % (width - SQUARE);
       int16_t y = (int16_t)(height / 2 - SQUARE / 2);

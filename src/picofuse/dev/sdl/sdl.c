@@ -37,6 +37,7 @@ static const pix_display_ops_t _dev_sdl_ops = {
     .unlock = _dev_sdl_unlock,
     .poll = _dev_sdl_poll,
     .deinit = _dev_sdl_deinit,
+    .main = true, // SDL's on the thread which started it
 };
 
 static pix_color_t _dev_sdl_bitmap_get_pixel(const pix_bitmap_t *bitmap,

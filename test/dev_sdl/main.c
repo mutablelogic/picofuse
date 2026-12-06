@@ -1,6 +1,7 @@
 #include <picofuse/dev/sdl.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // dev_sdl_init() in an 800x480 window, where SDL3 is installed, such as with
@@ -123,7 +124,7 @@ test_main_sys(0) {
 
   // The first draw is the whole display
   for (int i = 0; i < 100 && _draws == 0; i++) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
   test_assert(_draws >= 1);
@@ -133,12 +134,12 @@ test_main_sys(0) {
   // The window being shown and exposed redraws it, so it settles first, and then
   // nothing changes, so nothing's drawn
   for (int i = 0; i < 100; i++) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
   int settled = _draws;
   for (int i = 0; i < 50; i++) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(2);
   }
   test_assert(_draws == settled);
@@ -159,7 +160,7 @@ test_main_sys(0) {
   uint64_t start = sys_timestamp_ms();
   _square = 0;
   while (sys_timestamp_ms() - start < RUN_MS) {
-    if (pix_poll()) {
+    if (test_pix_poll()) {
       _previous = _square;
       _square = (_square + 4) % (width - SQUARE);
       int16_t y = (int16_t)(height / 2 - SQUARE / 2);
@@ -184,7 +185,7 @@ test_main_sys(0) {
   start = sys_timestamp_ms();
   while (sys_timestamp_ms() - start < 1000) {
     pix_display_invalidate_all(display);
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(1);
   }
   sys_printf("[dev_sdl] %d redraws in a second at 100ms\n", _draws - frames);
@@ -197,7 +198,7 @@ test_main_sys(0) {
   test_assert(display != NULL);
   pix_display_set_callback(display, _read_back, NULL);
   for (int i = 0; i < 100 && _read == 0; i++) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
   test_assert(_read > 0);

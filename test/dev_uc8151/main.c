@@ -2,6 +2,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // dev_uc8151_display() on a Pimoroni Pico Inky Pack: a border, a checkerboard
@@ -77,7 +78,7 @@ static uint32_t _refresh(pix_display_t *display, dev_uc8151_t *uc8151, bool all)
                            (pix_size_t){.w = DEV_UC8151_WIDTH, .h = 40});
   }
   while (_draws == draws && sys_timestamp_ms() - start < 1000) {
-    pix_poll();
+    test_pix_poll();
   }
   test_assert(_draws == draws + 1);
   while (dev_uc8151_busy(uc8151) && sys_timestamp_ms() - start < 10000) {
@@ -85,7 +86,7 @@ static uint32_t _refresh(pix_display_t *display, dev_uc8151_t *uc8151, bool all)
   }
   uint32_t ms = (uint32_t)(sys_timestamp_ms() - start);
   test_assert(!dev_uc8151_busy(uc8151));
-  pix_poll();
+  test_pix_poll();
   return ms;
 }
 
@@ -128,12 +129,12 @@ test_main_hw(0) {
   // panel's refreshed. BUSY can go high between its check and the poll's, when
   // the poll redraws it, and that's the second refresh, which is waited for too.
   start = sys_timestamp_ms();
-  test_assert(pix_poll() && _draws == 1);
+  test_assert(test_pix_poll() && _draws == 1);
   bool refreshing = dev_uc8151_busy(uc8151);
   pix_display_invalidate_all(display);
   bool redrawn = false;
   while (dev_uc8151_busy(uc8151) && sys_timestamp_ms() - start < 10000) {
-    if (pix_poll()) {
+    if (test_pix_poll()) {
       redrawn = true;
       break;
     }

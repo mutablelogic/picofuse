@@ -5,6 +5,7 @@
 #include <picofuse/sys.h>
 #include <stdio.h>
 #include <string.h>
+#include <test/pix.h>
 #include <test/test.h>
 #include <hardware/clocks.h>
 
@@ -53,7 +54,7 @@ static void _step(pix_display_t *display) {
   pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
   _square.x = (int16_t)((_square.x + 8) % (pix_display_size(display).w - SQUARE));
   pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
-  pix_poll();
+  test_pix_poll();
   hw_poll(); // which feeds the watchdog
 }
 

@@ -3,6 +3,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 #include <hardware/clocks.h>
 
@@ -12,7 +13,7 @@
 // the corners upside down, the backlight dimmed and back, and a beep; then at 480x480,
 // at 150 MHz, the corners, the bars, and a white square moving across them,
 // and at 200 MHz, the bars and the square, with PSRAM checked as each is
-// shown. Pico-only, on the pimoroni_presto board.
+// shown, and the square again, drawn by a run loop from core 1. Pico-only, on the pimoroni_presto board.
 
 #define STEP_MS 1500
 #define CORNER 40
@@ -51,7 +52,7 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
 static void _wait(uint32_t ms) {
   uint64_t start = sys_timestamp_ms();
   while (sys_timestamp_ms() - start < ms) {
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
 }
@@ -105,9 +106,61 @@ static void _move(dev_presto_t *presto, const char *name) {
     _square.x = (int16_t)((sys_timestamp_ms() - start) * 400 / STEP_MS);
     pix_display_invalidate(display, old, (pix_size_t){SQUARE, SQUARE});
     pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
-    pix_poll();
+    test_pix_poll();
     sys_sleep_ms(5);
   }
+}
+
+// The square moved across the bars by the run loop on every core, while
+// worker 0's held, so it's drawn from core 1. Last, as the run loop's shutdown
+// shuts the test's queue down
+#define HOLD ((sys_event_t)(uintptr_t)1)
+static uint64_t _run_start;
+static sys_atomic_t _run_draws, _run_elsewhere;
+
+static void _draw_run(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
+  _draw(display, bitmap, userdata);
+  sys_atomic_inc(&_run_draws);
+  if (sys_thread_core() != 0) {
+    sys_atomic_inc(&_run_elsewhere);
+  }
+  uint64_t elapsed = sys_timestamp_ms() - _run_start;
+  if (elapsed >= STEP_MS) {
+    sys_runloop_shutdown(0);
+    return;
+  }
+  pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
+  _square.x = (int16_t)(elapsed * 400 / STEP_MS);
+  pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
+}
+
+static void _run_poll(void) { pix_poll(test_pix(NULL)); }
+
+static void _run_event(sys_event_t event) {
+  if (pix_event_owned(test_pix(NULL), event)) {
+    pix_draw(test_pix(NULL), event);
+  } else if (event == HOLD) {
+    sys_sleep_ms(STEP_MS);
+  }
+}
+
+static void _run(dev_presto_t *presto, const char *name) {
+  sys_event_queue_t *queue;
+  test_pix(&queue);
+  pix_display_t *display = dev_presto_display(presto);
+  _pattern = 2;
+  _square.x = 0;
+  sys_atomic_init(&_run_draws, 0);
+  sys_atomic_init(&_run_elsewhere, 0);
+  pix_display_set_callback(display, _draw_run, NULL);
+  pix_display_invalidate_all(display);
+  sys_printf("[dev_presto] %s\n", name);
+  _run_start = sys_timestamp_ms();
+  test_assert(sys_event_queue_try_push_main(queue, HOLD));
+  test_assert(sys_runloop_run(0, queue, NULL, _run_event, _run_poll, NULL) == 0);
+  sys_printf("[dev_presto] %u draws, %u from core 1\n", (unsigned)sys_atomic_get(&_run_draws),
+             (unsigned)sys_atomic_get(&_run_elsewhere));
+  test_assert(sys_atomic_get(&_run_elsewhere) > 0);
 }
 
 // The square where the screen's touched, for TOUCH_MS, with each touch printed
@@ -130,7 +183,7 @@ static void _touch(dev_presto_t *presto, const char *name) {
   uint64_t start = sys_timestamp_ms();
   while (sys_timestamp_ms() - start < TOUCH_MS) {
     hid_poll(hid);
-    pix_poll();
+    test_pix_poll();
     sys_event_t event = sys_event_queue_timed_pop(queue, 5);
     if (event == NULL || !hid_event_owned(hid, event)) {
       continue;
@@ -221,5 +274,6 @@ test_main_hw(0) {
   _show(presto, 1, "bars, 480 at 200 MHz");
   _check_psram();
   _move(presto, "moving square, 480 at 200 MHz");
+  _run(presto, "moving square, 480, drawn from core 1");
   dev_presto_deinit(presto);
 }

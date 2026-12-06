@@ -2,6 +2,7 @@
 #include <picofuse/hid.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 
 // dev_inkypack_init() on a Pimoroni Pico Inky Pack: three boxes along the
@@ -72,7 +73,7 @@ test_main_hw(0) {
   test_assert(buttons == 3);
 
   // The first refresh: a pack's busy for it, and one which isn't attached isn't
-  test_assert(pix_poll());
+  test_assert(test_pix_poll());
   bool attached = dev_uc8151_busy(dev_inkypack_uc8151(inky));
   sys_printf("[dev_inkypack] %s\n", attached ? "press A, B or C" : "no Inky Pack attached");
 
@@ -80,7 +81,7 @@ test_main_hw(0) {
   uint64_t start = sys_timestamp_ms();
   while (attached && sys_timestamp_ms() - start < RUN_MS) {
     hid_poll(hid);
-    pix_poll();
+    test_pix_poll();
     sys_event_t event = sys_event_queue_timed_pop(queue, 10);
     if (event == NULL || !hid_event_owned(hid, event)) {
       continue;

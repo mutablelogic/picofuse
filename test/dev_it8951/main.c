@@ -2,6 +2,7 @@
 #include <picofuse/hw.h>
 #include <picofuse/pix.h>
 #include <picofuse/sys.h>
+#include <test/pix.h>
 #include <test/test.h>
 #include <unistd.h>
 
@@ -77,7 +78,7 @@ static uint32_t _refresh(pix_display_t *display, dev_it8951_t *it8951, bool all)
                            (pix_size_t){.w = size.w, .h = 120});
   }
   while (_draws == draws && sys_timestamp_ms() - start < 10000) {
-    pix_poll();
+    test_pix_poll();
   }
   test_assert(_draws == draws + 1);
   while (dev_it8951_busy(it8951) && sys_timestamp_ms() - start < 10000) {
@@ -85,7 +86,7 @@ static uint32_t _refresh(pix_display_t *display, dev_it8951_t *it8951, bool all)
   }
   uint32_t ms = (uint32_t)(sys_timestamp_ms() - start);
   test_assert(!dev_it8951_busy(it8951));
-  pix_poll();
+  test_pix_poll();
   return ms;
 }
 

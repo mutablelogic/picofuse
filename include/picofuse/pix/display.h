@@ -19,6 +19,7 @@
  */
 #pragma once
 #include "bitmap.h"
+#include <picofuse/sys/event.h>
 #include <stdbool.h>
 
 /**
@@ -59,8 +60,9 @@ typedef struct pix_display_t pix_display_t;
  * itself.
  * @param userdata Opaque pointer, as passed to `pix_display_set_callback()`.
  *
- * Called internally, from within `pix_poll()`, whenever this display's
- * backend reports it's due a redraw - never called directly.
+ * Called by pix_draw(), on whichever worker takes the display's draw event,
+ * one draw at a time for each display - never called directly. A display
+ * whose backend is the main worker's, such as SDL's, is drawn there.
  */
 typedef void (*pix_display_draw_t)(pix_display_t *display, pix_bitmap_t *bitmap,
                                    void *userdata);
@@ -103,8 +105,8 @@ void pix_display_set_interval(pix_display_t *display, uint32_t interval_ms);
  *
  * The areas marked since the last redraw are combined into one rectangle
  * which covers them all, which pix_display_dirty() returns, and the display
- * is redrawn by pix_poll() once its interval has passed and its backend is
- * ready. Safe to call from any thread, including from a draw callback, when
+ * is redrawn, by pix_draw(), once its interval has passed and its backend
+ * is ready (see pix_poll()). Safe to call from any thread, including from a draw callback, when
  * the area is redrawn next time.
  */
 void pix_display_invalidate(pix_display_t *display, pix_point_t origin,
@@ -157,24 +159,90 @@ void pix_display_deinit(pix_display_t *display);
 /** @} */
 
 ///////////////////////////////////////////////////////////////////////////////
-// SCHEDULING
+// DISPLAY MANAGER
 
-/** @name Scheduling
+/** @name Display manager
  * @{ */
 
 /**
- * @brief Service whichever allocated display needs updating.
+ * @brief The display manager, which posts a display's draw as an event.
  * @ingroup Pixel
- * @return `true` if a display was redrawn.
  *
- * Call this from the application's own main loop. It polls every display's
- * backend, and redraws the next display which has changed (see
- * pix_display_invalidate()), whose interval has passed (see
- * pix_display_set_interval()), whose backend is ready, and which has a draw
- * callback (see `pix_display_set_callback()`): it locks it, runs the
- * callback, and unlocks it again. A display which hasn't changed isn't
- * redrawn.
+ * The counterpart of HID's hid_t: HID turns input into events, and this
+ * turns "a display can draw" into events, which are drawn by whichever
+ * worker takes them. There's one, as there's one hid_t, and every display
+ * belongs to it.
+ *
+ * @code
+ *   pix_t *pix = pix_init(queue);
+ *
+ *   // In the run loop's poll callback, on any worker
+ *   pix_poll(pix);
+ *
+ *   // In its event handler
+ *   if (pix_event_owned(pix, event)) {
+ *     pix_draw(pix, event);
+ *   }
+ * @endcode
+ *
+ * Without a run loop, call pix_poll(), then pop the queue and pix_draw()
+ * what's the display manager's.
  */
-bool pix_poll(void);
+typedef struct pix_t pix_t;
+
+/**
+ * @brief Start the display manager, which posts draws to a queue.
+ * @ingroup Pixel
+ * @param queue The queue to post draws to, such as the run loop's.
+ * @return The display manager, or `NULL` if @p queue is `NULL`, or it's
+ * already started.
+ */
+pix_t *pix_init(sys_event_queue_t *queue);
+
+/**
+ * @brief Stop the display manager. Draws which are still queued aren't drawn.
+ * @ingroup Pixel
+ * @param pix The display manager. Safe to call on `NULL`.
+ */
+void pix_deinit(pix_t *pix);
+
+/**
+ * @brief Poll the displays, and post a draw for each which is due.
+ * @ingroup Pixel
+ * @param pix The display manager.
+ * @return `true` if a draw was posted.
+ *
+ * Polls every display's backend, and posts a draw for each which has changed
+ * (see pix_display_invalidate()), whose interval has passed (see
+ * pix_display_set_interval()), whose backend is ready, and which has a draw
+ * callback (see `pix_display_set_callback()`), unless one is already posted.
+ * A display whose backend is the main worker's, such as SDL's, is only
+ * polled on the main worker, and its draw is posted to the main ring (see
+ * sys_runloop_post_main()). Safe on any worker, and on several at once.
+ */
+bool pix_poll(pix_t *pix);
+
+/**
+ * @brief Whether an event is a draw the display manager posted.
+ * @ingroup Pixel
+ * @param pix The display manager.
+ * @param event An event taken from the queue.
+ * @return `true` if it's a display's draw, for pix_draw().
+ */
+bool pix_event_owned(const pix_t *pix, sys_event_t event);
+
+/**
+ * @brief Draw the display an event's for, on this worker.
+ * @ingroup Pixel
+ * @param pix The display manager.
+ * @param event An event for which pix_event_owned() is `true`.
+ * @return `true` if it was drawn: its backend is locked, its draw callback
+ * run, and it's unlocked again.
+ *
+ * What's invalidated while it draws is drawn by the next one, once the
+ * display's ready again. An event for a display which has been deinitialized
+ * since is ignored.
+ */
+bool pix_draw(pix_t *pix, sys_event_t event);
 
 /** @} */
