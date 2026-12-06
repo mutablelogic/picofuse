@@ -1843,3 +1843,12 @@ picofuse_test(net_031
 	net_031/main.c
 	LIBRARIES picofuse-net
 )
+
+# Closing from a callback on the thread which calls it: listeners deinitialized
+# from their accept callbacks, and a connection closed from its read callback
+# (#117) - see net_032/main.c
+picofuse_test(net_032
+	net_032/main.c
+	LIBRARIES picofuse-net
+	TESTRUNNER_TIMEOUT 30
+)

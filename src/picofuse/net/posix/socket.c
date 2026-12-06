@@ -62,6 +62,7 @@ typedef struct {
   // a plain bool, for the same cross-thread-visibility reason
   // hw/posix/uart.c's own _hw_uart_ctx_t.running is.
   sys_atomic_t running;
+  bool released;       // closed from its own callback, so its thread frees it
   sys_waitgroup_t *wg; // signaled by the thread just before it exits
   sys_mutex_t *lock;   // guards everything below, shared with the thread
   sys_iostream_t *stream;
@@ -133,6 +134,12 @@ void _net_sockaddr_to_addr(const struct sockaddr_storage *sa,
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONNECTED STREAM (net_open(), and each TCP connection listener.c accepts)
+
+// The connection whose callback this thread is calling mid-loop, so a close from
+// within it leaves the freeing to the thread, rather than waiting on itself (#117)
+static _Thread_local _net_conn_ctx_t *_net_conn_calling;
+
+static void _net_conn_ctx_free(_net_conn_ctx_t *ctx);
 
 static void _net_conn_rx_thread(void *arg) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)arg;
@@ -244,7 +251,16 @@ static void _net_conn_rx_thread(void *arg) {
     sys_mutex_unlock(ctx->lock);
 
     if (callback != NULL) {
+      _net_conn_calling = ctx;
       callback(ctx->stream, sys_iostream_event_read, userdata);
+      _net_conn_calling = NULL;
+      if (ctx->released) {
+        // Closed from the callback: its stream's gone, so there's no last
+        // notification, and nothing waits for this thread
+        sys_waitgroup_done(ctx->wg);
+        _net_conn_ctx_free(ctx);
+        return;
+      }
     }
   }
 
@@ -404,10 +420,15 @@ static void _net_conn_ctx_free(_net_conn_ctx_t *ctx) {
   sys_free(ctx);
 }
 
-// Wakes the thread, rather than waiting for its poll() to time out
+// Wakes the thread, rather than waiting for its poll() to time out. From the
+// thread's own callback, the thread frees it instead, once that returns.
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
   sys_atomic_set(&ctx->running, 0);
+  if (_net_conn_calling == ctx) {
+    ctx->released = true; // its thread frees it, once its callback returns
+    return;
+  }
   char c = 1;
   ssize_t n = write(ctx->wake[1], &c, 1);
   (void)n;
