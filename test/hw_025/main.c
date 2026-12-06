@@ -95,14 +95,14 @@ test_main_hw(0) {
 
   // In memory: from the heap, or an arena, zeroed, read and written within
   // it, and freed by deinit
-  test_assert(hw_block_arena_init(NULL, 0, 512) == NULL);
-  test_assert(hw_block_arena_init(NULL, 4, 0) == NULL);
-  test_assert(hw_block_arena_init(NULL, SIZE_MAX, 512) == NULL);
+  test_assert(hw_block_init_arena(NULL, 0, 512) == NULL);
+  test_assert(hw_block_init_arena(NULL, 4, 0) == NULL);
+  test_assert(hw_block_init_arena(NULL, SIZE_MAX, 512) == NULL);
   sys_mem_arena_t *arena = sys_mem_arena_init(4096, NULL, sys_malloc, sys_free);
   test_assert(arena != NULL);
-  test_assert(hw_block_arena_init(arena, 16, 512) == NULL); // more than it has
+  test_assert(hw_block_init_arena(arena, 16, 512) == NULL); // more than it has
   for (int heap = 0; heap < 2; heap++) {
-    block = hw_block_arena_init(heap ? NULL : arena, 4, 512);
+    block = hw_block_init_arena(heap ? NULL : arena, 4, 512);
     test_assert(block != NULL && hw_block_count(block) == 4 && hw_block_size(block) == 512);
     uint8_t in[512], out[512];
     memset(in, 0xA5, sizeof(in));

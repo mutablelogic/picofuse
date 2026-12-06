@@ -104,7 +104,7 @@ static void on_poll(void) {
 }
 
 test_main_hw(0) {
-  _block = hw_block_flash_init(FLASH_SECTOR_BYTES);
+  _block = hw_block_init_flash(FLASH_SECTOR_BYTES);
   test_assert(_block != NULL);
 
   _round_lock = sys_mutex_init();

@@ -19,9 +19,9 @@
  * dispatch through a backend-supplied `hw_block_callbacks_t` (see
  * `src/picofuse/hw/block/private.h`), so the same four calls work
  * regardless of what's actually backing the handle: on-chip flash
- * (`hw/flash.h`'s @ref hw_block_flash_init), SD cards (`hw/sdcard.h`), block
+ * (`hw/flash.h`'s @ref hw_block_init_flash), SD cards (`hw/sdcard.h`), block
  * devices and disk images on a host (hw_block_init_device()), and memory
- * (hw_block_arena_init()). Handles come from a small fixed-size pool
+ * (hw_block_init_arena()). Handles come from a small fixed-size pool
  * (@ref BLOCK_MAX_CAPACITY) with a fixed amount of backend-private state
  * embedded in each one (@ref BLOCK_CONTEXT_SIZE), not the heap.
  */
@@ -111,11 +111,11 @@ hw_block_t *hw_block_init_device(const char *path, bool write);
  * and whatever was on it is gone.
  *
  * @code
- *   hw_block_t *disk = hw_block_arena_init(NULL, 256, 512); // 128 KB
+ *   hw_block_t *disk = hw_block_init_arena(NULL, 256, 512); // 128 KB
  *   fs_volume_t *volume = fs_volume_format(disk, fs_volume_littlefs, NULL);
  * @endcode
  */
-hw_block_t *hw_block_arena_init(sys_mem_arena_t *arena, size_t count, size_t size);
+hw_block_t *hw_block_init_arena(sys_mem_arena_t *arena, size_t count, size_t size);
 
 /** @} */
 

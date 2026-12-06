@@ -6,17 +6,17 @@
  *
  * A @ref Block backend for the Pico's own on-chip flash - the same
  * physical flash the running program itself is stored in, not an
- * external SPI/QSPI flash chip. @ref hw_block_flash_init reserves whole
+ * external SPI/QSPI flash chip. @ref hw_block_init_flash reserves whole
  * erase sectors from whatever's left after the program image's own end
  * (`__flash_binary_end`) and any regions already reserved by an earlier
  * call, so it never overlaps the running program; @ref
  * hw_block_flash_get_capacity reports how much of that remaining space
  * is still available. Because it's the same flash the CPU executes from,
  * erasing/programming it takes the whole system offline for the
- * duration (see @ref hw_block_flash_init's own doc) - reading is
+ * duration (see @ref hw_block_init_flash's own doc) - reading is
  * unaffected.
  *
- * Pico-only. On every other platform, @ref hw_block_flash_init always
+ * Pico-only. On every other platform, @ref hw_block_init_flash always
  * returns `NULL` and @ref hw_block_flash_get_capacity always returns `0`
  * - there's no equivalent concept of "the program's own on-chip flash"
  * on a host OS.
@@ -50,7 +50,7 @@
  * erase or write, which returns `false`. Call them from a thread, not an
  * interrupt.
  */
-hw_block_t *hw_block_flash_init(size_t size_bytes);
+hw_block_t *hw_block_init_flash(size_t size_bytes);
 
 /**
  * @brief Return the maximum currently available flash block size.

@@ -18,7 +18,7 @@ void _hw_flash_memory_get_usage(size_t *total_bytes, size_t *used_bytes,
   }
 }
 
-hw_block_t *hw_block_flash_init(size_t size_bytes) {
+hw_block_t *hw_block_init_flash(size_t size_bytes) {
   (void)size_bytes;
   return NULL;
 }

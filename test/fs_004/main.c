@@ -128,7 +128,7 @@ static void _both_cores(void) {
 ///////////////////////////////////////////////////////////////////////////////
 
 test_main_hw(0) {
-  hw_block_t *block = hw_block_flash_init(REGION);
+  hw_block_t *block = hw_block_init_flash(REGION);
   test_assert(block != NULL);
   test_assert(hw_block_erase_size(block) > hw_block_size(block));
 
@@ -154,7 +154,7 @@ test_main_hw(0) {
   // There again, mounted again, on a new handle for the same flash
   fs_volume_deinit(volume);
   hw_block_deinit(block);
-  block = hw_block_flash_init(REGION);
+  block = hw_block_init_flash(REGION);
   test_assert(block != NULL);
   volume = fs_volume_init(block);
   test_assert(volume != NULL);
