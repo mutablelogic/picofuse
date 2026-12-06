@@ -53,14 +53,16 @@ void _hw_led_poll(void) {
   for (size_t i = 0; i < HW_LED_POOL_CAPACITY; i++) {
     hw_led_t *led = &_hw_led_pool[i];
 
+    // A flip another worker's still writing waits for it, and the next poll
     _HW_LED_LOCK();
-    bool pending = _hw_led_valid(led) && led->blink.flip_pending;
+    bool pending = _hw_led_valid(led) && led->blink.flip_pending && !led->blink.writing;
     bool desired = led->blink.desired;
     uint8_t index = led->blink.index;
     pix_color_t on_color = led->blink.on_color;
     bool finished = pending && led->blink.timer == NULL;
     if (pending) {
       led->blink.flip_pending = false;
+      led->blink.writing = true;
     }
     _HW_LED_UNLOCK();
 
@@ -76,6 +78,9 @@ void _hw_led_poll(void) {
       } else if (led->ops->set != NULL) {
         led->ops->set(led, index, desired);
       }
+      _HW_LED_LOCK();
+      led->blink.writing = false;
+      _HW_LED_UNLOCK();
     }
     if (finished) {
       sys_atomic_dec(&_hw_led_active_blinks);

@@ -57,6 +57,7 @@ typedef struct {
   sys_timer_t *timer; // NULL when no blink is active on this handle
   uint8_t index;      // which LED index the active blink applies to
   bool desired;        // on/off state _hw_led_poll() should apply next
+  bool writing;        // a worker's applying a flip, so others leave it pending
   bool flip_pending;   // set by the timer callback, cleared once
                        // _hw_led_poll() has applied `desired`
   bool repeating;      // keep flipping until canceled, vs. stop after the
