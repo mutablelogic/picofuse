@@ -171,6 +171,11 @@ void _hw_watchdog_module_exit(void) { hw_watchdog_deinit(&_hw_watchdog); }
 void _hw_watchdog_poll(void) {
   hw_watchdog_t *watchdog = &_hw_watchdog;
 
+  // Only the main worker feeds it (see hw/pico/watchdog.c)
+  if (!sys_runloop_main()) {
+    return;
+  }
+
   if (!_hw_watchdog_is_valid(watchdog) || watchdog->disable ||
       watchdog->reset_armed) {
     return;
