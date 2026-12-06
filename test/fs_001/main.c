@@ -5,6 +5,9 @@
 #include <string.h>
 #include <test/test.h>
 
+FS_VOLUME_LINK_FAT();
+FS_VOLUME_LINK_LITTLEFS();
+
 // fs_volume_*() on a RAM disk: nothing on it; FAT and LittleFS formatted, FAT
 // larger than its device refused,
 // labelled, mounted again and found, each over the other; labels set, upper

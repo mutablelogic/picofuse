@@ -5,6 +5,9 @@
 #include <string.h>
 #include <test/test.h>
 
+FS_VOLUME_LINK_FAT();
+FS_VOLUME_LINK_LITTLEFS();
+
 // Files and directories on a RAM disk, formatted FAT and then LittleFS, the
 // same on each: files written, read back, appended to, emptied, sought in and
 // past their end; paths checked; directories made, listed, with a callback

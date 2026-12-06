@@ -151,6 +151,7 @@ struct fs_volume_backend_t {
 ///////////////////////////////////////////////////////////////////////////////
 // BACKENDS
 
+// volume.c refers to them weakly on a Pico (see FS_VOLUME_LINK_FAT())
 #ifdef PICOFUSE_FATFS
 extern const fs_volume_backend_t _fs_fatfs_backend;
 #endif

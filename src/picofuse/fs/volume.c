@@ -11,9 +11,23 @@
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
+// Weak on a Pico, so a filesystem's code is linked only when the program refers
+// to it as well, with FS_VOLUME_LINK_FAT() or FS_VOLUME_LINK_LITTLEFS(), and is
+// NULL otherwise. A host links both: macOS's linker can't leave a weak
+// reference to an archive's symbol unresolved.
+#ifdef SYSTEM_NAME_PICO
+#ifdef PICOFUSE_FATFS
+#pragma weak _fs_fatfs_backend
+#endif
+#ifdef PICOFUSE_LITTLEFS
+#pragma weak _fs_littlefs_backend
+#endif
+#endif
+
 // The filesystems mounting looks for, in order: FAT first, as a card that's
 // been LittleFS keeps some of it until it's overwritten, while LittleFS, and
-// formatting, overwrite FAT's partition table and boot sector
+// formatting, overwrite FAT's partition table and boot sector. On a Pico, each
+// is NULL unless the program links it (see FS_VOLUME_LINK_FAT()).
 static const fs_volume_backend_t *const _fs_volume_backends[] = {
 #ifdef PICOFUSE_FATFS
     &_fs_fatfs_backend,
@@ -21,8 +35,9 @@ static const fs_volume_backend_t *const _fs_volume_backends[] = {
 #ifdef PICOFUSE_LITTLEFS
     &_fs_littlefs_backend,
 #endif
-    NULL,
+    NULL, // so it's never empty
 };
+#define FS_VOLUME_BACKENDS (sizeof(_fs_volume_backends) / sizeof(_fs_volume_backends[0]))
 
 // The volumes, and the mutex every call on them holds, made when it's first
 // needed: one at a time, as FatFs's buffer for long names is shared
@@ -173,7 +188,10 @@ fs_volume_t *fs_volume_init(hw_block_t *block) {
     return NULL;
   }
   fs_volume_t *volume = NULL;
-  for (size_t i = 0; volume == NULL && _fs_volume_backends[i] != NULL; i++) {
+  for (size_t i = 0; volume == NULL && i < FS_VOLUME_BACKENDS; i++) {
+    if (_fs_volume_backends[i] == NULL) {
+      continue;
+    }
     volume = _fs_volume_alloc(block, _fs_volume_backends[i]);
     if (volume == NULL) {
       break;
@@ -189,8 +207,8 @@ fs_volume_t *fs_volume_init(hw_block_t *block) {
 
 fs_volume_t *fs_volume_format(hw_block_t *block, fs_volume_type_t type, const char *label) {
   const fs_volume_backend_t *backend = NULL;
-  for (size_t i = 0; _fs_volume_backends[i] != NULL; i++) {
-    if (_fs_volume_backends[i]->type == type) {
+  for (size_t i = 0; i < FS_VOLUME_BACKENDS; i++) {
+    if (_fs_volume_backends[i] != NULL && _fs_volume_backends[i]->type == type) {
       backend = _fs_volume_backends[i];
     }
   }

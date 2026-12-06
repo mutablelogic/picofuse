@@ -4,6 +4,9 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
+FS_VOLUME_LINK_FAT();
+FS_VOLUME_LINK_LITTLEFS();
+
 // The SD card in a Pimoroni Presto's slot, from dev_presto_sdcard_init(),
 // which is started once at a time, and again once it's released, mounted: its
 // filesystem, label and space. Read only, so a card's contents are safe.
