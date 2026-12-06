@@ -30,8 +30,10 @@ void hw_exit(void);
  *
  * Call it from any worker, or from several at once. Each part is polled by
  * one at a time: on a Pico, Wi-Fi by whichever worker gets to it first, and
- * USB only on the core which called hw_usb_init(). LEDs, the watchdog and
- * block devices, such as an SD card, are polled from any of them.
+ * USB only on the core which called hw_usb_init(). LEDs and block devices,
+ * such as an SD card, are polled from any of them. The watchdog's fed only on
+ * the main worker (see sys_runloop_main()), so a board whose main worker's
+ * stuck is still reset.
  */
 void hw_poll(void);
 

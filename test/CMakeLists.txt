@@ -473,6 +473,12 @@ picofuse_test(sys_126
 	sys_126/main.c
 )
 
+# Every worker polls, and the others keep polling while worker 0's held in a
+# long event - see sys_127/main.c
+picofuse_test(sys_127
+	sys_127/main.c
+)
+
 # sys_string_open
 picofuse_test(sys_078
 	sys_078/main.c

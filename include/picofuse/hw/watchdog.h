@@ -9,7 +9,9 @@
  *
  * After enabling the watchdog, applications should call `hw_poll()` regularly
  * so the watchdog can be fed. If feeding stops for longer than the supported
- * timeout, the backend triggers a reset action.
+ * timeout, the backend triggers a reset action. With a run loop, only the main
+ * worker's hw_poll() feeds it, so it resets a board whose main worker is stuck,
+ * even while the others poll.
  *
  * `hw_watchdog_reset()` arms a delayed device reset (a reboot) without
  * requiring additional polling. The pending reset can be cancelled by

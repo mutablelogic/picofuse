@@ -58,6 +58,10 @@ static void on_event(sys_event_t event) {
 }
 
 static void on_poll(void) {
+  // Core 0's, as every worker polls
+  if (!sys_runloop_main()) {
+    return;
+  }
   if (sys_atomic_get(&_worker_ready) == 0u ||
       sys_atomic_get(&_completed) != 0u) {
     return;

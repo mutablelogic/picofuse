@@ -79,12 +79,17 @@ typedef void (*sys_runloop_init_func_t)(uint8_t worker_index);
 typedef void (*sys_runloop_event_func_t)(sys_event_t event);
 
 /**
- * @brief Optional periodic poll callback invoked by worker 0.
+ * @brief Optional periodic poll callback, invoked by every worker.
  * @ingroup SystemEventRunloop
  *
- * This callback is executed once per timed runloop wait iteration before
- * dispatched events are handled. Pass `NULL` when no periodic polling is
- * required.
+ * Each worker calls it after each wait for an event, whether one came or
+ * not, so at least every few milliseconds while idle, and between events
+ * while busy. While one worker's in a long event, the others keep polling.
+ * It runs on several workers at once, so what it calls must be safe from any
+ * of them: hid_poll() and hw_poll() are, and skip the parts tied to the main
+ * worker elsewhere. Work which is the main worker's, such as drawing to an
+ * SDL window, checks sys_runloop_main() first. Pass `NULL` when no periodic
+ * polling is required.
  */
 typedef void (*sys_runloop_poll_func_t)(void);
 
@@ -116,7 +121,7 @@ typedef void (*sys_runloop_exit_func_t)(uint8_t worker_index);
  *              sys_runloop_run() neither initializes nor deinitializes it.
  * @param init_fn  Called once per worker before it starts. May be `NULL`.
  * @param event_fn Handler invoked on a worker for each event dequeued.
- * @param poll_fn Optional periodic poll callback invoked by worker 0.
+ * @param poll_fn Optional periodic poll callback, invoked by every worker.
  *                May be `NULL`.
  * @param exit_fn  Called once per worker after the queue is drained. May be
  * `NULL`.

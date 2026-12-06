@@ -68,7 +68,9 @@ void _hw_watchdog_module_exit(void) { hw_watchdog_deinit(&_hw_watchdog); }
 
 // Called from hw_poll()
 void _hw_watchdog_poll(void) {
-  if (sys_atomic_get(&_hw_watchdog_active) == 0u) {
+  // Only the main worker feeds it, so it still resets a board whose main worker's
+  // stuck while others poll
+  if (sys_atomic_get(&_hw_watchdog_active) == 0u || !sys_runloop_main()) {
     return;
   }
 

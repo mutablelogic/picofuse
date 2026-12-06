@@ -9,11 +9,7 @@
 #pragma clang diagnostic ignored "-Watomic-alignment"
 #endif
 
-#ifdef SYSTEM_NAME_PICO
-#define _SYS_RUNLOOP_WORKER_WAIT_MS 10u
-#endif
-
-// How often worker 0 re-checks the queue while idle, so poll_fn (if any)
+// How often a worker re-checks the queue while idle, so poll_fn (if any)
 // keeps firing at a steady cadence: often enough that a display redraws at
 // its own rate, as with more than one worker, the others take most events,
 // so worker 0 is mostly idle - at 50 ms, a 47 Hz display redrew 20 times a
@@ -46,12 +42,11 @@ typedef struct sys_runloop_worker_t {
  * be called by threads the caller started *before* sys_runloop_run(), so
  * reading/writing `queue` needs real synchronization - see `lock` below.
  *
- * `shutdown_requested` only matters to worker 0: sys_event_queue_pop()
- * (used by every other worker) is unambiguous - it returns NULL only once
- * shut down and drained - but worker 0 uses sys_event_queue_timed_pop() so
- * poll_fn keeps firing while idle, and *that* returns NULL both on a
- * plain timeout and once shut down and drained. This flag, plus rechecking
- * sys_event_queue_empty(), is what tells worker 0's loop the two apart. It's
+ * `shutdown_requested`: every worker waits with a timed pop, so poll_fn keeps
+ * firing while idle, and that returns NULL both on a plain timeout and once
+ * shut down. This flag tells them apart: worker 0 also rechecks
+ * sys_event_queue_empty(), as it drains both rings, and the others stop as
+ * soon as any's empty. It's
  * a sys_atomic_t (unlike `queue`) because it's self-contained - nothing
  * else needs to be ordered relative to it - so the relaxed atomicity
  * sys_atomic_t provides is already enough.
@@ -113,9 +108,8 @@ static _Thread_local bool _sys_runloop_on_main = false;
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-/** @brief Entry point for workers 1..num_workers-1. Drains the queue with a
- * plain blocking pop() - unlike worker 0, it never needs to poll, so NULL
- * unambiguously means "shut down and drained". */
+/** @brief Entry point for workers 1..num_workers-1. Takes any's events, polls
+ * after each pop as worker 0 does, and exits once it's stopping and any's empty. */
 static void _sys_runloop_worker(void *arg) {
   const sys_runloop_worker_t *worker = arg;
   const sys_runloop_t *runloop = worker->runloop;
@@ -129,24 +123,20 @@ static void _sys_runloop_worker(void *arg) {
 
   while (true) {
     // Only the any ring: the main ring's events are worker 0's
-#ifdef SYSTEM_NAME_PICO
     sys_event_t event = sys_event_queue_timed_pop_worker(runloop->queue, false,
-                                                         _SYS_RUNLOOP_WORKER_WAIT_MS);
-    if (event == NULL) {
-      // Any's empty: once it's stopping, worker 0 drains what's left of both rings,
-      // so this one doesn't wait for main's, which it can't take
-      if (sys_atomic_get(&runloop->shutdown_requested)) {
-        break;
-      }
+                                                         _SYS_RUNLOOP_POLL_INTERVAL_MS);
+    if (runloop->poll_fn != NULL) {
+      runloop->poll_fn();
+    }
+    if (event != NULL) {
+      runloop->event_fn(event);
       continue;
     }
-#else
-    sys_event_t event = sys_event_queue_timed_pop_worker(runloop->queue, false, 0);
-    if (event == NULL) {
+    // Any's empty: once it's stopping, worker 0 drains what's left of both rings,
+    // so this one doesn't wait for main's, which it can't take
+    if (sys_atomic_get(&runloop->shutdown_requested)) {
       break;
     }
-#endif
-    runloop->event_fn(event);
   }
 
   if (runloop->exit_fn != NULL) {

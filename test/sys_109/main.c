@@ -51,6 +51,10 @@ static void on_event(sys_event_t event) {
 
 // On core 0: locks out core 1, then posts events until core 1 has had both
 static void on_poll(void) {
+  // Core 0's, as every worker polls
+  if (!sys_runloop_main()) {
+    return;
+  }
   if (sys_atomic_get(&_worker_ready) == 0u || sys_atomic_get(&_mutex_done) != 0u) {
     return;
   }
