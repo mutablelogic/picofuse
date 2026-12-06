@@ -33,6 +33,11 @@ extern void _hw_block_poll(void);
 extern void _hw_watchdog_module_exit(void);
 extern void _hw_watchdog_poll(void);
 
+#if (PICO_CYW43_SUPPORTED && PICO_CYW43_ARCH_POLL) || defined(PICOFUSE_WIFI)
+// Held by the worker polling Wi-Fi, which the others skip
+static sys_atomic_t _hw_poll_wifi;
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
@@ -63,17 +68,25 @@ void hw_exit(void) {
 }
 
 /**
- * @brief Occasional polling function for the hardware system.
+ * @brief Occasional polling function for the hardware system: from any worker
+ * (see hw/init.h).
  */
 void hw_poll(void) {
+#if (PICO_CYW43_SUPPORTED && PICO_CYW43_ARCH_POLL) || defined(PICOFUSE_WIFI)
+  // Wi-Fi's polled by one worker at a time, and skipped by the others
+  uint32_t idle = 0u;
+  if (sys_atomic_compare_swap(&_hw_poll_wifi, &idle, 1u)) {
 #if PICO_CYW43_SUPPORTED && PICO_CYW43_ARCH_POLL
-  // Only meaningful under the poll architecture - under
-  // threadsafe_background, driver/lwIP work already happens on its own via
-  // interrupt, and cyw43_arch_poll() isn't there to call.
-  cyw43_arch_poll();
+    // Only meaningful under the poll architecture - under
+    // threadsafe_background, driver/lwIP work already happens on its own via
+    // interrupt, and cyw43_arch_poll() isn't there to call.
+    cyw43_arch_poll();
 #endif
 #ifdef PICOFUSE_WIFI
-  _hw_wifi_poll();
+    _hw_wifi_poll();
+#endif
+    sys_atomic_set(&_hw_poll_wifi, 0u);
+  }
 #endif
 #ifdef PICOFUSE_USB
   _hw_usb_poll();

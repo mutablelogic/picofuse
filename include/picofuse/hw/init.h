@@ -27,6 +27,11 @@ void hw_exit(void);
 /**
  * @brief Occasional polling function for the hardware system.
  * @ingroup Hardware
+ *
+ * Call it from any worker, or from several at once. Each part is polled by
+ * one at a time: on a Pico, Wi-Fi by whichever worker gets to it first, and
+ * USB only on the core which called hw_usb_init(). LEDs, the watchdog and
+ * block devices, such as an SD card, are polled from any of them.
  */
 void hw_poll(void);
 
