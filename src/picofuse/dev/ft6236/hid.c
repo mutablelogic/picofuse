@@ -81,14 +81,12 @@ hid_device_t *dev_ft6236_register_hid(hid_t *instance, dev_ft6236_t *ft6236,
     polling_interval_ms = FT6236_HID_MIN_POLLING_INTERVAL_MS;
   }
 
-  hid_device_t *device =
-      hid_register(instance, "touch", 0, hid_type_other, hid_class_touchscreen,
-                   polling_interval_ms, userdata, _dev_ft6236_hid_callbacks);
+  hid_device_t *device = hid_register_context(
+      instance, "touch", 0, hid_type_other, hid_class_touchscreen, polling_interval_ms,
+      userdata, &ft6236, sizeof(ft6236), _dev_ft6236_hid_callbacks);
   if (device == NULL) {
     return NULL;
   }
-
-  memcpy(device->context, &ft6236, sizeof(ft6236));
 
   // Replaces any callback already attached to ft6236
   dev_ft6236_set_callback(ft6236, _dev_ft6236_hid_touch, device);

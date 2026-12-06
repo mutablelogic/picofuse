@@ -70,9 +70,11 @@ static hid_device_t *_hid_device_retain(hid_t *instance, const char *name,
                                         uint32_t id, hid_type_t type,
                                         hid_class_t hid_class,
                                         uint32_t polling_interval_ms,
-                                        void *userdata,
+                                        void *userdata, const void *context,
+                                        size_t context_size,
                                         hid_device_callbacks_t callbacks) {
-  if (!_hid_valid(instance)) {
+  if (!_hid_valid(instance) || context_size > HID_DEVICE_CONTEXT_SIZE ||
+      (context == NULL && context_size != 0)) {
     return NULL;
   }
 
@@ -88,6 +90,11 @@ static hid_device_t *_hid_device_retain(hid_t *instance, const char *name,
       device->polling_interval_ms = polling_interval_ms;
       device->userdata = userdata;
       device->callbacks = callbacks;
+      if (context_size != 0) {
+        memcpy(device->context, context, context_size);
+      }
+      // Claimed, so no poll reads it until hid_register_context() has run its init
+      device->reading = true;
       instance->generations = instance->generations == UINT32_MAX ? 1 : instance->generations + 1;
       device->generation = instance->generations;
       device->type = type;
@@ -170,7 +177,6 @@ bool hid_poll(hid_t *instance) {
 
   bool processed = false;
   bool main = sys_runloop_main();
-  uint64_t poll_time_ms = sys_timestamp_ms();
   for (size_t i = 0; i < HID_DEVICE_CAPACITY; i++) {
     hid_device_t *device = &instance->devices[i];
 
@@ -185,7 +191,9 @@ bool hid_poll(hid_t *instance) {
     //
     // A device another worker's reading is skipped, and one which is the main
     // worker's is skipped on the others.
+    // The time's taken under the lock, so it's never before another worker's read
     _HID_LOCK();
+    uint64_t poll_time_ms = sys_timestamp_ms();
     bool due = device->type != hid_type_none && device->callbacks.read != NULL &&
                !device->reading && (main || !device->callbacks.main) &&
                (device->polling_interval_ms == 0 || device->last_event_ms == 0 ||
@@ -224,9 +232,18 @@ hid_device_t *hid_register(hid_t *instance, const char *name, uint32_t id,
                            hid_type_t type, hid_class_t hid_class,
                            uint32_t polling_interval_ms, void *userdata,
                            hid_device_callbacks_t callbacks) {
+  return hid_register_context(instance, name, id, type, hid_class, polling_interval_ms,
+                              userdata, NULL, 0, callbacks);
+}
+
+hid_device_t *hid_register_context(hid_t *instance, const char *name, uint32_t id,
+                                   hid_type_t type, hid_class_t hid_class,
+                                   uint32_t polling_interval_ms, void *userdata,
+                                   const void *context, size_t context_size,
+                                   hid_device_callbacks_t callbacks) {
   hid_device_t *device =
-      _hid_device_retain(instance, name, id, type, hid_class,
-                         polling_interval_ms, userdata, callbacks);
+      _hid_device_retain(instance, name, id, type, hid_class, polling_interval_ms,
+                         userdata, context, context_size, callbacks);
   if (device == NULL) {
     return NULL;
   }
@@ -239,6 +256,9 @@ hid_device_t *hid_register(hid_t *instance, const char *name, uint32_t id,
     _hid_device_release(device);
     return NULL;
   }
+  _HID_LOCK();
+  device->reading = false;
+  _HID_UNLOCK();
 
   sys_debugf("hid", "device registered: name=%s id=%08X type=%u", device->name,
              (unsigned)device->id, (unsigned)device->type);

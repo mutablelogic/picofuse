@@ -191,11 +191,34 @@ bool hid_poll(hid_t *instance);
  * @param userdata Opaque user data passed to callback functions.
  * @param callbacks Callback operation table.
  * @return Registered HID device descriptor, or NULL on failure.
+ *
+ * A worker may poll it as soon as this returns, so a backend whose callbacks
+ * need its context registers with hid_register_context() instead.
  */
 hid_device_t *hid_register(hid_t *instance, const char *name, uint32_t id,
                            hid_type_t type, hid_class_t hid_class,
                            uint32_t polling_interval_ms, void *userdata,
                            hid_device_callbacks_t callbacks);
+
+/**
+ * @brief Register a HID device, with its context already set.
+ * @ingroup HID
+ * @param context Bytes copied to the start of the device's context (see
+ * hid_device_context()) before any callback can run, or NULL.
+ * @param context_size How many, at most HID_DEVICE_CONTEXT_SIZE; the rest is
+ * zeroed. 0 if @p context is NULL.
+ * @return Registered HID device descriptor, or NULL on failure.
+ *
+ * As hid_register(), whose other parameters it takes. With hid_poll() on
+ * any worker, a device can be read as soon as it's registered, so a backend
+ * which keeps a handle or its state in the context sets it here rather than
+ * after registering.
+ */
+hid_device_t *hid_register_context(hid_t *instance, const char *name, uint32_t id,
+                                   hid_type_t type, hid_class_t hid_class,
+                                   uint32_t polling_interval_ms, void *userdata,
+                                   const void *context, size_t context_size,
+                                   hid_device_callbacks_t callbacks);
 
 /**
  * @brief Register a GPIO pin as HID input: its edges are key events.

@@ -175,9 +175,9 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   }
   uint32_t id =
       ((uint32_t)hw_gpio_bank(gpio) << 16) | (uint32_t)hw_gpio_pin(gpio);
-  hid_device_t *device = hid_register(instance, _hid_gpio_name, id,
-                                      hid_type_gpio, config->hid_class, 0,
-                                      userdata, _hid_gpio_device_callbacks);
+  hid_device_t *device =
+      hid_register_context(instance, _hid_gpio_name, id, hid_type_gpio, config->hid_class,
+                           0, userdata, &gpio, sizeof(gpio), _hid_gpio_device_callbacks);
   if (device == NULL) {
     hw_gpio_deinit(gpio);
     return NULL;
@@ -202,7 +202,6 @@ hid_device_t *_hid_register_gpio(hid_t *instance, hw_gpio_t *gpio,
   device->gpio_repeat_interval_ms = lock ? 0 : config->repeat_interval_ms;
   device->gpio_repeat_delay_ms =
       config->repeat_delay_ms == 0 ? HID_GPIO_REPEAT_DELAY_MS : config->repeat_delay_ms;
-  memcpy(device->context, &gpio, sizeof(gpio));
   _HID_UNLOCK();
 
   if (!hw_gpio_set_callback(gpio, _hid_gpio_callback, device)) {

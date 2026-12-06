@@ -475,20 +475,18 @@ hid_device_t *hid_register_evdev(hid_t *instance, const char *path,
     sys_free(evdev);
     return NULL;
   }
-  hid_device_t *device = hid_register(instance, "evdev", 0, hid_type_evdev, hid_class_unknown,
-                                      0, userdata, _hid_evdev_callbacks);
+  for (int i = 0; i < HID_EVDEV_SLOTS; i++) {
+    evdev->slots[i].id = -1;
+  }
+  hid_device_t *device =
+      hid_register_context(instance, "evdev", 0, hid_type_evdev, hid_class_unknown, 0,
+                           userdata, &evdev, sizeof(evdev), _hid_evdev_callbacks);
   if (device == NULL) {
     close(evdev->fd);
     sys_free(evdev);
     return NULL;
   }
   evdev->device = device;
-  for (int i = 0; i < HID_EVDEV_SLOTS; i++) {
-    evdev->slots[i].id = -1;
-  }
-  _HID_LOCK();
-  memcpy(device->context, &evdev, sizeof(evdev));
-  _HID_UNLOCK();
 
   // Read whenever it's readable, only on the watcher's thread: epoll reports
   // what's waiting already as soon as it's added

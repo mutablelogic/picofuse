@@ -370,13 +370,12 @@ hid_device_t *dev_presto_register_hid(dev_presto_t *presto, hid_t *instance, voi
     _dev_presto_touch_free(presto);
     return NULL;
   }
-  hid_device_t *device =
-      hid_register(instance, "touch", 0, hid_type_other, hid_class_touchscreen,
-                   PRESTO_TOUCH_POLL_MS, userdata, _dev_presto_touch_callbacks);
+  hid_device_t *device = hid_register_context(
+      instance, "touch", 0, hid_type_other, hid_class_touchscreen, PRESTO_TOUCH_POLL_MS,
+      userdata, &presto, sizeof(presto), _dev_presto_touch_callbacks);
   if (device == NULL) {
     return NULL;
   }
-  memcpy(device->context, &presto, sizeof(presto));
   presto->hid = instance;
   presto->touch = device;
   dev_ft6236_set_callback(presto->ft6236, _dev_presto_touch, device);

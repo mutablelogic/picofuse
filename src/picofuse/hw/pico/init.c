@@ -16,6 +16,9 @@ extern void _hw_wifi_poll(void);
 extern void _hw_usb_poll(void);
 #endif
 
+// Defined in adc.c.
+extern void _hw_adc_module_init(void);
+
 // Defined in flash.c.
 extern void _hw_flash_module_init(void);
 extern void _hw_flash_module_exit(void);
@@ -38,6 +41,7 @@ extern void _hw_watchdog_poll(void);
  */
 void hw_init(void) {
   adc_init();
+  _hw_adc_module_init();
   _hw_flash_module_init();
 
 #if PICO_CYW43_SUPPORTED

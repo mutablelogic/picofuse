@@ -138,16 +138,15 @@ hid_device_t *hid_register_timer(hid_t *instance, uint32_t id,
     return NULL;
   }
 
-  hid_device_t *device = hid_register(instance, "timer", id, hid_type_timer,
-                                      hid_class_unknown, 0, userdata,
-                                      _hid_timer_callbacks);
+  hid_device_t *device =
+      hid_register_context(instance, "timer", id, hid_type_timer, hid_class_unknown, 0,
+                           userdata, &timer, sizeof(timer), _hid_timer_callbacks);
   if (device == NULL) {
     sys_timer_deinit(timer);
     return NULL;
   }
 
   _HID_LOCK();
-  memcpy(device->context, &timer, sizeof(timer));
   device->timer_repeating = repeating;
   device->timer_remove_after_event = false;
   device->timer_pending = false;
