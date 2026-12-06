@@ -164,6 +164,25 @@ test_main_sys(0) {
   pix_display_deinit(display);
   test_assert(!pix_draw(_pix, event));
 
+  // A display which takes a gone one's slot, while that one's event is still
+  // queued, is drawn once, by whichever event comes first
+  display = _pix_display_alloc(&_ops_any, (pix_size_t){.w = WIDTH, .h = HEIGHT}, PIX_FMT_RGBA32);
+  test_assert(display != NULL);
+  pix_display_set_callback(display, _draw, NULL);
+  test_assert(pix_poll(_pix));
+  event = sys_event_queue_try_pop(queue);
+  pix_display_deinit(display);
+  display = _pix_display_alloc(&_ops_any, (pix_size_t){.w = WIDTH, .h = HEIGHT}, PIX_FMT_RGBA32);
+  test_assert(display != NULL && (sys_event_t)display == event);
+  pix_display_set_callback(display, _draw, NULL);
+  test_assert(pix_poll(_pix));
+  sys_event_t fresh = sys_event_queue_try_pop(queue);
+  sys_atomic_init(&_draws, 0);
+  test_assert(pix_draw(_pix, event));
+  test_assert(!pix_draw(_pix, fresh));
+  test_assert(sys_atomic_get(&_draws) == 1);
+  pix_display_deinit(display);
+
   pix_deinit(_pix);
   test_assert(!pix_poll(_pix));
   sys_event_queue_deinit(queue);

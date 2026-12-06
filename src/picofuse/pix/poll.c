@@ -16,6 +16,10 @@ pthread_mutex_t _pix_display_lock = PTHREAD_MUTEX_INITIALIZER;
 // The display manager, as there's one (see pix_init())
 static pix_t _pix_instance = {0};
 
+// The slot each poll starts from, a slot on each time, so every display gets
+// the queue's room in turn
+static sys_atomic_t _pix_poll_start = {0};
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -86,8 +90,9 @@ bool pix_poll(pix_t *pix) {
   }
   bool main = sys_runloop_main();
   bool posted = false;
-  for (size_t i = 0; i < PIX_DISPLAY_POOL_CAPACITY; i++) {
-    pix_display_t *display = &_pix_display_pool[i];
+  size_t start = sys_atomic_inc(&_pix_poll_start) % PIX_DISPLAY_POOL_CAPACITY;
+  for (size_t n = 0; n < PIX_DISPLAY_POOL_CAPACITY; n++) {
+    pix_display_t *display = &_pix_display_pool[(start + n) % PIX_DISPLAY_POOL_CAPACITY];
     if (!_pix_poll_claim(display)) {
       continue;
     }
@@ -136,10 +141,14 @@ bool pix_draw(pix_t *pix, sys_event_t event) {
   pix_display_t *display = (pix_display_t *)event;
 
   // Claimed, once a poll which has it for a moment lets it go. A display which
-  // was deinitialized, or whose draw isn't posted, isn't drawn.
+  // was deinitialized, or whose draw isn't posted, isn't drawn; nor is the main
+  // worker's off it, from an event for a display which had its slot before,
+  // as its own is in the main ring.
+  bool main = sys_runloop_main();
   for (;;) {
     _PIX_DISPLAY_LOCK();
-    bool gone = display->ops == NULL || sys_atomic_get(&display->posted) == 0u;
+    bool gone = display->ops == NULL || sys_atomic_get(&display->posted) == 0u ||
+                (display->ops->main && !main);
     bool claimed = !gone && sys_atomic_get(&display->polling) == 0u;
     if (claimed) {
       sys_atomic_set(&display->polling, 1);
