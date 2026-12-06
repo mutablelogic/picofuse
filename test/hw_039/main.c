@@ -144,7 +144,7 @@ static void _slow(hw_deviceio_t *device, size_t transferred, void *userdata) {
 ///////////////////////////////////////////////////////////////////////////////
 // TESTS
 
-test_main_sys(0) {
+test_main_hw(0) {
   _device = _hw_deviceio_alloc_handle(&_ops, hw_deviceio_spi);
   test_assert(_device != NULL);
   test_assert(!hw_deviceio_lock(NULL));

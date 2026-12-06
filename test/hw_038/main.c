@@ -84,7 +84,7 @@ static void _scratch(const char *path) {
   sys_printf("[hw_038] %s: 4 blocks of %zu bytes written and read back\n", path, size);
 }
 
-test_main_sys(0) {
+test_main_hw(0) {
   char path[256];
   _image(path, sizeof(path));
   uint8_t in[BLOCK], out[BLOCK], file[BLOCK];

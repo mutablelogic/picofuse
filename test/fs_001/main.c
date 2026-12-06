@@ -177,7 +177,7 @@ static void _fat_unpartitioned(void) {
 ///////////////////////////////////////////////////////////////////////////////
 // TESTS
 
-test_main_sys(0) {
+test_main_hw(0) {
   _ram_t ram;
   hw_block_t *block = _ram_init(&ram, SECTORS);
 
