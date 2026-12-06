@@ -139,7 +139,7 @@ static void _buzzer(void) {
   }
   sys_printf("[hw_042] %u of %u timers free\n", (unsigned)free_timers,
              (unsigned)SYS_TIMER_CAPACITY);
-  test_assert(free_timers >= SYS_TIMER_CAPACITY - 2);
+  test_assert(free_timers == SYS_TIMER_CAPACITY);
   test_assert(hw_pwm_get_duty_percent(pwm) == 0.0f);
 
   // Silenced as it's released, mid-tone
