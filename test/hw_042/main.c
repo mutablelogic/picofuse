@@ -13,6 +13,9 @@
 #define BUZZER_PIN 2
 #endif
 
+// The board's own buzzer's pin, or HW_BUZZER_GPIO_NONE
+#define DEFAULT_BUZZER_PIN hw_buzzer_gpio_default()
+
 // Buzzer: refused without a PWM or a handle. On a Pimoroni Presto, its piezo
 // on GP43, or on another Pico, GP2: a tone's a square wave at its frequency,
 // which is silenced, at zero, when its duration's up, or not at all without
@@ -159,14 +162,14 @@ test_main_hw(0) {
 
   // The board's own, which sounds, on the boards with one, and none elsewhere
   hw_buzzer_t *board = hw_buzzer_init_default();
-#if defined(PRESTO_BUZZER_PIN) || defined(ARCHI_BUZZER_PIN) ||                       \
-    defined(MOTION_2350_PRO_BUZZER_PIN) || defined(HELLBENDER_0001_BUZZER_PIN)
-  test_assert(board != NULL);
-  test_assert(hw_buzzer_tone(board, 880, 100));
-  sys_sleep_ms(150);
-#else
-  test_assert(board == NULL);
-#endif
+  if (DEFAULT_BUZZER_PIN != HW_BUZZER_GPIO_NONE) {
+    sys_printf("[hw_042] the board's buzzer is on GP%u\n", (unsigned)DEFAULT_BUZZER_PIN);
+    test_assert(board != NULL);
+    test_assert(hw_buzzer_tone(board, 880, 100));
+    sys_sleep_ms(150);
+  } else {
+    test_assert(board == NULL);
+  }
   hw_buzzer_deinit(board);
 
 #if defined(BUZZER_PIN)

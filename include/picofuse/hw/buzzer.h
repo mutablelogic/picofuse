@@ -37,6 +37,12 @@
  */
 #define HW_BUZZER_FREQUENCY_MAX 20000u
 
+/**
+ * @brief Value returned when the board has no buzzer.
+ * @ingroup Buzzer
+ */
+#define HW_BUZZER_GPIO_NONE 0xFFu
+
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
@@ -70,8 +76,7 @@ hw_buzzer_t *hw_buzzer_init_pwm(hw_pwm_t *pwm);
  * @return Buzzer handle, or `NULL` when the board has none, as on a Mac or
  * Linux, or it fails. Its pin and PWM are its own, and are released with it.
  *
- * The pin is the one the Pico SDK's board header gives, as on a Pimoroni
- * Presto.
+ * The pin is hw_buzzer_gpio_default()'s.
  */
 hw_buzzer_t *hw_buzzer_init_default(void);
 
@@ -81,6 +86,23 @@ hw_buzzer_t *hw_buzzer_init_default(void);
  * @param buzzer Buzzer handle, or `NULL`.
  */
 void hw_buzzer_deinit(hw_buzzer_t *buzzer);
+
+/** @} */
+
+///////////////////////////////////////////////////////////////////////////////
+// PROPERTIES
+
+/** @name Properties
+ * @{ */
+
+/**
+ * @brief Return the board's buzzer pin, which hw_buzzer_init_default() uses.
+ * @ingroup Buzzer
+ * @return The pin the Pico SDK's board header gives, as on a Pimoroni Presto,
+ * or @ref HW_BUZZER_GPIO_NONE when the board has no buzzer, as on a Mac or
+ * Linux.
+ */
+uint8_t hw_buzzer_gpio_default(void);
 
 /** @} */
 
