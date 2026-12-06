@@ -17,6 +17,7 @@ extern bool multicore_lockout_end_timeout_us(uint64_t timeout_us);
 static sys_atomic_t _worker_ready;
 static sys_atomic_t _core0_done;
 static sys_atomic_t _core1_done;
+static sys_atomic_t _mutex_held;
 static sys_atomic_t _core1_waiting;
 static sys_atomic_t _mutex_done;
 static sys_mutex_t *_mutex;
@@ -37,6 +38,10 @@ static void on_event(sys_event_t event) {
     test_assert(multicore_lockout_start_timeout_us(100000));
     test_assert(multicore_lockout_end_timeout_us(100000));
     sys_atomic_set(&_core1_done, 1);
+    return;
+  }
+  // Events left over from the first part arrive before core 0 holds the mutex
+  if (sys_atomic_get(&_mutex_held) == 0u) {
     return;
   }
   sys_atomic_set(&_core1_waiting, 1);
@@ -61,6 +66,7 @@ static void on_poll(void) {
 
   // Core 1 waiting on the mutex, held here
   sys_mutex_lock(_mutex);
+  sys_atomic_set(&_mutex_held, 1);
   uint64_t start = sys_timestamp_ms();
   while (sys_atomic_get(&_core1_waiting) == 0u && sys_timestamp_ms() - start < 1000) {
     (void)sys_runloop_post((sys_event_t)(uintptr_t)1);
@@ -79,6 +85,7 @@ test_main_sys(0) {
   sys_atomic_init(&_worker_ready, 0);
   sys_atomic_init(&_core0_done, 0);
   sys_atomic_init(&_core1_done, 0);
+  sys_atomic_init(&_mutex_held, 0);
   sys_atomic_init(&_core1_waiting, 0);
   sys_atomic_init(&_mutex_done, 0);
   _mutex = sys_mutex_init();
