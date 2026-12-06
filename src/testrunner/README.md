@@ -5,10 +5,10 @@
 ## Introduction
 
 `testrunner` runs a picofuse system test compiled for a Pico board through
-CTest, on real hardware, via a debug probe. It's a small host-only tool
+CTest, on real hardware, via a debug probe, or over USB. It's a small host-only tool
 (never cross-compiled for `PICO_BOARD`) that:
 
-1. Flashes a given `.elf` onto the target via `openocd`.
+1. Flashes a given `.elf` onto the target via `openocd` or `picotool`.
 2. Resets the target and lets it run.
 3. Watches the target's own output for one of two markers -
    `"[TEST] [EXIT] "` (printed by every test on a clean pass) or `"[PANIC] "`
@@ -16,7 +16,7 @@ CTest, on real hardware, via a debug probe. It's a small host-only tool
    and reports pass/fail back to CTest accordingly.
 4. Fails the test if neither marker appears before a timeout.
 
-Output is read one of two ways:
+Output is read one of three ways:
 
 - **[RTT](https://www.segger.com/products/debug-probes/j-link/technology/about-real-time-transfer/) (default)** - `openocd` opens an RTT server against the target's
   `SEGGER RTT` control block and `testrunner` connects to it over TCP. No
@@ -46,9 +46,11 @@ entirely and runs the compiled test executable directly.
 
 ## Dependencies
 
-`testrunner` shells out to `openocd` - it isn't a library dependency, but it
-must be on `$PATH` (or passed via `--openocd`) for any `PICO_BOARD` test to
-run. Use the Raspberry Pi fork's build, not a distro/mainline OpenOCD
+`testrunner` shells out to `openocd` and `picotool` - it isn't a library dependency, but it
+must be on `$PATH` (or passed via `--openocd` and `--picotool`) for any `PICO_BOARD` test to
+run.
+
+For OpenOCD, use the Raspberry Pi fork's build with a debug probe, not a distro/mainline OpenOCD
 package: download it from
 [github.com/raspberrypi/pico-sdk-tools/releases](https://github.com/raspberrypi/pico-sdk-tools/releases).
 It carries the RP2040/RP2350 target support and RTT server this tool
@@ -58,7 +60,7 @@ depends on, which mainline OpenOCD may lack or only partially support.
 
 ### Flags
 
-```
+```bash
 Usage: testrunner [options] <elf-file>
 
   --help, -h <bool>       (default: true, negate: --no-help)
@@ -73,6 +75,8 @@ Usage: testrunner [options] <elf-file>
 ```
 
 - `--openocd` - path or bare name of the `openocd` binary (resolved against
+  `$PATH` the same way `execvp()` would if it doesn't contain a `/`).
+- `--picotool` - path or bare name of the `picotool` binary (resolved against
   `$PATH` the same way `execvp()` would if it doesn't contain a `/`).
 - `--interface` - OpenOCD interface config, e.g. `interface/cmsis-dap.cfg`
   for a CMSIS-DAP debug probe.
