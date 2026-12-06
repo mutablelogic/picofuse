@@ -386,7 +386,7 @@ static void _write_read(hw_block_t *card, size_t count) {
   test_assert(hw_block_erase(card, 0));
 }
 
-test_main_sys(0) {
+test_main_hw(0) {
   hw_deviceio_t *device = _hw_deviceio_alloc_handle(&_ops, hw_deviceio_spi);
   test_assert(device != NULL);
 

@@ -306,7 +306,7 @@ static void _files(hw_block_t *block, fs_volume_type_t type) {
   sys_printf("[fs_003] %s: ok\n", name);
 }
 
-test_main_sys(0) {
+test_main_hw(0) {
   hw_block_t *block = hw_block_init_arena(NULL, SECTORS, SECTOR);
   test_assert(block != NULL);
 
