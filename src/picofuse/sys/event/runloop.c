@@ -128,18 +128,20 @@ static void _sys_runloop_worker(void *arg) {
   }
 
   while (true) {
+    // Only the any ring: the main ring's events are worker 0's
 #ifdef SYSTEM_NAME_PICO
-    sys_event_t event =
-        sys_event_queue_timed_pop(runloop->queue, _SYS_RUNLOOP_WORKER_WAIT_MS);
+    sys_event_t event = sys_event_queue_timed_pop_worker(runloop->queue, false,
+                                                         _SYS_RUNLOOP_WORKER_WAIT_MS);
     if (event == NULL) {
-      if (sys_atomic_get(&runloop->shutdown_requested) &&
-          sys_event_queue_empty(runloop->queue)) {
+      // Any's empty: once it's stopping, worker 0 drains what's left of both rings,
+      // so this one doesn't wait for main's, which it can't take
+      if (sys_atomic_get(&runloop->shutdown_requested)) {
         break;
       }
       continue;
     }
 #else
-    sys_event_t event = sys_event_queue_pop(runloop->queue);
+    sys_event_t event = sys_event_queue_timed_pop_worker(runloop->queue, false, 0);
     if (event == NULL) {
       break;
     }
@@ -301,8 +303,9 @@ uint32_t sys_runloop_run(uint8_t num_workers, sys_event_queue_t *queue,
   }
 
   while (true) {
+    // Both rings: the main ring's events, then any's
     sys_event_t event =
-        sys_event_queue_timed_pop(queue, _SYS_RUNLOOP_POLL_INTERVAL_MS);
+        sys_event_queue_timed_pop_worker(queue, true, _SYS_RUNLOOP_POLL_INTERVAL_MS);
     if (poll_fn != NULL) {
       poll_fn();
     }
@@ -345,10 +348,10 @@ void sys_runloop_shutdown(uint32_t exit_value) {
   sys_event_queue_shutdown(queue);
 }
 
-/** @brief Posts an event to the run loop (see sys/runloop.h). It doesn't take a lock or
+/** @brief Posts an event to a ring of the run loop's queue. It doesn't take a lock or
  * wait, so it can be called from an interrupt: sys_event_queue_try_push() is safe there.
  */
-bool sys_runloop_post(sys_event_t event) {
+static bool _sys_runloop_post(sys_event_t event, bool main) {
   // Not counted if it's already stopped, so posts which can only fail never hold up a
   // run which is ending. The queue is read again once counted, as it may have stopped
   // since.
@@ -357,10 +360,17 @@ bool sys_runloop_post(sys_event_t event) {
   }
   __atomic_add_fetch(&_sys_runloop_posting, 1, __ATOMIC_SEQ_CST);
   sys_event_queue_t *queue = __atomic_load_n(&_sys_runloop.queue, __ATOMIC_SEQ_CST);
-  bool posted = queue != NULL && sys_event_queue_try_push(queue, event);
+  bool posted = queue != NULL && (main ? sys_event_queue_try_push_main(queue, event)
+                                        : sys_event_queue_try_push(queue, event));
   __atomic_sub_fetch(&_sys_runloop_posting, 1, __ATOMIC_SEQ_CST);
   return posted;
 }
+
+/** @brief Posts an event to the run loop, for any worker (see sys/runloop.h). */
+bool sys_runloop_post(sys_event_t event) { return _sys_runloop_post(event, false); }
+
+/** @brief Posts an event to the run loop, for worker 0 (see sys/runloop.h). */
+bool sys_runloop_post_main(sys_event_t event) { return _sys_runloop_post(event, true); }
 
 /** @brief Whether this is the main worker, or there's no run loop (see sys/runloop.h). */
 bool sys_runloop_main(void) {

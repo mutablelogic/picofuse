@@ -17,22 +17,31 @@ bool _sys_event_queue_valid_unlocked(sys_event_queue_t *queue) {
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-/** @brief Allocates and initializes a new event queue. */
+/** @brief Allocates and initializes a new event queue, with a small main ring. */
 sys_event_queue_t *sys_event_queue_init(size_t capacity) {
-  if (capacity == 0 ||
-      capacity > (SIZE_MAX - sizeof(sys_event_queue_t)) / sizeof(sys_event_t)) {
+  return sys_event_queue_init_main(capacity, SYS_EVENT_QUEUE_MAIN_CAPACITY);
+}
+
+/** @brief Allocates and initializes a new event queue, with both rings' capacities. */
+sys_event_queue_t *sys_event_queue_init_main(size_t capacity, size_t main_capacity) {
+  if (capacity == 0 || main_capacity == 0 || capacity > SIZE_MAX - main_capacity ||
+      capacity + main_capacity >
+          (SIZE_MAX - sizeof(sys_event_queue_t)) / sizeof(sys_event_t)) {
     return NULL;
   }
 
   size_t total_size =
-      sizeof(sys_event_queue_t) + capacity * sizeof(sys_event_t);
+      sizeof(sys_event_queue_t) + (capacity + main_capacity) * sizeof(sys_event_t);
   sys_event_queue_t *queue = (sys_event_queue_t *)sys_malloc(total_size);
   if (queue == NULL) {
     return NULL;
   }
 
   memset(queue, 0, total_size);
-  queue->capacity = capacity;
+  queue->any.capacity = capacity;
+  queue->any.items = queue->items;
+  queue->main.capacity = main_capacity;
+  queue->main.items = queue->items + capacity;
   queue->mutex = sys_mutex_init();
   if (queue->mutex == NULL) {
     sys_free(queue);
