@@ -51,24 +51,62 @@ static void _draw(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) 
   }
 }
 
-// Each color, filled and read back as RGB565, against the same in memory
+// Whether a channel the GPU made differs from memory's only at a near-tie: where
+// value * max / 255 is within a hair of a half, a GPU's float conversion, which may
+// be a little out, can round the other way, by one step
+static int _near_tie(uint8_t value, uint8_t got, uint8_t want, unsigned max) {
+  if (got == want) {
+    return 1;
+  }
+  unsigned step = max == 31 ? 8 : 4;
+  int apart = (int)got - (int)want;
+  int twice = (int)(2 * ((value * max) % 255)) - 255; // 0 at exactly a half
+  return (apart <= (int)step && apart >= -(int)step) && twice <= 4 && twice >= -4;
+}
+
+// A color, filled and read back as RGB565, against the same in memory, which
+// both round to: 0 if it differs, but for a near-tie
+static int _read_one(pix_bitmap_t *bitmap, pix_color_t color) {
+  uint8_t data[2] = {0};
+  pix_bitmap_t memory = {
+      .data = data, .size = {.w = 1, .h = 1}, .stride = sizeof(data), .fmt = PIX_FMT_RGB565};
+  pix_bitmap_set_pixel(&memory, (pix_point_t){0}, color);
+  pix_color_t want = pix_bitmap_get_pixel(&memory, (pix_point_t){0});
+  pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, (pix_size_t){.w = 1, .h = 1}, color);
+  pix_color_t got = pix_bitmap_get_pixel(bitmap, (pix_point_t){0});
+  if (got != want && _near_tie(pix_color_r(color), pix_color_r(got), pix_color_r(want), 31) &&
+      _near_tie(pix_color_g(color), pix_color_g(got), pix_color_g(want), 63) &&
+      _near_tie(pix_color_b(color), pix_color_b(got), pix_color_b(want), 31)) {
+    sys_printf("[dev_sdl] RGB565 %08x reads %08x, %08x in memory, at a near-tie\n",
+               (unsigned)color, (unsigned)got, (unsigned)want);
+    return 1;
+  }
+  if (got != want) {
+    sys_printf("[dev_sdl] RGB565 %08x reads %08x, but %08x in memory\n", (unsigned)color,
+               (unsigned)got, (unsigned)want);
+    return 0;
+  }
+  return 1;
+}
+
+// Colors, and every level of each channel, filled and read back as RGB565, against
+// the same in memory (#142): white's white, and 0xC0 blue's 23 of 31, read back as
+// 0xBD
 static void _read_back(pix_display_t *display, pix_bitmap_t *bitmap, void *userdata) {
   (void)display;
   (void)userdata;
   static const pix_color_t colors[] = {PIX_COLOR_WHITE, PIX_COLOR_RED, 0x123456FFu, 0x808080FFu};
+  int same = 1;
   for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
-    uint8_t data[2] = {0};
-    pix_bitmap_t memory = {
-        .data = data, .size = {.w = 1, .h = 1}, .stride = sizeof(data), .fmt = PIX_FMT_RGB565};
-    pix_bitmap_set_pixel(&memory, (pix_point_t){0}, colors[i]);
-    pix_color_t want = pix_bitmap_get_pixel(&memory, (pix_point_t){0});
-    pix_bitmap_fill_rect(bitmap, (pix_point_t){0}, (pix_size_t){.w = 1, .h = 1}, colors[i]);
-    pix_color_t got = pix_bitmap_get_pixel(bitmap, (pix_point_t){0});
-    sys_printf("[dev_sdl] RGB565 %08x reads %08x, as in memory %08x\n", (unsigned)colors[i],
-               (unsigned)got, (unsigned)want);
-    test_assert(got == want);
-    _read++;
+    same &= _read_one(bitmap, colors[i]);
   }
+  for (unsigned v = 0; v < 256; v++) {
+    same &= _read_one(bitmap, PIX_COLOR_RGB((uint8_t)v, (uint8_t)(255 - v), (uint8_t)v));
+  }
+  same &= _read_one(bitmap, PIX_COLOR_RGB(0, 0, 0xC0));
+  test_assert(same);
+  test_assert(pix_bitmap_get_pixel(bitmap, (pix_point_t){0}) == PIX_COLOR_RGB(0, 0, 0xBD));
+  _read++;
 }
 
 test_main_sys(0) {
@@ -154,8 +192,7 @@ test_main_sys(0) {
 
   pix_display_deinit(display);
 
-  // Read back, a pixel decodes as a bitmap of its format in memory does: RGB565's
-  // low bits are zero
+  // Read back, a pixel decodes as a bitmap of its format in memory does
   display = dev_sdl_init("dev_sdl", (pix_size_t){.w = 4, .h = 4}, PIX_FMT_RGB565, dev_sdl_hidden);
   test_assert(display != NULL);
   pix_display_set_callback(display, _read_back, NULL);

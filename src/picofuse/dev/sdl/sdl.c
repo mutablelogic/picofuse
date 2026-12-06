@@ -149,8 +149,7 @@ static void _dev_sdl_destroy_texture(_dev_sdl_ctx_t *ctx) {
 // i.e. between a lock()/unlock() pair - see _dev_sdl_lock()'s own doc),
 // converts it to the bitmap's own SDL format, then hands the raw bytes to
 // pix_bitmap_get_pixel() on a throwaway one-pixel bitmap, so it decodes as a
-// memory-backed bitmap of that format does - RGB565's low bits zero, rather
-// than SDL's expansion of them to 0-255.
+// memory-backed bitmap of that format does, which both round to (#142).
 static pix_color_t _dev_sdl_bitmap_get_pixel(const pix_bitmap_t *bitmap,
                                              pix_point_t point) {
   pix_display_t *display = _pix_bitmap_display(bitmap);
