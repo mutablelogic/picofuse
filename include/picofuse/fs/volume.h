@@ -6,9 +6,20 @@
  *
  * A filesystem on a block device (see hw/block.h), such as an SD card, a disk
  * image, or on-chip flash: FAT (FAT12, FAT16, FAT32 and exFAT, with or without
- * a partition table) through FatFs, with `PICOFUSE_FATFS`, and LittleFS, with
- * `PICOFUSE_LITTLEFS`. fs_volume_init() finds which is on the device, and
- * mounts it; fs_volume_format() makes one.
+ * a partition table) through FatFs, and LittleFS. fs_volume_init() finds which
+ * is on the device, and mounts it; fs_volume_format() makes one.
+ *
+ * On a Pico, a program has only the filesystems it names, once, in any of its
+ * source files, with FS_VOLUME_LINK_FAT() and FS_VOLUME_LINK_LITTLEFS(). Those
+ * it doesn't name aren't mounted or formatted, and take no flash: FatFs is
+ * about 20 KB, and LittleFS about 15 KB. On a host, it has both. Each is built
+ * with `PICOFUSE_FATFS` and `PICOFUSE_LITTLEFS`.
+ *
+ * @code
+ *   FS_VOLUME_LINK_LITTLEFS();
+ *
+ *   fs_volume_t *volume = fs_volume_init(hw_block_init_flash(64 * 1024));
+ * @endcode
  *
  * FAT is what cards come with, and what computers read: FAT32 up to 32 GB,
  * and exFAT above. LittleFS survives losing power while it's written, which
@@ -90,9 +101,30 @@ typedef struct fs_volume_t fs_volume_t;
  */
 typedef enum {
   fs_volume_none = 0,     ///< None, or an invalid volume.
-  fs_volume_fat = 1,      ///< FAT12, FAT16, FAT32 or exFAT, with `PICOFUSE_FATFS`.
-  fs_volume_littlefs = 2, ///< LittleFS, with `PICOFUSE_LITTLEFS`.
+  fs_volume_fat = 1,      ///< FAT12, FAT16, FAT32 or exFAT, with FS_VOLUME_LINK_FAT().
+  fs_volume_littlefs = 2, ///< LittleFS, with FS_VOLUME_LINK_LITTLEFS().
 } fs_volume_type_t;
+
+/**
+ * @brief Links FAT into the program, on a Pico: once, outside a function, in
+ * any source file. On a host, it's always linked.
+ * @ingroup Volume
+ */
+#define FS_VOLUME_LINK_FAT() _FS_VOLUME_LINK(_fs_fatfs_backend)
+
+/**
+ * @brief Links LittleFS into the program, on a Pico: once, outside a function,
+ * in any source file. On a host, it's always linked.
+ * @ingroup Volume
+ */
+#define FS_VOLUME_LINK_LITTLEFS() _FS_VOLUME_LINK(_fs_littlefs_backend)
+
+// A reference to a filesystem, which links it, kept by the compiler though
+// nothing reads it
+#define _FS_VOLUME_LINK(backend)                                                   \
+  extern const struct fs_volume_backend_t backend;                                 \
+  __attribute__((used)) static const struct fs_volume_backend_t *const             \
+      _fs_volume_link##backend = &backend
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE

@@ -5,6 +5,9 @@
 #include <string.h>
 #include <test/test.h>
 
+FS_VOLUME_LINK_FAT();
+FS_VOLUME_LINK_LITTLEFS();
+
 // LittleFS on the Pico's own flash (#201), whose blocks are smaller than its
 // erases: LittleFS formatted, with files written, read back and listed, and in
 // a directory; FAT refused, as it writes without erasing, before it's wiped

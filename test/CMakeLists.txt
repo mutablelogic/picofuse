@@ -1098,9 +1098,27 @@ if(PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
 	)
 endif()
 
-# LittleFS on the Pico's own flash, from both cores, mounted again, and filled
-# (#201) - see fs_004/main.c
+# On a Pico, only the filesystems a program names: with just FAT, or just
+# LittleFS, the other's neither formatted nor mounted (a host has both) - see
+# fs_005/main.c
+if(DEFINED PICO_BOARD AND PICOFUSE_FATFS)
+	picofuse_test(fs_005_fat
+		fs_005/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+	)
+	target_compile_definitions(fs_005_fat PRIVATE FS_005_FAT)
+endif()
 if(DEFINED PICO_BOARD AND PICOFUSE_LITTLEFS)
+	picofuse_test(fs_005_littlefs
+		fs_005/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+	)
+	target_compile_definitions(fs_005_littlefs PRIVATE FS_005_LITTLEFS)
+endif()
+
+# LittleFS on the Pico's own flash, from both cores, mounted again, and filled
+# (#201); and FAT, linked, refused - see fs_004/main.c
+if(DEFINED PICO_BOARD AND PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
 	picofuse_test(fs_004
 		fs_004/main.c
 		LIBRARIES picofuse-fs picofuse-hw
@@ -1111,7 +1129,7 @@ endif()
 # fs_volume_init() on the SD card in a Pimoroni Presto's slot, from
 # dev_presto_sdcard_init(), read only - see
 # fs_002/main.c
-if(PICO_BOARD STREQUAL "pimoroni_presto")
+if(PICO_BOARD STREQUAL "pimoroni_presto" AND PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
 	picofuse_test(fs_002
 		fs_002/main.c
 		LIBRARIES picofuse-dev picofuse-fs picofuse-hw
