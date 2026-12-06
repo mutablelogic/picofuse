@@ -467,6 +467,12 @@ picofuse_test(sys_125
 	sys_125/main.c
 )
 
+# An event queue's any and main rings, and sys_runloop_post_main(): main's
+# events only on worker 0, in order, with every core - see sys_126/main.c
+picofuse_test(sys_126
+	sys_126/main.c
+)
+
 # sys_string_open
 picofuse_test(sys_078
 	sys_078/main.c

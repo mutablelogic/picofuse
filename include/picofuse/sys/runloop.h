@@ -13,7 +13,8 @@
  * Usage model:
  * - Create an event queue with `sys_event_queue_init()` and start the loop
  *   with `sys_runloop_run()`.
- * - Post events from producer contexts using `sys_runloop_post()`.
+ * - Post events from producer contexts using `sys_runloop_post()`, or
+ *   `sys_runloop_post_main()` for one which must be handled on worker 0.
  * - Handle events in the callback supplied to `sys_runloop_run()`.
  * - Request shutdown with `sys_runloop_shutdown(exit_value)`.
  *
@@ -159,6 +160,20 @@ void sys_runloop_shutdown(uint32_t exit_value);
  * Events are processed in the order posted.
  */
 bool sys_runloop_post(sys_event_t event);
+
+/**
+ * @brief Post an event to be processed by the main worker, worker 0.
+ * @ingroup SystemEventRunloop
+ * @param event Non-NULL event payload.
+ * @return `true` on success, `false` if the run loop is shut down or the
+ *         queue's main ring is full.
+ *
+ * For work tied to the thread which called sys_runloop_run(), such as SDL's
+ * on macOS, or TinyUSB's task. Safe from any thread and from an interrupt, as
+ * sys_runloop_post() is. Worker 0 takes these first, then any worker's; they
+ * keep the order posted among themselves, but not with sys_runloop_post()'s.
+ */
+bool sys_runloop_post_main(sys_event_t event);
 
 /** @} */
 
