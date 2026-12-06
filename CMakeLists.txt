@@ -30,6 +30,7 @@ project(picofuse C CXX ASM)
 option(PICOFUSE_WIFI "Enable Wi-Fi on boards with a CYW43" ON)
 option(PICOFUSE_USB "Enable USB support" OFF)
 option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, without PICOFUSE_USB" ON)
+option(PICOFUSE_STDIO_USB_RESET "With PICOFUSE_STDIO_USB, picotool can reboot a Pico into BOOTSEL, or run what's in flash, over USB" ON)
 set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 1000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
@@ -106,13 +107,22 @@ if(DEFINED PICO_BOARD)
     # for a host, and then sys_stdio_usb is the UART.
     # TinyUSB's device stack, with the SDK's CDC descriptors, but not its
     # pico_stdio_usb driver, which needs the default alarm pool that's disabled
-    # above. The vendor interface which resets into BOOTSEL is left out. It adds
-    # about 12KB to every program, as the SDK bundle is linked whole, so it can
-    # be turned off.
+    # above. It adds about 12KB to every program, as the SDK bundle is linked
+    # whole, so it can be turned off. With PICOFUSE_STDIO_USB_RESET, it has the
+    # SDK's vendor interface (pico_usb_reset), which picotool's -f uses to reboot
+    # into BOOTSEL, or to run what's in flash, without the buttons.
     if(PICOFUSE_STDIO_USB AND NOT PICOFUSE_USB)
         list(APPEND _picosdk_targets tinyusb_device_unmarked pico_unique_id)
-        add_compile_definitions(PICOFUSE_STDIO_USB=1 PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=0
+        add_compile_definitions(PICOFUSE_STDIO_USB=1
             SYS_STDIO_USB_CONNECT_TIMEOUT_MS=${PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS})
+        if(PICOFUSE_STDIO_USB_RESET)
+            list(APPEND _picosdk_targets pico_usb_reset)
+            # Its driver's registered here, as the SDK only does it for pico_stdio_usb
+            add_compile_definitions(PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=1
+                PICO_USB_RESET_INCLUDE_DEFAULT_APP_DRIVER_CB=1)
+        else()
+            add_compile_definitions(PICO_ENABLE_USB_RESET_VIA_VENDOR_INTERFACE=0)
+        endif()
     endif()
 
     if(PICOFUSE_USB)
