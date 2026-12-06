@@ -1006,6 +1006,14 @@ picofuse_test(pix_005
 	LIBRARIES picofuse-pix
 )
 
+# PIX_FMT_RGB565: rounded to the nearest level, as a GPU does (#142), read back
+# with the high bits repeated, and the same pixel when it's set again - see
+# pix_006/main.c
+picofuse_test(pix_006
+	pix_006/main.c
+	LIBRARIES picofuse-pix
+)
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)

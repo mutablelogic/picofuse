@@ -1,17 +1,28 @@
 #include "private.h"
 #include <string.h>
 
-static inline uint16_t _pix_bitmap_rgb565_get_packed(pix_color_t color) {
-  return (uint16_t)(((pix_color_r(color) >> 3) << 11) |
-                    ((pix_color_g(color) >> 2) << 5) |
-                    (pix_color_b(color) >> 3));
+// A channel scaled from 0-255 to 0-max, rounded to the nearest, as a GPU does,
+// so a display drawn by SDL matches one in memory: n / 255 rounded is
+// (t + (t >> 8)) >> 8 with t = n + 128, for n up to 65535, without a division
+static inline uint16_t _pix_bitmap_rgb565_scale(uint8_t value, uint16_t max) {
+  uint32_t t = (uint32_t)value * max + 128;
+  return (uint16_t)((t + (t >> 8)) >> 8);
 }
 
+static inline uint16_t _pix_bitmap_rgb565_get_packed(pix_color_t color) {
+  return (uint16_t)((_pix_bitmap_rgb565_scale(pix_color_r(color), 31) << 11) |
+                    (_pix_bitmap_rgb565_scale(pix_color_g(color), 63) << 5) |
+                    _pix_bitmap_rgb565_scale(pix_color_b(color), 31));
+}
+
+// Back to 0-255, with the high bits repeated in the low ones, so 31 is 255, and
+// packing what's read back gives the same pixel again
 static inline pix_color_t _pix_bitmap_rgb565_get_unpacked(uint16_t packed) {
-  uint8_t r = (uint8_t)(((packed >> 11) & 0x1F) << 3);
-  uint8_t g = (uint8_t)(((packed >> 5) & 0x3F) << 2);
-  uint8_t b = (uint8_t)((packed & 0x1F) << 3);
-  return PIX_COLOR_RGB(r, g, b);
+  uint8_t r = (uint8_t)((packed >> 11) & 0x1F);
+  uint8_t g = (uint8_t)((packed >> 5) & 0x3F);
+  uint8_t b = (uint8_t)(packed & 0x1F);
+  return PIX_COLOR_RGB((uint8_t)((r << 3) | (r >> 2)), (uint8_t)((g << 2) | (g >> 4)),
+                       (uint8_t)((b << 3) | (b >> 2)));
 }
 
 // bitmap->data plus a computed byte offset isn't guaranteed 2-byte aligned
