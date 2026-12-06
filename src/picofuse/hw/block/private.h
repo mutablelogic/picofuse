@@ -32,6 +32,7 @@ struct hw_block_t {
   size_t count; // read and written atomically, as a removable device's changes
   uint32_t generation; // atomic: changed each time a removable device's medium is
   size_t size;
+  size_t erase_size; // how many bytes an erase clears, a multiple of size
   _Alignas(max_align_t) uint8_t context[BLOCK_CONTEXT_SIZE];
 };
 
@@ -44,6 +45,11 @@ struct hw_block_t {
  */
 hw_block_t *_hw_block_alloc_handle(const hw_block_callbacks_t *callbacks,
                                    void *userdata, size_t count, size_t size);
+
+/** @brief Set how many bytes one erase clears, a multiple of the block size,
+ * for a device whose erases are larger than its reads and writes, such as
+ * flash. It's the block size otherwise. False if it's not a multiple. */
+bool _hw_block_set_erase_size(hw_block_t *block, size_t erase_size);
 
 /** @brief Return a block handle's backend-private context, or NULL when the
  * handle is invalid. */

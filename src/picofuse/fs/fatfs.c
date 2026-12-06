@@ -90,9 +90,15 @@ static void _fs_fatfs_describe(const FILINFO *info, fs_file_t *file) {
 ///////////////////////////////////////////////////////////////////////////////
 // BACKEND
 
+// Not on a device which erases more than a block, as flash does: FAT writes a
+// sector without erasing it
+static bool _fs_fatfs_suits(const fs_volume_t *volume) {
+  return volume->sector >= FF_MIN_SS && volume->sector <= FF_MAX_SS && volume->erase == 1;
+}
+
 // Mounted now, rather than when it's first used, so it's known to be FAT
 static bool _fs_fatfs_mount(fs_volume_t *volume) {
-  if (volume->sector < FF_MIN_SS || volume->sector > FF_MAX_SS || !_fs_fatfs_claim(volume)) {
+  if (!_fs_fatfs_suits(volume) || !_fs_fatfs_claim(volume)) {
     return false;
   }
   return _fs_fatfs_mounted(volume);
@@ -100,7 +106,7 @@ static bool _fs_fatfs_mount(fs_volume_t *volume) {
 
 // FAT12, FAT16, FAT32 or exFAT, as FatFs picks for its size, in a partition
 static bool _fs_fatfs_format(fs_volume_t *volume) {
-  if (volume->sector < FF_MIN_SS || volume->sector > FF_MAX_SS || !_fs_fatfs_claim(volume)) {
+  if (!_fs_fatfs_suits(volume) || !_fs_fatfs_claim(volume)) {
     return false;
   }
   // exFAT above 32 GB, chosen here, as FatFs goes by sectors, not bytes; and
@@ -252,6 +258,7 @@ const fs_volume_backend_t _fs_fatfs_backend = {
     .type = fs_volume_fat,
     .mount = _fs_fatfs_mount,
     .format = _fs_fatfs_format,
+    .suits = _fs_fatfs_suits,
     .unmount = _fs_fatfs_unmount,
     .label = _fs_fatfs_label,
     .set_label = _fs_fatfs_set_label,

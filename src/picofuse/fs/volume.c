@@ -50,7 +50,9 @@ static bool _fs_volume_io(const fs_volume_t *volume, _fs_volume_io_t io, uint64_
   }
   uint64_t blocks = hw_block_count(block);
   bool ok = !_fs_volume_lost(volume) && index <= blocks && count <= blocks - index;
-  for (size_t i = 0; ok && i < count; i++) {
+  size_t step = io == _fs_volume_erasing ? volume->erase : 1;
+  ok = ok && index % step == 0 && count % step == 0;
+  for (size_t i = 0; ok && i < count; i += step) {
     size_t at = (size_t)(index + i); // within the device, so a size_t
     switch (io) {
     case _fs_volume_reading:
@@ -76,6 +78,7 @@ bool _fs_volume_write(fs_volume_t *volume, uint64_t index, const void *data, siz
   return _fs_volume_io(volume, _fs_volume_writing, index, (uint8_t *)data, count);
 }
 
+// Whole erases: index and count are multiples of the volume's erase
 bool _fs_volume_erase(fs_volume_t *volume, uint64_t index, size_t count) {
   return _fs_volume_io(volume, _fs_volume_erasing, index, NULL, count);
 }
@@ -122,6 +125,7 @@ static fs_volume_t *_fs_volume_alloc(hw_block_t *block, const fs_volume_backend_
       volume->block = block;
       volume->generation = hw_block_generation(block);
       volume->sector = sector;
+      volume->erase = hw_block_erase_size(block) / sector;
       return volume;
     }
   }
@@ -130,14 +134,20 @@ static fs_volume_t *_fs_volume_alloc(hw_block_t *block, const fs_volume_backend_
 
 static void _fs_volume_free(fs_volume_t *volume) { volume->backend = NULL; }
 
-// Clears the start of the device, erasing each block first, as flash needs
+// Clears the start of the device, a whole erase at a time, erased first, as
+// flash needs
 static bool _fs_volume_wipe(fs_volume_t *volume) {
   memset(volume->scratch, 0, volume->sector);
   size_t count = hw_block_count(volume->block);
   size_t blocks = (FS_VOLUME_WIPE_BYTES + volume->sector - 1) / volume->sector;
-  for (size_t i = 0; i < blocks && i < count; i++) {
-    if (!_fs_volume_erase(volume, i, 1) || !_fs_volume_write(volume, i, volume->scratch, 1)) {
+  for (size_t i = 0; i < blocks && i + volume->erase <= count; i += volume->erase) {
+    if (!_fs_volume_erase(volume, i, volume->erase)) {
       return false;
+    }
+    for (size_t j = i; j < i + volume->erase; j++) {
+      if (!_fs_volume_write(volume, j, volume->scratch, 1)) {
+        return false;
+      }
     }
   }
   return true;
@@ -189,7 +199,8 @@ fs_volume_t *fs_volume_format(hw_block_t *block, fs_volume_type_t type, const ch
     return NULL;
   }
   fs_volume_t *volume = _fs_volume_alloc(block, backend);
-  if (volume != NULL && (!_fs_volume_wipe(volume) || !backend->format(volume))) {
+  if (volume != NULL &&
+      (!backend->suits(volume) || !_fs_volume_wipe(volume) || !backend->format(volume))) {
     _fs_volume_free(volume);
     volume = NULL;
   }

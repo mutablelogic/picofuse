@@ -16,6 +16,28 @@ static sys_atomic_t _timer_events_processed;
 static sys_event_queue_t *_queue;
 static size_t _round;
 
+// A sector, written and read back a block at a time: its blocks are smaller
+// than an erase, which is a sector
+static bool _write_sector(hw_block_t *block, const uint8_t *data) {
+  size_t size = hw_block_size(block);
+  for (size_t i = 0; i < FLASH_SECTOR_BYTES / size; i++) {
+    if (!hw_block_write(block, i, data + i * size)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool _read_sector(hw_block_t *block, uint8_t *data) {
+  size_t size = hw_block_size(block);
+  for (size_t i = 0; i < FLASH_SECTOR_BYTES / size; i++) {
+    if (!hw_block_read(block, i, data + i * size)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void on_init(uint8_t worker_index) {
   if (worker_index == 1u) {
     sys_atomic_set(&_worker_ready, 1);
@@ -48,8 +70,8 @@ static void on_poll(void) {
     }
 
     test_assert(hw_block_erase(block, 0));
-    test_assert(hw_block_write(block, 0, _write_data));
-    test_assert(hw_block_read(block, 0, _read_data));
+    test_assert(_write_sector(block, _write_data));
+    test_assert(_read_sector(block, _read_data));
     test_assert(memcmp(_read_data, _write_data, sizeof(_read_data)) == 0);
 
     _round++;
@@ -68,8 +90,8 @@ test_main_hw(0) {
   for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
     _blocks[i] = hw_block_flash_init(FLASH_SECTOR_BYTES);
     test_assert(_blocks[i] != NULL);
-    test_assert(hw_block_count(_blocks[i]) == 1u);
-    test_assert(hw_block_size(_blocks[i]) == FLASH_SECTOR_BYTES);
+    test_assert(hw_block_erase_size(_blocks[i]) == FLASH_SECTOR_BYTES);
+    test_assert(hw_block_count(_blocks[i]) * hw_block_size(_blocks[i]) == FLASH_SECTOR_BYTES);
   }
   test_assert(hw_block_flash_init(FLASH_SECTOR_BYTES) == NULL);
   test_assert(hw_block_flash_get_capacity() ==

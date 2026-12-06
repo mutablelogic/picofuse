@@ -92,6 +92,7 @@ struct fs_volume_t {
   hw_block_t *block;
   uint32_t generation; // the device's medium when it was mounted
   size_t sector;       // the device's block size
+  size_t erase;        // its blocks to an erase, 1 but for flash
   union {
 #ifdef PICOFUSE_FATFS
     _fs_fatfs_t fat;
@@ -113,6 +114,8 @@ struct fs_volume_backend_t {
   // with it and mounts that; false otherwise
   bool (*mount)(fs_volume_t *volume);
   bool (*format)(fs_volume_t *volume);
+  // Whether it can format the device, checked before it's wiped
+  bool (*suits)(const fs_volume_t *volume);
   void (*unmount)(fs_volume_t *volume);
 
   bool (*label)(fs_volume_t *volume, char *label, size_t size);

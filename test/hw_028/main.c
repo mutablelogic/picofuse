@@ -24,6 +24,28 @@ static sys_atomic_t _core_seen[2];
 static sys_atomic_t _done;
 static sys_atomic_t _worker_ready;
 
+// A sector, written and read back a block at a time: its blocks are smaller
+// than an erase, which is a sector
+static bool _write_sector(hw_block_t *block, const uint8_t *data) {
+  size_t size = hw_block_size(block);
+  for (size_t i = 0; i < FLASH_SECTOR_BYTES / size; i++) {
+    if (!hw_block_write(block, i, data + i * size)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool _read_sector(hw_block_t *block, uint8_t *data) {
+  size_t size = hw_block_size(block);
+  for (size_t i = 0; i < FLASH_SECTOR_BYTES / size; i++) {
+    if (!hw_block_read(block, i, data + i * size)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void on_init(uint8_t worker_index) {
   if (worker_index == 1u) {
     sys_atomic_set(&_worker_ready, 1);
@@ -53,8 +75,8 @@ static void on_event(sys_event_t event) {
   }
   memset(read_data, 0, FLASH_SECTOR_BYTES);
   bool erase_ok = hw_block_erase(_block, 0);
-  bool write_ok = hw_block_write(_block, 0, write_data);
-  bool read_ok = hw_block_read(_block, 0, read_data);
+  bool write_ok = _write_sector(_block, write_data);
+  bool read_ok = _read_sector(_block, read_data);
   bool data_ok = read_ok && memcmp(read_data, write_data, FLASH_SECTOR_BYTES) == 0;
   sys_atomic_inc(&_rounds);
   sys_mutex_unlock(_round_lock);

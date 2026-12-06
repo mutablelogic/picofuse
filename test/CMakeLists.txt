@@ -1098,6 +1098,16 @@ if(PICOFUSE_FATFS AND PICOFUSE_LITTLEFS)
 	)
 endif()
 
+# LittleFS on the Pico's own flash, from both cores, mounted again, and filled
+# (#201) - see fs_004/main.c
+if(DEFINED PICO_BOARD AND PICOFUSE_LITTLEFS)
+	picofuse_test(fs_004
+		fs_004/main.c
+		LIBRARIES picofuse-fs picofuse-hw
+		TESTRUNNER_TIMEOUT 120
+	)
+endif()
+
 # fs_volume_init() on the SD card in a Pimoroni Presto's slot, from
 # dev_presto_sdcard_init(), read only - see
 # fs_002/main.c

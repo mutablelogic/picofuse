@@ -2,8 +2,8 @@
 #include <lfs.h>
 #include <string.h>
 
-// LittleFS: its blocks are several of the device's, 4 KB at least, read and
-// written a device block at a time
+// LittleFS: its blocks are several of the device's, 4 KB at least, and whole
+// erases, read and written a device block at a time
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -30,7 +30,7 @@ static int _fs_littlefs_prog(const struct lfs_config *c, lfs_block_t block, lfs_
   return _fs_volume_write(volume, index, buffer, size / volume->sector) ? LFS_ERR_OK : LFS_ERR_IO;
 }
 
-// Each of the device's blocks in it: nothing, for most but flash
+// The erases in it: nothing, for most but flash
 static int _fs_littlefs_erase(const struct lfs_config *c, lfs_block_t block) {
   fs_volume_t *volume = c->context;
   size_t per = c->block_size / volume->sector;
@@ -111,7 +111,8 @@ static bool _fs_littlefs_mount(fs_volume_t *volume) {
   uint8_t *buffer = volume->scratch;
   bool first = _fs_littlefs_magic(volume, buffer, 0);
   bool mounted = false;
-  for (size_t size = volume->sector; !mounted && size <= FS_LITTLEFS_BLOCK_MAX; size *= 2) {
+  size_t erase = volume->sector * volume->erase;
+  for (size_t size = erase; !mounted && size <= FS_LITTLEFS_BLOCK_MAX; size *= 2) {
     if (first || _fs_littlefs_magic(volume, buffer, size / volume->sector)) {
       mounted = _fs_littlefs_try(volume, size);
     }
@@ -119,17 +120,31 @@ static bool _fs_littlefs_mount(fs_volume_t *volume) {
   return mounted;
 }
 
+// Its blocks for a format: at least an erase, and two of them or more
+static bool _fs_littlefs_geometry(const fs_volume_t *volume, size_t *block_size, size_t *count) {
+  size_t erase = volume->sector * volume->erase;
+  size_t size = erase > FS_LITTLEFS_BLOCK ? erase : FS_LITTLEFS_BLOCK;
+  uint64_t blocks = (uint64_t)hw_block_count(volume->block) * volume->sector / size;
+  if (volume->sector < 2 * FS_LITTLEFS_MAGIC_AT || size % erase != 0 || blocks < 2 ||
+      blocks > UINT32_MAX) {
+    return false;
+  }
+  *block_size = size;
+  *count = (size_t)blocks;
+  return true;
+}
+
+static bool _fs_littlefs_suits(const fs_volume_t *volume) {
+  size_t block_size, count;
+  return _fs_littlefs_geometry(volume, &block_size, &count);
+}
+
 static bool _fs_littlefs_format(fs_volume_t *volume) {
-  size_t block_size = volume->sector > FS_LITTLEFS_BLOCK ? volume->sector : FS_LITTLEFS_BLOCK;
-  if (block_size % volume->sector != 0) {
+  size_t block_size, count;
+  if (!_fs_littlefs_geometry(volume, &block_size, &count)) {
     return false;
   }
-  uint64_t bytes = (uint64_t)hw_block_count(volume->block) * volume->sector;
-  uint64_t count = bytes / block_size;
-  if (count < 2 || count > UINT32_MAX) {
-    return false;
-  }
-  _fs_littlefs_configure(volume, block_size, (size_t)count);
+  _fs_littlefs_configure(volume, block_size, count);
   _fs_littlefs_t *fs = &volume->state.littlefs;
   return lfs_format(&fs->lfs, &fs->config) == LFS_ERR_OK &&
          lfs_mount(&fs->lfs, &fs->config) == LFS_ERR_OK;
@@ -301,6 +316,7 @@ const fs_volume_backend_t _fs_littlefs_backend = {
     .type = fs_volume_littlefs,
     .mount = _fs_littlefs_mount,
     .format = _fs_littlefs_format,
+    .suits = _fs_littlefs_suits,
     .unmount = _fs_littlefs_unmount,
     .label = _fs_littlefs_label,
     .set_label = _fs_littlefs_set_label,
