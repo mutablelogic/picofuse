@@ -4,6 +4,7 @@
 #include <hardware/clocks.h>
 #include <hardware/dma.h>
 #include <hardware/gpio.h>
+#include <pico/mutex.h>
 #include <picofuse/hw.h>
 #include <picofuse/sys.h>
 #include <stdbool.h>
@@ -106,6 +107,11 @@ static void _hw_adc_dma_stop(void) {
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
+// Held for each read's conversions; from hw_init()
+static mutex_t _hw_adc_mutex;
+
+void _hw_adc_module_init(void) { mutex_init(&_hw_adc_mutex); }
+
 uint8_t hw_adc_count(void) { return (uint8_t)(NUM_ADC_CHANNELS - 1); }
 
 hw_adc_t *hw_adc_init_pin(hw_gpio_t *gpio) {
@@ -188,7 +194,7 @@ uint8_t hw_adc_gpio_pin(uint8_t channel) {
  * (see hw_adc_read_voltage()) use this directly instead of routing through
  * hw_adc_read_12().
  */
-static float _hw_adc_read_raw(hw_adc_t *adc, uint16_t num_samples) {
+static float _hw_adc_convert(hw_adc_t *adc, uint16_t num_samples) {
   sys_assert(_hw_adc_valid(adc));
 
   // A single-shot/averaged read reconfigures the FIFO and free-run state
@@ -250,6 +256,15 @@ static float _hw_adc_read_raw(hw_adc_t *adc, uint16_t num_samples) {
     result = (float)sum / (float)num_samples;
   }
 
+  return result;
+}
+
+// A read's conversions, from any core, one read at a time: the ADC's input, FIFO
+// and free-running are shared by every channel. A mutex, as a read can take ~2ms.
+static float _hw_adc_read_raw(hw_adc_t *adc, uint16_t num_samples) {
+  mutex_enter_blocking(&_hw_adc_mutex);
+  float result = _hw_adc_convert(adc, num_samples);
+  mutex_exit(&_hw_adc_mutex);
   return result;
 }
 

@@ -74,14 +74,12 @@ hid_device_t *dev_stmpe610_register_hid(hid_t *instance,
     polling_interval_ms = STMPE610_HID_MIN_POLLING_INTERVAL_MS;
   }
 
-  hid_device_t *device = hid_register(
-      instance, "touch", 0, hid_type_other, hid_class_touchscreen,
-      polling_interval_ms, userdata, _dev_stmpe610_hid_callbacks);
+  hid_device_t *device = hid_register_context(
+      instance, "touch", 0, hid_type_other, hid_class_touchscreen, polling_interval_ms,
+      userdata, &stmpe610, sizeof(stmpe610), _dev_stmpe610_hid_callbacks);
   if (device == NULL) {
     return NULL;
   }
-
-  memcpy(device->context, &stmpe610, sizeof(stmpe610));
 
   // Replaces any callback already attached to stmpe610 - see this
   // function's own doc on why that's the caller's problem to avoid, not

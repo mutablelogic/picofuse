@@ -90,19 +90,19 @@ hid_device_t *net_ntp_register_hid(hid_t *instance, net_ntp_t *ntp,
   }
 
   // Polled every time, as it schedules itself
-  hid_device_t *device = hid_register(instance, "ntp", 0, hid_type_other,
-                                      hid_class_sensor, 0, userdata,
-                                      _net_ntp_hid_callbacks);
-  if (device == NULL) {
-    return NULL;
-  }
-  memcpy(hid_device_context(device), &ntp, sizeof(ntp));
-  ntp->device = device;
+  // Set before it's registered, as a poll may read it at once
   ntp->last_seconds = 0;
   ntp->interval_ms = (polling_interval_ms != 0)
                          ? polling_interval_ms
                          : NET_NTP_HID_DEFAULT_POLLING_INTERVAL_MS;
   ntp->next_ms = 0; // due now
+  hid_device_t *device =
+      hid_register_context(instance, "ntp", 0, hid_type_other, hid_class_sensor, 0,
+                           userdata, &ntp, sizeof(ntp), _net_ntp_hid_callbacks);
+  if (device == NULL) {
+    return NULL;
+  }
+  ntp->device = device;
   return device;
 }
 

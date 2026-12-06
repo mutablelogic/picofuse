@@ -24,6 +24,7 @@ struct hid_device_t {
   // Polling/timer state
   uint32_t polling_interval_ms;
   uint64_t last_event_ms;
+  bool reading; // a worker's in its read callback, so the others skip it
   bool timer_repeating;
   bool timer_remove_after_event;
   // A repeating timer's event is in the queue, or being handled, so its next

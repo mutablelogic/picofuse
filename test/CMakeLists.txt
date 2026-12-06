@@ -1554,6 +1554,13 @@ picofuse_test(hid_016
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
+# hid_poll() from every worker at once: a device read by one at a time, and a
+# main device only on worker 0 - see hid_017/main.c
+picofuse_test(hid_017
+	hid_017/main.c
+	LIBRARIES picofuse-hw picofuse-hid
+)
+
 # net_addr_v4()/_v4_any()/_v6()/_v6_any()/_to_string() - pure logic, no
 # sockets, so this runs (and is expected to fully pass) on every platform.
 picofuse_test(net_001

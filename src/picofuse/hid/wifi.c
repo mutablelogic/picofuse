@@ -43,14 +43,12 @@ hid_device_t *hid_register_wifi(hid_t *instance, hw_wifi_t *wifi,
     return NULL;
   }
 
-  hid_device_t *device = hid_register(instance, "wifi", 0, hid_type_wifi,
-                                      hid_class_unknown, 0, userdata,
-                                      _hid_wifi_callbacks);
+  hid_device_t *device =
+      hid_register_context(instance, "wifi", 0, hid_type_wifi, hid_class_unknown, 0,
+                           userdata, &wifi, sizeof(wifi), _hid_wifi_callbacks);
   if (device == NULL) {
     return NULL;
   }
-
-  memcpy(device->context, &wifi, sizeof(wifi));
 
   // Replaces any callback already attached to wifi - see this function's
   // own doc on why that's the caller's problem to avoid, not something

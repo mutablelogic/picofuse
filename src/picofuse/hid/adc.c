@@ -101,22 +101,18 @@ hid_device_t *hid_register_adc(hid_t *instance, uint8_t channel,
     return NULL;
   }
 
-  hid_device_t *device = hid_register(
+  _hid_adc_ctx_t ctx = {.adc = adc, .gpio = gpio, .num_samples = num_samples};
+  hid_device_t *device = hid_register_context(
       instance, metric_name != NULL ? metric_name : "raw_16", channel,
       hid_type_other, hid_class_sensor,
       polling_interval_ms != 0 ? polling_interval_ms
                                : HID_ADC_DEFAULT_POLLING_INTERVAL_MS,
-      userdata, _hid_adc_callbacks);
+      userdata, &ctx, sizeof(ctx), _hid_adc_callbacks);
   if (device == NULL) {
     hw_adc_deinit(adc);
     hw_gpio_deinit(gpio);
     return NULL;
   }
-
-  _hid_adc_ctx_t *ctx = (_hid_adc_ctx_t *)device->context;
-  ctx->adc = adc;
-  ctx->gpio = gpio;
-  ctx->num_samples = num_samples;
   return device;
 }
 
@@ -128,19 +124,15 @@ hid_device_t *hid_register_temperature(hid_t *instance,
     return NULL;
   }
 
-  hid_device_t *device = hid_register(
+  _hid_adc_ctx_t ctx = {.adc = adc, .num_samples = HID_ADC_TEMPERATURE_SAMPLES};
+  hid_device_t *device = hid_register_context(
       instance, "temp", 0, hid_type_other, hid_class_sensor,
       polling_interval_ms != 0 ? polling_interval_ms
                                : HID_ADC_DEFAULT_POLLING_INTERVAL_MS,
-      userdata, _hid_temperature_callbacks);
+      userdata, &ctx, sizeof(ctx), _hid_temperature_callbacks);
   if (device == NULL) {
     hw_adc_deinit(adc);
     return NULL;
   }
-
-  _hid_adc_ctx_t *ctx = (_hid_adc_ctx_t *)device->context;
-  ctx->adc = adc;
-  ctx->gpio = NULL;
-  ctx->num_samples = HID_ADC_TEMPERATURE_SAMPLES;
   return device;
 }

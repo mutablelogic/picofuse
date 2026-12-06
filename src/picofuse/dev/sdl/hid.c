@@ -253,9 +253,11 @@ static bool _dev_sdl_hid_deinit(hid_device_t *device, void *userdata) {
   return true;
 }
 
+// Read on the main worker, as SDL's events are only pumped on the main thread on macOS
 static const hid_device_callbacks_t _dev_sdl_hid_callbacks = {
     .read = _dev_sdl_hid_read,
     .deinit = _dev_sdl_hid_deinit,
+    .main = true,
 };
 
 ///////////////////////////////////////////////////////////////////////////////

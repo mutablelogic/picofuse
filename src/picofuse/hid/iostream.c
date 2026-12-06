@@ -45,13 +45,11 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
   }
 
   hid_device_t *device =
-      hid_register(instance, "iostream", 0, hid_type_iostream,
-                  hid_class_unknown, 0, userdata, _hid_iostream_callbacks);
+      hid_register_context(instance, "iostream", 0, hid_type_iostream, hid_class_unknown,
+                           0, userdata, &stream, sizeof(stream), _hid_iostream_callbacks);
   if (device == NULL) {
     return NULL;
   }
-
-  memcpy(device->context, &stream, sizeof(stream));
 
   // Replaces any callback already attached to stream - see this
   // function's own doc on why that's the caller's problem to avoid, not

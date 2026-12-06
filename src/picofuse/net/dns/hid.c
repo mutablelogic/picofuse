@@ -75,13 +75,12 @@ hid_device_t *net_dns_register_hid(hid_t *instance, net_dns_t *dns,
   if (!available) {
     return NULL;
   }
-  hid_device_t *device = hid_register(instance, "dns", 0, hid_type_other,
-                                      hid_class_unknown, 0, userdata,
-                                      _net_dns_hid_callbacks);
+  hid_device_t *device =
+      hid_register_context(instance, "dns", 0, hid_type_other, hid_class_unknown, 0,
+                           userdata, &dns, sizeof(dns), _net_dns_hid_callbacks);
   if (device == NULL) {
     return NULL;
   }
-  memcpy(hid_device_context(device), &dns, sizeof(dns));
   _net_dns_lock();
   dns->device = device;
   _net_dns_unlock();

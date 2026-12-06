@@ -175,6 +175,17 @@ bool sys_runloop_post(sys_event_t event);
  */
 bool sys_runloop_post_main(sys_event_t event);
 
+/**
+ * @brief Whether the caller is the main worker, worker 0.
+ * @ingroup SystemEventRunloop
+ * @return `true` on worker 0, the thread which called sys_runloop_run(), or
+ *         if the run loop isn't running; `false` on any other worker or thread.
+ *
+ * For code which can run on any worker but has parts tied to the main
+ * thread, such as hid_poll() with SDL's devices.
+ */
+bool sys_runloop_main(void);
+
 /** @} */
 
 #ifdef __cplusplus
