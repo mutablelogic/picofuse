@@ -231,7 +231,7 @@ void _pix_display_free(pix_display_t *display);
  * actually returns a bitmap, runs the callback and unlocks - a no-op
  * otherwise, when a failed lock leaves the area changed. Doesn't call
  * `ops->poll()` or touch `ts` itself - poll.c's own `pix_poll()` polls every
- * display first, and stamps `ts` once this has drawn (see
+ * display first, and its `pix_draw()` stamps `ts` once this has drawn (see
  * `pix_display_t::ts`'s own doc). Not public API, and not safety-checked
  * against @p display going invalid concurrently - the caller must already
  * hold it claimed (see `pix_display_t::polling`).
