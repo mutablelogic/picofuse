@@ -199,7 +199,8 @@ fs_volume_t *fs_volume_format(hw_block_t *block, fs_volume_type_t type, const ch
     return NULL;
   }
   fs_volume_t *volume = _fs_volume_alloc(block, backend);
-  if (volume != NULL && (!_fs_volume_wipe(volume) || !backend->format(volume))) {
+  if (volume != NULL &&
+      (!backend->suits(volume) || !_fs_volume_wipe(volume) || !backend->format(volume))) {
     _fs_volume_free(volume);
     volume = NULL;
   }

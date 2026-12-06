@@ -114,6 +114,8 @@ struct fs_volume_backend_t {
   // with it and mounts that; false otherwise
   bool (*mount)(fs_volume_t *volume);
   bool (*format)(fs_volume_t *volume);
+  // Whether it can format the device, checked before it's wiped
+  bool (*suits)(const fs_volume_t *volume);
   void (*unmount)(fs_volume_t *volume);
 
   bool (*label)(fs_volume_t *volume, char *label, size_t size);
