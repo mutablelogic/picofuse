@@ -22,7 +22,9 @@ void serial_close(int fd);
 // either a line starting with success_prefix is seen (returns true), a line
 // starting with fail_prefix is seen (returns false), or deadline_ms (an
 // absolute sys_timestamp_ms() value, or UINT64_MAX for "no deadline") is
-// reached with neither seen (returns false).
+// reached with neither seen (returns false). With lost, it also returns false
+// once the device has gone, such as a USB serial port whose board reset, and
+// sets *lost, so the caller can open it again and carry on.
 bool serial_wait_for_marker(int fd, uint64_t deadline_ms,
                             const char *success_prefix,
-                            const char *fail_prefix);
+                            const char *fail_prefix, bool *lost);

@@ -127,7 +127,10 @@ void serial_close(int fd) {
 
 bool serial_wait_for_marker(int fd, uint64_t deadline_ms,
                             const char *success_prefix,
-                            const char *fail_prefix) {
+                            const char *fail_prefix, bool *lost) {
+  if (lost != NULL) {
+    *lost = false;
+  }
   char line[512];
   size_t line_len = 0;
 
@@ -169,6 +172,11 @@ bool serial_wait_for_marker(int fd, uint64_t deadline_ms,
 
     char chunk[256];
     ssize_t n = read(fd, chunk, sizeof(chunk));
+    if (lost != NULL && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 &&
+        n <= 0) {
+      *lost = true;
+      return false;
+    }
     if (n <= 0) {
       continue;
     }

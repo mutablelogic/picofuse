@@ -33,6 +33,15 @@ option(PICOFUSE_STDIO_USB "Enable standard input and output over USB on a Pico, 
 option(PICOFUSE_STDIO_USB_RESET "With PICOFUSE_STDIO_USB, picotool can reboot a Pico into BOOTSEL, or run what's in flash, over USB" ON)
 set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 1000 CACHE STRING
     "How long standard input and output over USB waits for a terminal when it starts, or 0")
+# A board's tests run over USB alone, with no debug probe: testrunner loads each
+# with this picotool, and reads its output from the board's USB serial port
+set(PICOFUSE_TEST_PICOTOOL "" CACHE FILEPATH
+    "picotool, to run a board's tests over USB rather than through a debug probe")
+if(PICOFUSE_TEST_PICOTOOL AND PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS LESS 10000)
+    # Time for testrunner to find and open the port, once the test's started, so
+    # what it writes first isn't dropped
+    set(PICOFUSE_STDIO_USB_CONNECT_TIMEOUT_MS 10000)
+endif()
 option(PICOFUSE_BLUETOOTH "Enable Bluetooth support" OFF)
 # A host's displays: on, they're built, and their libraries are required; off,
 # they're left out. SDL on a Mac or Linux, and DRM on Linux; boards have neither.

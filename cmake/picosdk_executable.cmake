@@ -154,6 +154,11 @@ endfunction()
 #          PICOFUSE_TEST_SERIAL_DEVICE (a cache variable - set it to the
 #          board's debug-probe serial device, e.g. /dev/cu.usbmodemXXXX)
 #          via --serial instead.
+#
+# With PICOFUSE_TEST_PICOTOOL, a board's tests run over USB alone, with no debug
+# probe: each is built with TEST_STDIO sys_stdio_usb, whatever TESTRUNNER_STDIO
+# says, and testrunner --picotool loads it with picotool and reads its output
+# from the board's USB serial port.
 function(picofuse_test NAME)
     if(NOT NAME)
         message(FATAL_ERROR "picofuse_test: target name is required")
@@ -178,6 +183,11 @@ function(picofuse_test NAME)
     )
     target_include_directories(${NAME} PRIVATE ${CMAKE_SOURCE_DIR}/include)
 
+    # Over USB, with picotool, every test's output is USB's
+    if(DEFINED PICO_BOARD AND PICOFUSE_TEST_PICOTOOL)
+        target_compile_definitions(${NAME} PRIVATE TEST_STDIO=sys_stdio_usb)
+        set(_ARG_TESTRUNNER_STDIO)
+    endif()
     if(_ARG_TESTRUNNER_STDIO)
         string(TOUPPER "${_ARG_TESTRUNNER_STDIO}" _stdio_upper)
         if(_stdio_upper STREQUAL "UART")
@@ -214,7 +224,11 @@ function(picofuse_test NAME)
             set(_pico_openocd_chip "${PICO_PLATFORM}")
         endif()
 
-        set(_testrunner_args --target "target/${_pico_openocd_chip}.cfg")
+        if(PICOFUSE_TEST_PICOTOOL)
+            set(_testrunner_args --picotool "${PICOFUSE_TEST_PICOTOOL}")
+        else()
+            set(_testrunner_args --target "target/${_pico_openocd_chip}.cfg")
+        endif()
         if(_ARG_TESTRUNNER_TIMEOUT)
             list(APPEND _testrunner_args --timeout ${_ARG_TESTRUNNER_TIMEOUT})
         endif()

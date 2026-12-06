@@ -163,7 +163,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
     }
 
     bool ok = serial_wait_for_marker(serial_fd, deadline_ms, "[TEST] [EXIT] ",
-                                     "[PANIC] ");
+                                     "[PANIC] ", NULL);
     serial_close(serial_fd);
     stop_openocd(pid);
     return ok;
@@ -201,7 +201,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
     return false;
   }
   bool ok = serial_wait_for_marker(serial_fd, deadline_ms, "[TEST] [EXIT] ",
-                                   "[PANIC] ");
+                                   "[PANIC] ", NULL);
   serial_close(serial_fd);
   return ok;
 }

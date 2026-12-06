@@ -30,6 +30,17 @@ Output is read one of two ways:
   you want the target running with no debugger attached at all (RTT
   requires an active SWD session to poll memory; serial doesn't).
 
+- **USB** (`--picotool <path>`) - with no debug probe at all, `picotool`
+  loads the test over USB and runs it, and `testrunner` reads its output from
+  the board's own USB serial port, as a test built with `TEST_STDIO`
+  `sys_stdio_usb` writes it. If the board's running a picofuse program, with
+  its USB reset interface (`PICOFUSE_STDIO_USB_RESET`), `picotool` reboots it
+  into BOOTSEL; otherwise `testrunner` waits for BOOT and RESET to be pressed.
+  The port is the one which appears once the test runs, or `--serial`. If the
+  board resets, the port's opened again when it's back. Configure a board's
+  build with `-D PICOFUSE_TEST_PICOTOOL=/opt/picofuse/bin/picotool` to run its
+  tests this way.
+
 On a host (non-`PICO_BOARD`) build, `picofuse_test()` skips `testrunner`
 entirely and runs the compiled test executable directly.
 
@@ -52,6 +63,7 @@ Usage: testrunner [options] <elf-file>
 
   --help, -h <bool>       (default: true, negate: --no-help)
   --openocd <string>      (default: openocd)
+  --picotool <string>     (default: none -- flash and read through openocd)
   --interface <string>    (default: interface/cmsis-dap.cfg)
   --target <string>       (required)
   --serial <string>       (default: none -- read via OpenOCD's RTT server)

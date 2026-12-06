@@ -1,6 +1,7 @@
 #include <picofuse/sys.h>
 
 #include "exec.h"
+#include "picotool.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -9,13 +10,13 @@
 #define USAGE_BUF_CAP 1024
 #define PATH_BUF_CAP 1024
 
-// Resolves openocd to a concrete, executable path, the same rule
+// Resolves a program, openocd or picotool, to a concrete, executable path, the same rule
 // posix_spawnp()/execvp() use internally: a name containing a '/' is
 // checked directly, otherwise each directory in $PATH is tried in turn.
 // Done here rather than left to exec_openocd() so a missing binary fails
 // fast with a clear message, instead of an opaque spawn error surfacing
 // after everything else has already been parsed.
-static bool resolve_openocd(const char *openocd, char *resolved, size_t cap) {
+static bool resolve_program(const char *openocd, char *resolved, size_t cap) {
   if (openocd == NULL || resolved == NULL || cap == 0) {
     return false;
   }
@@ -70,6 +71,14 @@ static sys_env_arg_flag_t flags[] = {
         .short_name = NULL,
         .type = sys_env_arg_type_string,
         .value = "openocd",
+    },
+    {
+        // When given, the test's loaded over USB with picotool, with no debug
+        // probe, and its output read from the board's USB serial port
+        .long_name = "picotool",
+        .short_name = NULL,
+        .type = sys_env_arg_type_string,
+        .value = NULL,
     },
     {
         .long_name = "interface",
@@ -159,11 +168,42 @@ int main(int argc, char *argv[]) {
   }
   const char *elf_path = sys_env_arg_string(args, 0);
 
+  uint32_t timeout = 0;
+  sys_env_arg_parse_uint32(args, "timeout", &timeout);
+
+  bool verbose = false;
+  sys_env_arg_parse_bool(args, "verbose", &verbose);
+
+  char serial[256] = {0};
+  sys_env_arg_parse_string(args, "serial", serial, sizeof(serial));
+
+  // Over USB, with picotool
+  char picotool_name[256] = {0};
+  sys_env_arg_parse_string(args, "picotool", picotool_name, sizeof(picotool_name));
+  if (picotool_name[0] != '\0') {
+    char picotool[PATH_BUF_CAP] = {0};
+    if (!resolve_program(picotool_name, picotool, sizeof(picotool))) {
+      sys_printf("Error: '%s' not found (checked PATH)\n", picotool_name);
+      sys_exit();
+      return 1;
+    }
+    exec_picotool_opts_t usb = {
+        .picotool = picotool,
+        .elf = elf_path,
+        .timeout = timeout,
+        .verbose = verbose,
+        .serial = serial,
+    };
+    bool ok = exec_picotool(&usb);
+    sys_exit();
+    return ok ? 0 : 1;
+  }
+
   char openocd_name[256] = {0};
   sys_env_arg_parse_string(args, "openocd", openocd_name, sizeof(openocd_name));
 
   char openocd[PATH_BUF_CAP] = {0};
-  if (!resolve_openocd(openocd_name, openocd, sizeof(openocd))) {
+  if (!resolve_program(openocd_name, openocd, sizeof(openocd))) {
     sys_printf("Error: '%s' not found (checked PATH)\n", openocd_name);
     sys_exit();
     return 1;
@@ -180,15 +220,6 @@ int main(int argc, char *argv[]) {
     sys_exit();
     return 1;
   }
-
-  uint32_t timeout = 0;
-  sys_env_arg_parse_uint32(args, "timeout", &timeout);
-
-  bool verbose = false;
-  sys_env_arg_parse_bool(args, "verbose", &verbose);
-
-  char serial[256] = {0};
-  sys_env_arg_parse_string(args, "serial", serial, sizeof(serial));
 
   uint32_t baud = 0;
   sys_env_arg_parse_uint32(args, "baud", &baud);
