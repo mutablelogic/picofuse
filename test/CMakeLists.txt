@@ -767,7 +767,7 @@ picofuse_test(hw_042
 picofuse_test(hw_043
 	hw_043/main.c
 	LIBRARIES picofuse-hw
-	TESTRUNNER_TIMEOUT 90
+	TESTRUNNER_TIMEOUT 150 # past SCANS x SCAN_TIMEOUT_MS
 )
 
 # hw_gpio_count/_init argument validation

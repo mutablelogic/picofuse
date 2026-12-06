@@ -20,8 +20,8 @@ static sys_atomic_t _overlaps; // times it was more than one
 static sys_atomic_t _started;  // scans started
 static sys_atomic_t _polls;
 static sys_atomic_t _stopping;
-static uint64_t _start_ms;
-static uint64_t _scan_ms; // when the last scan started
+static uint64_t _start_ms;           // set before the run, and only read during it
+static sys_atomic_t _scan_ms;        // when the last scan started, in ms after _start_ms
 
 static void on_wifi(hw_wifi_t *wifi, hw_wifi_event_t event, const hw_wifi_network_t *network,
                     void *userdata) {
@@ -52,22 +52,25 @@ static void on_event(sys_event_t event) {
   sys_atomic_inc(&_polls);
 
   uint64_t now = sys_timestamp_ms();
+  uint32_t elapsed = (uint32_t)(now - _start_ms);
   if (_wifi != NULL) {
     uint32_t started = sys_atomic_get(&_started);
     if (sys_atomic_get(&_done) >= started && started < SCANS) {
       // One worker starts it: the others see started's changed
       if (sys_atomic_compare_swap(&_started, &started, started + 1u)) {
-        _scan_ms = now;
+        sys_atomic_set(&_scan_ms, elapsed);
         test_assert(hw_wifi_scan(_wifi));
       }
-    } else if (sys_atomic_get(&_done) >= SCANS && now - _start_ms >= RUN_MS) {
+    } else if (sys_atomic_get(&_done) >= SCANS && elapsed >= RUN_MS) {
       _stop();
       return;
-    } else if (now - _scan_ms > SCAN_TIMEOUT_MS) {
+    } else if (elapsed > sys_atomic_get(&_scan_ms) + SCAN_TIMEOUT_MS) {
+      // Another worker may start a scan after this one took the time, so it's
+      // compared rather than subtracted
       _stop(); // the asserts after say which
       return;
     }
-  } else if (now - _start_ms >= RUN_MS) {
+  } else if (elapsed >= RUN_MS) {
     _stop();
     return;
   }
@@ -94,8 +97,8 @@ test_main_hw(0) {
   for (uint32_t i = 0; i < TOKENS; i++) {
     test_assert(sys_event_queue_try_push(queue, (sys_event_t)(uintptr_t)(i + 1u)));
   }
+  sys_atomic_init(&_scan_ms, 0);
   _start_ms = sys_timestamp_ms();
-  _scan_ms = _start_ms;
   test_assert(sys_runloop_run(0, queue, NULL, on_event, NULL, NULL) == 0);
 
   sys_printf("[hw_043] %u polls on %u cores: %u of %u scans done, %u reported at once\n",
