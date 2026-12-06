@@ -759,6 +759,7 @@ endif()
 picofuse_test(hw_042
 	hw_042/main.c
 	LIBRARIES picofuse-hw
+	TESTRUNNER_TIMEOUT 60
 )
 
 # hw_gpio_count/_init argument validation
