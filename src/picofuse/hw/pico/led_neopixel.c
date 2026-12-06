@@ -81,7 +81,7 @@ static bool _hw_led_neopixel_flush(const _hw_led_neopixel_ctx_t *ctx) {
     pio_sm_put(ctx->pio, ctx->sm, word << 8u);
   }
 
-  sleep_us(LED_NEOPIXEL_LATCH_US);
+  busy_wait_us(LED_NEOPIXEL_LATCH_US); // short, and maybe in a timer's interrupt
   return true;
 }
 

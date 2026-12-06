@@ -61,7 +61,6 @@ option(PICOFUSE_LITTLEFS "LittleFS filesystems" ON)
 if(DEFINED PICO_BOARD)
     pico_sdk_init()
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/picosdk_bundle.cmake)
-    add_compile_definitions(PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1)
     set(_picosdk_targets
         hardware_adc
         hardware_dma
