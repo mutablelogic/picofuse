@@ -13,8 +13,8 @@
  * hw_block_flash_get_capacity reports how much of that remaining space
  * is still available. Because it's the same flash the CPU executes from,
  * erasing/programming it takes the whole system offline for the
- * duration (see @ref hw_block_flash_init's own doc on the current core-0
- * requirement for that reason) - reading is unaffected.
+ * duration (see @ref hw_block_flash_init's own doc) - reading is
+ * unaffected.
  *
  * Pico-only. On every other platform, @ref hw_block_flash_init always
  * returns `NULL` and @ref hw_block_flash_get_capacity always returns `0`
@@ -43,14 +43,12 @@
  * @param size_bytes Requested region size in bytes.
  * @return A block descriptor on success, or `NULL` on failure.
  *
- * @note On Pico, `hw_block_erase()`/`hw_block_write()` on the returned
- * handle currently only work when called from core 0 - calling either
- * from any other worker fails outright (returns `false`, nothing is
- * touched), since erasing/programming flash requires briefly pausing
- * whatever else the other core is doing, and only core 0 can currently
- * initiate that pause. `hw_block_read()` has no such restriction - it
- * works from any core. See issue #113 for the planned fix that will make
- * erase/write core-independent too.
+ * @note On Pico, `hw_block_erase()` and `hw_block_write()` work from either
+ * core. The other core is stopped for each, by an interrupt (the Pico SDK's
+ * multicore lockout), and waits in RAM until it's done. One which doesn't
+ * take interrupts within a second, as in a long critical section, fails the
+ * erase or write, which returns `false`. Call them from a thread, not an
+ * interrupt.
  */
 hw_block_t *hw_block_flash_init(size_t size_bytes);
 

@@ -652,9 +652,9 @@ picofuse_test(sys_108
 	sys_108/main.c
 )
 
-# Core 1 reaches a RAM-resident pause point and resumes after worker 0
-# releases it for a flash mutation. Pico-only: the pause service is specific
-# to Pico's two-core execution model.
+# Each core locks the other out, as flash erases and writes do, including core
+# 1 while it waits on a mutex core 0 holds (#113) - see sys_109/main.c.
+# Pico-only.
 if(DEFINED PICO_BOARD)
 	picofuse_test(sys_109
 		sys_109/main.c
@@ -1313,10 +1313,9 @@ if(DEFINED PICO_BOARD)
 		TESTRUNNER_TIMEOUT 60
 	)
 
-	# Same erase/program/read exercise as hw_027, but issued from inside an
-	# event handler instead of on_poll() - event_fn (unlike poll_fn) may run
-	# on either worker, so this actually lands on core 1 sometimes and
-	# documents today's known limitation there - see issue #113.
+	# Same erase/program/read exercise as hw_027, but from an event handler,
+	# which runs on either core: both succeed, under a mutex both take, so the
+	# core locked out is often waiting on it (#113) - see hw_028/main.c.
 	picofuse_test(hw_028
 		hw_028/main.c
 		LIBRARIES picofuse-hw
