@@ -202,6 +202,9 @@ void pix_display_invalidate(pix_display_t *display, pix_point_t origin,
                      (pix_size_t){.w = (uint16_t)(right - left),
                                   .h = (uint16_t)(bottom - top)});
   _PIX_DISPLAY_UNLOCK();
+
+  // Posted now, if it's ready and due, rather than at the next poll
+  _pix_display_post(display, false);
 }
 
 void pix_display_invalidate_all(pix_display_t *display) {

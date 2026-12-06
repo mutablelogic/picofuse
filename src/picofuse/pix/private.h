@@ -176,6 +176,29 @@ static inline pix_display_t *_pix_bitmap_display(const pix_bitmap_t *bitmap) {
                            offsetof(pix_display_t, bitmap));
 }
 
+/**
+ * @brief Post a display's draw now, if the display manager's started, the
+ * display isn't claimed by a poll or draw, and it's due and ready.
+ * @param display The display.
+ * @param ready `true` if its backend's said it's ready, as from the interrupt
+ * which says a refresh has finished, when ops->poll() isn't asked; `false` to
+ * ask it, as pix_display_invalidate() does.
+ *
+ * With @p ready, safe from an interrupt on a Pico, where the pool lock is a
+ * critical section, and from any thread. A main worker's display, such as
+ * SDL's, is only posted from the main worker, without @p ready. A backend
+ * calls _pix_display_ready().
+ */
+void _pix_display_post(pix_display_t *display, bool ready);
+
+/**
+ * @brief For a backend, when its display's refresh has finished: posts its
+ * draw if it's due, without waiting for the next poll. Safe from an interrupt.
+ */
+static inline void _pix_display_ready(pix_display_t *display) {
+  _pix_display_post(display, true);
+}
+
 // The display manager: one, as HID's is (see pix_init())
 struct pix_t {
   sys_event_queue_t *queue; // NULL until pix_init()

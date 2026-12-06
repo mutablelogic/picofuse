@@ -139,13 +139,12 @@ test_main_sys(0) {
   _ready = true;
   test_assert(test_pix_poll() && _draws == 6);
 
-  // An area changed while it's drawn is drawn next time
+  // An area changed while it's drawn is posted once it's drawn, as the
+  // backend's ready, and drawn straight after
   _invalidate_while_drawing = true;
   pix_display_invalidate_all(display);
-  test_assert(test_pix_poll() && _draws == 7);
-  test_assert(pix_display_dirty(display, &origin, &size));
-  test_assert(_rect(origin, size, 1, 1, 1, 1));
   test_assert(test_pix_poll() && _draws == 8 && _rect(_origin, _size, 1, 1, 1, 1));
+  test_assert(!pix_display_dirty(display, NULL, NULL));
 
   // At most once an interval, however often it changes
   pix_display_set_interval(display, 200);

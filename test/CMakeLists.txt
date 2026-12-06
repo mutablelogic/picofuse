@@ -1043,6 +1043,13 @@ picofuse_test(pix_007
 	LIBRARIES picofuse-pix
 )
 
+# Draws posted without a poll: on an invalidate, and when a backend says it's
+# ready - see pix_008/main.c
+picofuse_test(pix_008
+	pix_008/main.c
+	LIBRARIES picofuse-pix
+)
+
 # SPI by DMA on a Pico, blocking and in the background, with the SPI block's
 # own loopback - see hw_032/main.c
 if(DEFINED PICO_BOARD)

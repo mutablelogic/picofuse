@@ -112,8 +112,9 @@ static void _move(dev_presto_t *presto, const char *name) {
 }
 
 // The square moved across the bars by the run loop on every core, while
-// worker 0's held, so it's drawn from core 1. Last, as the run loop's shutdown
-// shuts the test's queue down
+// worker 0's held, so it's drawn from core 1, without a poll: each draw after
+// the first is posted when the panel says its swap has happened. Last, as the
+// run loop's shutdown shuts the test's queue down
 #define HOLD ((sys_event_t)(uintptr_t)1)
 static uint64_t _run_start;
 static sys_atomic_t _run_draws, _run_elsewhere;
@@ -133,8 +134,6 @@ static void _draw_run(pix_display_t *display, pix_bitmap_t *bitmap, void *userda
   _square.x = (int16_t)(elapsed * 400 / STEP_MS);
   pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
 }
-
-static void _run_poll(void) { pix_poll(test_pix(NULL)); }
 
 static void _run_event(sys_event_t event) {
   if (pix_event_owned(test_pix(NULL), event)) {
@@ -157,10 +156,10 @@ static void _run(dev_presto_t *presto, const char *name) {
   sys_printf("[dev_presto] %s\n", name);
   _run_start = sys_timestamp_ms();
   test_assert(sys_event_queue_try_push_main(queue, HOLD));
-  test_assert(sys_runloop_run(0, queue, NULL, _run_event, _run_poll, NULL) == 0);
+  test_assert(sys_runloop_run(0, queue, NULL, _run_event, NULL, NULL) == 0);
   sys_printf("[dev_presto] %u draws, %u from core 1\n", (unsigned)sys_atomic_get(&_run_draws),
              (unsigned)sys_atomic_get(&_run_elsewhere));
-  test_assert(sys_atomic_get(&_run_elsewhere) > 0);
+  test_assert(sys_atomic_get(&_run_draws) > 2 && sys_atomic_get(&_run_elsewhere) > 0);
 }
 
 // The square where the screen's touched, for TOUCH_MS, with each touch printed
