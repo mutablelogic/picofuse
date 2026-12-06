@@ -36,6 +36,8 @@ Output is read one of three ways:
   `sys_stdio_usb` writes it. If the board's running a picofuse program, with
   its USB reset interface (`PICOFUSE_STDIO_USB_RESET`), `picotool` reboots it
   into BOOTSEL; otherwise `testrunner` waits for BOOT and RESET to be pressed.
+  BOOTSEL entered this way has no USB drive, so a Mac doesn't warn that it
+  wasn't ejected (`-D PICOFUSE_BOOTSEL_DRIVE=ON` keeps the drive).
   The port is the one which appears once the test runs, or `--serial`. If the
   board resets, the port's opened again when it's back. Configure a board's
   build with `-D PICOFUSE_TEST_PICOTOOL=/opt/picofuse/bin/picotool` to run its
