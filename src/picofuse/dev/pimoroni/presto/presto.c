@@ -34,8 +34,6 @@ struct dev_presto_t {
   hw_gpio_t *backlight_pin;
   hw_pwm_t *backlight_pwm;
   hw_led_t *backlight;
-  hw_gpio_t *buzzer_pin;
-  hw_pwm_t *buzzer_pwm;
   hw_buzzer_t *buzzer;
   uint16_t size, rotation;
 
@@ -249,8 +247,6 @@ static void _dev_presto_free(dev_presto_t *presto) {
   hw_pwm_deinit(presto->backlight_pwm);
   hw_gpio_deinit(presto->backlight_pin);
   hw_buzzer_deinit(presto->buzzer);
-  hw_pwm_deinit(presto->buzzer_pwm);
-  hw_gpio_deinit(presto->buzzer_pin);
   pix_display_deinit(presto->display);
   _dev_st7701_deinit(presto->st7701);
 }
@@ -302,12 +298,7 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
 
   // The buzzer, silent
   if (ok) {
-    hw_pwm_config_t pwm = {
-        .period_ns = PRESTO_PWM_PERIOD_NS, .duty_percent = 0.0f, .enabled = true};
-    presto->buzzer_pin = hw_gpio_init(0, PRESTO_BUZZER_PIN, hw_gpio_pwm);
-    presto->buzzer_pwm =
-        presto->buzzer_pin == NULL ? NULL : hw_pwm_init(presto->buzzer_pin, NULL, NULL, &pwm);
-    presto->buzzer = presto->buzzer_pwm == NULL ? NULL : hw_buzzer_init_pwm(presto->buzzer_pwm);
+    presto->buzzer = hw_buzzer_init_default();
     ok = presto->buzzer != NULL;
   }
 
