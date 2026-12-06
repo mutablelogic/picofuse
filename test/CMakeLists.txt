@@ -762,6 +762,14 @@ picofuse_test(hw_042
 	TESTRUNNER_TIMEOUT 60
 )
 
+# hw_poll() from every worker at once, while Wi-Fi scans end, where there's
+# Wi-Fi - see hw_043/main.c
+picofuse_test(hw_043
+	hw_043/main.c
+	LIBRARIES picofuse-hw
+	TESTRUNNER_TIMEOUT 90
+)
+
 # hw_gpio_count/_init argument validation
 picofuse_test(hw_002
 	hw_002/main.c

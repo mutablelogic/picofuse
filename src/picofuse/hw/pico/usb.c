@@ -12,6 +12,7 @@ struct hw_usb_t {
   bool init;
   bool enumeration_complete;
   uint64_t init_time_ms;
+  uint8_t core; ///< the core hw_usb_init() was called on, which polls it
 };
 
 // Per-interface details for one already-attached device, compact enough to
@@ -297,6 +298,7 @@ hw_usb_t *hw_usb_init(void) {
   memset(&_hw_usb_instance, 0, sizeof(_hw_usb_instance));
   _hw_usb_instance.init = true;
   _hw_usb_instance.init_time_ms = sys_timestamp_ms();
+  _hw_usb_instance.core = sys_thread_core();
 
   _hw_usb_cache_clear();
   _hw_usb_active = &_hw_usb_instance;
@@ -387,7 +389,9 @@ void hw_usb_set_callback(hw_usb_t *usb, hw_usb_callback_t callback,
 // the internal timeout it asks for - see osal_pico.h's own
 // osal_queue_receive()).
 void _hw_usb_poll(void) {
-  if (_hw_usb_active == NULL || !_hw_usb_active->init) {
+  // TinyUSB's task runs on the core whose interrupt it took, at its init
+  if (_hw_usb_active == NULL || !_hw_usb_active->init ||
+      _hw_usb_active->core != sys_thread_core()) {
     return;
   }
 
