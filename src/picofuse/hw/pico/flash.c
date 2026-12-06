@@ -186,7 +186,7 @@ void _hw_flash_module_init(void) {
 
 void _hw_flash_module_exit(void) {}
 
-hw_block_t *hw_block_flash_init(size_t size_bytes) {
+hw_block_t *hw_block_init_flash(size_t size_bytes) {
   size_t aligned_size = size_bytes - size_bytes % FLASH_SECTOR_SIZE;
   if (aligned_size == 0u) {
     return NULL;

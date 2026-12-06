@@ -68,7 +68,7 @@ static const hw_block_callbacks_t _hw_block_arena_callbacks = {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-hw_block_t *hw_block_arena_init(sys_mem_arena_t *arena, size_t count, size_t size) {
+hw_block_t *hw_block_init_arena(sys_mem_arena_t *arena, size_t count, size_t size) {
   if (count == 0 || size == 0 || count > SIZE_MAX / size) {
     return NULL;
   }

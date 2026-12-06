@@ -304,7 +304,7 @@ static void _files(hw_block_t *block, fs_volume_type_t type) {
 }
 
 test_main_sys(0) {
-  hw_block_t *block = hw_block_arena_init(NULL, SECTORS, SECTOR);
+  hw_block_t *block = hw_block_init_arena(NULL, SECTORS, SECTOR);
   test_assert(block != NULL);
 
   _files(block, fs_volume_fat);

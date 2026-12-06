@@ -37,9 +37,9 @@ test_main_hw(0) {
   test_assert(usage.flash_reserved_bytes == 0u);
   test_assert(usage.flash_free_bytes == capacity);
   test_assert(capacity >= 2u * FLASH_SECTOR_BYTES);
-  test_assert(hw_block_flash_init(0) == NULL);
+  test_assert(hw_block_init_flash(0) == NULL);
 
-  hw_block_t *first = hw_block_flash_init(FLASH_SECTOR_BYTES);
+  hw_block_t *first = hw_block_init_flash(FLASH_SECTOR_BYTES);
   test_assert(first != NULL);
   test_assert(hw_block_size(first) == 512u);
   test_assert(hw_block_erase_size(first) == FLASH_SECTOR_BYTES);
@@ -49,7 +49,7 @@ test_main_hw(0) {
   test_assert(usage.flash_reserved_bytes == FLASH_SECTOR_BYTES);
   test_assert(usage.flash_free_bytes == capacity - FLASH_SECTOR_BYTES);
 
-  hw_block_t *second = hw_block_flash_init(FLASH_SECTOR_BYTES);
+  hw_block_t *second = hw_block_init_flash(FLASH_SECTOR_BYTES);
   test_assert(second != NULL);
   test_assert(second != first);
   test_assert(hw_block_flash_get_capacity() ==

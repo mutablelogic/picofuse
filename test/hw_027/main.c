@@ -88,19 +88,19 @@ test_main_hw(0) {
   test_assert(capacity >= BLOCK_MAX_CAPACITY * FLASH_SECTOR_BYTES);
 
   for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
-    _blocks[i] = hw_block_flash_init(FLASH_SECTOR_BYTES);
+    _blocks[i] = hw_block_init_flash(FLASH_SECTOR_BYTES);
     test_assert(_blocks[i] != NULL);
     test_assert(hw_block_erase_size(_blocks[i]) == FLASH_SECTOR_BYTES);
     test_assert(hw_block_count(_blocks[i]) * hw_block_size(_blocks[i]) == FLASH_SECTOR_BYTES);
   }
-  test_assert(hw_block_flash_init(FLASH_SECTOR_BYTES) == NULL);
+  test_assert(hw_block_init_flash(FLASH_SECTOR_BYTES) == NULL);
   test_assert(hw_block_flash_get_capacity() ==
               capacity - BLOCK_MAX_CAPACITY * FLASH_SECTOR_BYTES);
 
   hw_block_deinit(_blocks[1]);
   test_assert(hw_block_flash_get_capacity() ==
               capacity - BLOCK_MAX_CAPACITY * FLASH_SECTOR_BYTES);
-  _blocks[1] = hw_block_flash_init(FLASH_SECTOR_BYTES);
+  _blocks[1] = hw_block_init_flash(FLASH_SECTOR_BYTES);
   test_assert(_blocks[1] != NULL);
   test_assert(hw_block_flash_get_capacity() ==
               capacity - BLOCK_MAX_CAPACITY * FLASH_SECTOR_BYTES);

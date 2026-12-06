@@ -54,7 +54,7 @@ typedef struct hw_memory_usage_t {
  * On Pico, RAM capacity and free space come from linker and C allocator state.
  * Heap usage is a high-water mark and freeing memory does not reduce it.
  * Flash free space excludes the image's final partially occupied erase sector
- * and any flash block region reserved by hw_block_flash_init().
+ * and any flash block region reserved by hw_block_init_flash().
  *
  * Calculate percentages only when the corresponding total is nonzero:
  * @code{.c}
