@@ -10,6 +10,7 @@
 #ifdef SYSTEM_NAME_PICO
 #include "../../sys/pico/sync.h"
 #include "pico/mutex.h"
+#include <pico.h> // the board header, with its buzzer's pin
 // The timer's callback is an interrupt on a Pico, and a PWM's level is only a
 // register, so it's silenced within the critical section
 #define _HW_BUZZER_LOCK() _sys_sync_pool_lock()
@@ -34,7 +35,26 @@ static pthread_mutex_t _hw_buzzer_calls = PTHREAD_MUTEX_INITIALIZER;
 struct hw_buzzer_t {
   hw_pwm_t *pwm;
   sys_timer_t *timer; // which silences the tone sounding, or NULL
+  hw_gpio_t *own_pin; // the default buzzer's, released with it, or NULL
+  hw_pwm_t *own_pwm;  // likewise
 };
+
+///////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+// The board's buzzer pin, from the Pico SDK's board header
+#if defined(PRESTO_BUZZER_PIN)
+#define _HW_BUZZER_DEFAULT_PIN PRESTO_BUZZER_PIN
+#elif defined(ARCHI_BUZZER_PIN)
+#define _HW_BUZZER_DEFAULT_PIN ARCHI_BUZZER_PIN
+#elif defined(MOTION_2350_PRO_BUZZER_PIN)
+#define _HW_BUZZER_DEFAULT_PIN MOTION_2350_PRO_BUZZER_PIN
+#elif defined(HELLBENDER_0001_BUZZER_PIN)
+#define _HW_BUZZER_DEFAULT_PIN HELLBENDER_0001_BUZZER_PIN
+#endif
+
+// The PWM's period until a tone sets one, 25 kHz, which can't be heard
+#define _HW_BUZZER_DEFAULT_PERIOD_NS 40000u
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -96,11 +116,33 @@ hw_buzzer_t *hw_buzzer_init_pwm(hw_pwm_t *pwm) {
   return buzzer;
 }
 
+hw_buzzer_t *hw_buzzer_init_default(void) {
+#if defined(_HW_BUZZER_DEFAULT_PIN)
+  hw_gpio_t *pin = hw_gpio_init(0, _HW_BUZZER_DEFAULT_PIN, hw_gpio_pwm);
+  hw_pwm_config_t config = {
+      .period_ns = _HW_BUZZER_DEFAULT_PERIOD_NS, .duty_percent = 0.0f, .enabled = true};
+  hw_pwm_t *pwm = pin == NULL ? NULL : hw_pwm_init(pin, NULL, NULL, &config);
+  hw_buzzer_t *buzzer = pwm == NULL ? NULL : hw_buzzer_init_pwm(pwm);
+  if (buzzer == NULL) {
+    hw_pwm_deinit(pwm);
+    hw_gpio_deinit(pin);
+    return NULL;
+  }
+  buzzer->own_pin = pin;
+  buzzer->own_pwm = pwm;
+  return buzzer;
+#else
+  return NULL;
+#endif
+}
+
 void hw_buzzer_deinit(hw_buzzer_t *buzzer) {
   if (buzzer == NULL) {
     return;
   }
   hw_buzzer_stop(buzzer);
+  hw_pwm_deinit(buzzer->own_pwm);
+  hw_gpio_deinit(buzzer->own_pin);
   sys_free(buzzer);
 }
 

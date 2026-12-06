@@ -5,7 +5,8 @@
  * @ingroup Hardware
  *
  * A buzzer sounds a tone, a square wave at a frequency, for a duration, as a
- * PWM LED is lit: it's given a PWM output, which it borrows.
+ * PWM LED is lit: it's given a PWM output, which it borrows, or it's the
+ * board's own, from hw_buzzer_init_default().
  * hw_buzzer_tone() returns at once, and a timer silences it when the duration's
  * up. Its calls can be made from several threads at once, one after another,
  * but not from an interrupt.
@@ -62,6 +63,17 @@ typedef struct hw_buzzer_t hw_buzzer_t;
  * @return Buzzer handle, or `NULL` when @p pwm is `NULL` or it fails.
  */
 hw_buzzer_t *hw_buzzer_init_pwm(hw_pwm_t *pwm);
+
+/**
+ * @brief Initialize the board's buzzer, which is silent.
+ * @ingroup Buzzer
+ * @return Buzzer handle, or `NULL` when the board has none, as on a Mac or
+ * Linux, or it fails. Its pin and PWM are its own, and are released with it.
+ *
+ * The pin is the one the Pico SDK's board header gives, as on a Pimoroni
+ * Presto.
+ */
+hw_buzzer_t *hw_buzzer_init_default(void);
 
 /**
  * @brief Deinitialize a buzzer, which silences it.

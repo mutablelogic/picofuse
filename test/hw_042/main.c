@@ -157,6 +157,18 @@ test_main_hw(0) {
   test_assert(!hw_buzzer_stop(NULL));
   hw_buzzer_deinit(NULL);
 
+  // The board's own, which sounds, on the boards with one, and none elsewhere
+  hw_buzzer_t *board = hw_buzzer_init_default();
+#if defined(PRESTO_BUZZER_PIN) || defined(ARCHI_BUZZER_PIN) ||                       \
+    defined(MOTION_2350_PRO_BUZZER_PIN) || defined(HELLBENDER_0001_BUZZER_PIN)
+  test_assert(board != NULL);
+  test_assert(hw_buzzer_tone(board, 880, 100));
+  sys_sleep_ms(150);
+#else
+  test_assert(board == NULL);
+#endif
+  hw_buzzer_deinit(board);
+
 #if defined(BUZZER_PIN)
   _buzzer();
 #else
