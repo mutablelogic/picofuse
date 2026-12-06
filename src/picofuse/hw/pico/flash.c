@@ -1,5 +1,6 @@
 #include <hardware/address_mapped.h>
 #include <hardware/flash.h>
+#include <hardware/structs/xip.h>
 #include <hardware/sync.h>
 #include <pico/multicore.h>
 #include <pico/mutex.h>
@@ -278,6 +279,16 @@ static void _hw_flash_lockout_end(void) {
   multicore_lockout_end_blocking();
 }
 
+// An XIP stream, such as a display's from its framebuffer in PSRAM, which
+// shares flash's bus, left to finish, and its FIFO emptied, before flash is
+// erased or written, as one still reading then hangs the chip. With this core's
+// interrupts off and the other core stopped, no other starts.
+static void __no_inline_not_in_flash_func(_hw_flash_stream_wait)(void) {
+  while (xip_ctrl_hw->stream_ctr != 0u || !(xip_ctrl_hw->stat & XIP_STAT_FIFO_EMPTY_BITS)) {
+    tight_loop_contents();
+  }
+}
+
 static bool __no_inline_not_in_flash_func(_hw_flash_block_erase_cb)(
     hw_block_t *block, void *userdata, size_t index) {
   const hw_flash_block_state_t *state = userdata;
@@ -294,6 +305,7 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_erase_cb)(
     return false;
   }
   uint32_t irq_state = save_and_disable_interrupts();
+  _hw_flash_stream_wait();
   flash_range_erase((uint32_t)offset, state->erase_size_bytes);
   restore_interrupts(irq_state);
   _hw_flash_lockout_end();
@@ -316,6 +328,7 @@ static bool __no_inline_not_in_flash_func(_hw_flash_block_write_cb)(
     return false;
   }
   uint32_t irq_state = save_and_disable_interrupts();
+  _hw_flash_stream_wait();
   flash_range_program((uint32_t)offset, src, state->block_size_bytes);
   restore_interrupts(irq_state);
   _hw_flash_lockout_end();
