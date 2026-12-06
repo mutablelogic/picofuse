@@ -117,8 +117,11 @@ hw_buzzer_t *hw_buzzer_init_pwm(hw_pwm_t *pwm) {
 }
 
 hw_buzzer_t *hw_buzzer_init_default(void) {
-#if defined(_HW_BUZZER_DEFAULT_PIN)
-  hw_gpio_t *pin = hw_gpio_init(0, _HW_BUZZER_DEFAULT_PIN, hw_gpio_pwm);
+  uint8_t gpio = hw_buzzer_gpio_default();
+  if (gpio == HW_BUZZER_GPIO_NONE) {
+    return NULL;
+  }
+  hw_gpio_t *pin = hw_gpio_init(0, gpio, hw_gpio_pwm);
   hw_pwm_config_t config = {
       .period_ns = _HW_BUZZER_DEFAULT_PERIOD_NS, .duty_percent = 0.0f, .enabled = true};
   hw_pwm_t *pwm = pin == NULL ? NULL : hw_pwm_init(pin, NULL, NULL, &config);
@@ -131,9 +134,6 @@ hw_buzzer_t *hw_buzzer_init_default(void) {
   buzzer->own_pin = pin;
   buzzer->own_pwm = pwm;
   return buzzer;
-#else
-  return NULL;
-#endif
 }
 
 void hw_buzzer_deinit(hw_buzzer_t *buzzer) {
@@ -144,6 +144,17 @@ void hw_buzzer_deinit(hw_buzzer_t *buzzer) {
   hw_pwm_deinit(buzzer->own_pwm);
   hw_gpio_deinit(buzzer->own_pin);
   sys_free(buzzer);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// PROPERTIES
+
+uint8_t hw_buzzer_gpio_default(void) {
+#if defined(_HW_BUZZER_DEFAULT_PIN)
+  return (uint8_t)_HW_BUZZER_DEFAULT_PIN;
+#else
+  return HW_BUZZER_GPIO_NONE;
+#endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////
