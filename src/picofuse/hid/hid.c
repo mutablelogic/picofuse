@@ -169,6 +169,7 @@ bool hid_poll(hid_t *instance) {
   }
 
   bool processed = false;
+  bool main = sys_runloop_main();
   uint64_t poll_time_ms = sys_timestamp_ms();
   for (size_t i = 0; i < HID_DEVICE_CAPACITY; i++) {
     hid_device_t *device = &instance->devices[i];
@@ -181,22 +182,35 @@ bool hid_poll(hid_t *instance) {
     // block/take time, and backend callbacks never run under this lock
     // (same convention as hid_register()'s .init and hid_deregister()'s
     // .deinit).
+    //
+    // A device another worker's reading is skipped, and one which is the main
+    // worker's is skipped on the others.
     _HID_LOCK();
     bool due = device->type != hid_type_none && device->callbacks.read != NULL &&
-              (device->polling_interval_ms == 0 || device->last_event_ms == 0 ||
-               (poll_time_ms - device->last_event_ms) >=
-                   device->polling_interval_ms);
+               !device->reading && (main || !device->callbacks.main) &&
+               (device->polling_interval_ms == 0 || device->last_event_ms == 0 ||
+                (poll_time_ms - device->last_event_ms) >= device->polling_interval_ms);
     bool (*read_fn)(hid_device_t *, void *) = NULL;
     void *userdata = NULL;
+    uint32_t generation = device->generation;
     if (due) {
       device->last_event_ms = poll_time_ms;
+      device->reading = true;
       read_fn = device->callbacks.read;
       userdata = device->userdata;
     }
     _HID_UNLOCK();
 
-    if (read_fn != NULL && read_fn(device, userdata)) {
-      processed = true;
+    if (read_fn != NULL) {
+      if (read_fn(device, userdata)) {
+        processed = true;
+      }
+      // Unless it's been deregistered, and the slot taken again, meanwhile
+      _HID_LOCK();
+      if (device->generation == generation) {
+        device->reading = false;
+      }
+      _HID_UNLOCK();
     }
   }
 

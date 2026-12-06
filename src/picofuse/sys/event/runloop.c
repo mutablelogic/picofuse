@@ -101,6 +101,15 @@ static sys_mutex_t *_sys_runloop_lock = NULL;
 // which posts during that wait always finishes.
 static uint32_t _sys_runloop_posting = 0;
 
+// Which worker is worker 0, the main one, for sys_runloop_main(): on a Pico, a
+// worker's pinned to its core, and on a host, the thread which called
+// sys_runloop_run() is marked
+#if defined(SYSTEM_NAME_PICO)
+static int8_t _sys_runloop_main_core = -1;
+#else
+static _Thread_local bool _sys_runloop_on_main = false;
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -279,6 +288,11 @@ uint32_t sys_runloop_run(uint8_t num_workers, sys_event_queue_t *queue,
 
   sys_atomic_init(&_sys_runloop.exit_value, 0);
   sys_atomic_init(&_sys_runloop.shutdown_requested, 0);
+#if defined(SYSTEM_NAME_PICO)
+  __atomic_store_n(&_sys_runloop_main_core, (int8_t)sys_thread_core(), __ATOMIC_SEQ_CST);
+#else
+  _sys_runloop_on_main = true;
+#endif
   _sys_runloop_start_workers(num_workers);
 
   sys_debugf("runloop", "worker 0 starting");
@@ -307,7 +321,13 @@ uint32_t sys_runloop_run(uint8_t num_workers, sys_event_queue_t *queue,
   }
 
   sys_debugf("runloop", "worker 0 exiting");
-  return _sys_runloop_deinit();
+  uint32_t exit_value = _sys_runloop_deinit();
+#if defined(SYSTEM_NAME_PICO)
+  __atomic_store_n(&_sys_runloop_main_core, (int8_t)-1, __ATOMIC_SEQ_CST);
+#else
+  _sys_runloop_on_main = false;
+#endif
+  return exit_value;
 }
 
 /** @brief Requests shutdown (see sys/runloop.h). */
@@ -340,4 +360,16 @@ bool sys_runloop_post(sys_event_t event) {
   bool posted = queue != NULL && sys_event_queue_try_push(queue, event);
   __atomic_sub_fetch(&_sys_runloop_posting, 1, __ATOMIC_SEQ_CST);
   return posted;
+}
+
+/** @brief Whether this is the main worker, or there's no run loop (see sys/runloop.h). */
+bool sys_runloop_main(void) {
+  if (__atomic_load_n(&_sys_runloop.queue, __ATOMIC_SEQ_CST) == NULL) {
+    return true;
+  }
+#if defined(SYSTEM_NAME_PICO)
+  return sys_thread_core() == __atomic_load_n(&_sys_runloop_main_core, __ATOMIC_SEQ_CST);
+#else
+  return _sys_runloop_on_main;
+#endif
 }

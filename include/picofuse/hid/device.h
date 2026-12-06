@@ -79,6 +79,8 @@ typedef struct {
   bool (*deinit)(hid_device_t *device, void *userdata); ///< Called once,
                                                         ///< from
                                                         ///< hid_deregister().
+  bool main; ///< read is only called on the main worker (see
+             ///< sys_runloop_main()), as SDL's and TinyUSB's must be
 } hid_device_callbacks_t;
 
 /**
@@ -160,6 +162,10 @@ void hid_deinit(hid_t *instance);
  * @param instance HID instance.
  * @retval true Input was processed.
  * @retval false No input was available or the device is invalid.
+ *
+ * It can be called from any worker, or several at once: a device being read
+ * by one is skipped by the others, and one whose callbacks are `main` is only
+ * read on the main worker.
  */
 bool hid_poll(hid_t *instance);
 
