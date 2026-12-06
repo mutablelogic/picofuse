@@ -1136,6 +1136,17 @@ if(PICO_BOARD STREQUAL "pimoroni_presto" AND PICOFUSE_FATFS AND PICOFUSE_LITTLEF
 	)
 endif()
 
+# LittleFS on a Pimoroni Presto's flash, written while its display streams from
+# PSRAM, which shares the QSPI bus, with PICO_DISPLAY=presto - see fs_006/main.c
+if(TEST_DISPLAY STREQUAL "presto" AND PICOFUSE_LITTLEFS)
+	picofuse_test(fs_006
+		fs_006/main.c
+		LIBRARIES picofuse-dev picofuse-fs picofuse-hw picofuse-pix
+		TESTRUNNER_TIMEOUT 120
+	)
+	target_link_libraries(fs_006 PRIVATE hardware_clocks_headers)
+endif()
+
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired
 # to I2C0 (GP12-GP14, GP13-GP15) - see hw_034/main.c
 if(DEFINED PICO_BOARD)

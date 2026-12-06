@@ -36,7 +36,7 @@ static speed_t baud_to_speed(uint32_t baud) {
   }
 }
 
-int serial_open(const char *path, uint32_t baud) {
+int serial_open(const char *path, uint32_t baud, bool flush) {
   if (path == NULL || path[0] == '\0') {
     return -1;
   }
@@ -70,7 +70,9 @@ int serial_open(const char *path, uint32_t baud) {
   }
 
   // Discard anything already sitting in the receive buffer
-  tcflush(fd, TCIFLUSH);
+  if (flush) {
+    tcflush(fd, TCIFLUSH);
+  }
 
   return fd;
 }
@@ -127,7 +129,10 @@ void serial_close(int fd) {
 
 bool serial_wait_for_marker(int fd, uint64_t deadline_ms,
                             const char *success_prefix,
-                            const char *fail_prefix) {
+                            const char *fail_prefix, bool *lost) {
+  if (lost != NULL) {
+    *lost = false;
+  }
   char line[512];
   size_t line_len = 0;
 
@@ -169,6 +174,11 @@ bool serial_wait_for_marker(int fd, uint64_t deadline_ms,
 
     char chunk[256];
     ssize_t n = read(fd, chunk, sizeof(chunk));
+    if (lost != NULL && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 &&
+        n <= 0) {
+      *lost = true;
+      return false;
+    }
     if (n <= 0) {
       continue;
     }

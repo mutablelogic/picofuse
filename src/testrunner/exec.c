@@ -53,7 +53,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
   bool want_serial = opts->serial != NULL && opts->serial[0] != '\0';
   uint16_t rtt_port = 0;
   if (want_serial) {
-    serial_fd = serial_open(opts->serial, opts->baud);
+    serial_fd = serial_open(opts->serial, opts->baud, true);
     if (serial_fd < 0) {
       sys_printf("Error: could not open serial port '%s'\n", opts->serial);
       return false;
@@ -163,7 +163,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
     }
 
     bool ok = serial_wait_for_marker(serial_fd, deadline_ms, "[TEST] [EXIT] ",
-                                     "[PANIC] ");
+                                     "[PANIC] ", NULL);
     serial_close(serial_fd);
     stop_openocd(pid);
     return ok;
@@ -201,7 +201,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
     return false;
   }
   bool ok = serial_wait_for_marker(serial_fd, deadline_ms, "[TEST] [EXIT] ",
-                                   "[PANIC] ");
+                                   "[PANIC] ", NULL);
   serial_close(serial_fd);
   return ok;
 }
