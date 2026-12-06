@@ -107,11 +107,10 @@ static bool has_port(const ports_t *ports, const char *path) {
 }
 
 // Opens the port: path, or else a new one, not in before, once it appears
-static int open_port(const char *path, const ports_t *before, char *found,
-                     uint64_t deadline_ms) {
+static int open_port(const char *path, const ports_t *before, uint64_t deadline_ms) {
   while (sys_timestamp_ms() < deadline_ms) {
     if (path != NULL && path[0] != '\0') {
-      int fd = serial_open(path, 115200);
+      int fd = serial_open(path, 115200, false);
       if (fd >= 0) {
         return fd;
       }
@@ -120,9 +119,8 @@ static int open_port(const char *path, const ports_t *before, char *found,
       list_ports(&now);
       for (size_t i = 0; i < now.count; i++) {
         if (!has_port(before, now.path[i])) {
-          int fd = serial_open(now.path[i], 115200);
+          int fd = serial_open(now.path[i], 115200, false);
           if (fd >= 0) {
-            sys_sprintf(found, USB_SERIAL_PATH_MAX, "%s", now.path[i]);
             return fd;
           }
         }
@@ -171,10 +169,10 @@ bool exec_picotool(const exec_picotool_opts_t *opts) {
   deadline_ms = opts->timeout == 0 ? UINT64_MAX
                                    : sys_timestamp_ms() + (uint64_t)opts->timeout * 1000u;
 
-  // Read until a marker, opening the port again if the board resets
-  char port[USB_SERIAL_PATH_MAX] = {0};
+  // Read until a marker, opening the port again if the board resets: the one
+  // given, or else a new one, found again, as it may come back by another name
   for (;;) {
-    int fd = open_port(port[0] != '\0' ? port : opts->serial, &before, port, deadline_ms);
+    int fd = open_port(opts->serial, &before, deadline_ms);
     if (fd < 0) {
       sys_puts("Error: timed out waiting for the board's USB serial port\n");
       return false;

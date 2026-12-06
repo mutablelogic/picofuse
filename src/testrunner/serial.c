@@ -36,7 +36,7 @@ static speed_t baud_to_speed(uint32_t baud) {
   }
 }
 
-int serial_open(const char *path, uint32_t baud) {
+int serial_open(const char *path, uint32_t baud, bool flush) {
   if (path == NULL || path[0] == '\0') {
     return -1;
   }
@@ -70,7 +70,9 @@ int serial_open(const char *path, uint32_t baud) {
   }
 
   // Discard anything already sitting in the receive buffer
-  tcflush(fd, TCIFLUSH);
+  if (flush) {
+    tcflush(fd, TCIFLUSH);
+  }
 
   return fd;
 }

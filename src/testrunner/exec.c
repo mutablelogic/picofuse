@@ -53,7 +53,7 @@ bool exec_openocd(const exec_openocd_opts_t *opts) {
   bool want_serial = opts->serial != NULL && opts->serial[0] != '\0';
   uint16_t rtt_port = 0;
   if (want_serial) {
-    serial_fd = serial_open(opts->serial, opts->baud);
+    serial_fd = serial_open(opts->serial, opts->baud, true);
     if (serial_fd < 0) {
       sys_printf("Error: could not open serial port '%s'\n", opts->serial);
       return false;

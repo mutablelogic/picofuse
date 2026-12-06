@@ -1144,7 +1144,7 @@ if(TEST_DISPLAY STREQUAL "presto" AND PICOFUSE_LITTLEFS)
 		LIBRARIES picofuse-dev picofuse-fs picofuse-hw picofuse-pix
 		TESTRUNNER_TIMEOUT 120
 	)
-	target_link_libraries(fs_006 PRIVATE hardware_clocks_headers hardware_watchdog_headers)
+	target_link_libraries(fs_006 PRIVATE hardware_clocks_headers)
 endif()
 
 # I2C in the background on a Pico, by interrupt, against I2C1 as a target wired

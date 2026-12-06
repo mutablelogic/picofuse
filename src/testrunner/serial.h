@@ -3,9 +3,11 @@
 #include <stdint.h>
 
 // Opens a serial device (e.g. "/dev/tty.usbmodem83102") in raw mode at the
-// given baud rate, ready for line-oriented reading. Returns a valid file
-// descriptor, or -1 on failure.
-int serial_open(const char *path, uint32_t baud);
+// given baud rate, ready for line-oriented reading, and with flush, discards
+// what's already been received: not a board's USB port, whose program may
+// write as soon as it's opened. Returns a valid file descriptor, or -1 on
+// failure.
+int serial_open(const char *path, uint32_t baud, bool flush);
 
 // Opens a TCP connection to an RTT server on localhost. Returns a valid file
 // descriptor, or -1 if the server is not ready.

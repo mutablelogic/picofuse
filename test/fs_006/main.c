@@ -7,7 +7,6 @@
 #include <string.h>
 #include <test/test.h>
 #include <hardware/clocks.h>
-#include <hardware/watchdog.h>
 
 FS_VOLUME_LINK_LITTLEFS();
 
@@ -55,7 +54,7 @@ static void _step(pix_display_t *display) {
   _square.x = (int16_t)((_square.x + 8) % (pix_display_size(display).w - SQUARE));
   pix_display_invalidate(display, _square, (pix_size_t){SQUARE, SQUARE});
   pix_poll();
-  watchdog_update();
+  hw_poll(); // which feeds the watchdog
 }
 
 static uint8_t _byte(uint32_t round, size_t i) { return (uint8_t)(round * 31u + i * 7u + (i >> 8)); }
@@ -194,13 +193,16 @@ static void _run(dev_presto_size_t size, dev_presto_clock_t clock) {
 }
 
 test_main_hw(0) {
-  if (watchdog_enable_caused_reboot()) {
+  hw_watchdog_t *watchdog = hw_watchdog_init();
+  test_assert(watchdog != NULL);
+  if (hw_watchdog_did_reset(watchdog)) {
+    hw_watchdog_deinit(watchdog);
     sys_printf("[fs_006] reset by the watchdog: it hung\n");
     test_assert(false);
   }
-  watchdog_enable(5000, true);
+  hw_watchdog_enable(watchdog, true);
   _run(dev_presto_size_240, dev_presto_clock_150mhz); // in SRAM, so not streamed from PSRAM
   _run(dev_presto_size_480, dev_presto_clock_150mhz);
   _run(dev_presto_size_480, dev_presto_clock_200mhz);
-  watchdog_disable();
+  hw_watchdog_deinit(watchdog);
 }
