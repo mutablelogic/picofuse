@@ -7,7 +7,8 @@
  * A buzzer sounds a tone, a square wave at a frequency, for a duration, as a
  * PWM LED is lit: it's given a PWM output, which it borrows.
  * hw_buzzer_tone() returns at once, and a timer silences it when the duration's
- * up.
+ * up. Its calls can be made from several threads at once, one after another,
+ * but not from an interrupt.
  * @code
  * hw_buzzer_t *buzzer = hw_buzzer_init_pwm(pwm);
  * if (buzzer != NULL) {
