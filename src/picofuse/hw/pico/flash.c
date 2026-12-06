@@ -1,16 +1,17 @@
 #include <hardware/address_mapped.h>
 #include <hardware/flash.h>
 #include <hardware/sync.h>
-#include <pico/critical_section.h>
+#include <pico/multicore.h>
+#include <pico/mutex.h>
 #include <picofuse/hw.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#include "../../sys/pico/flash_pause.h"
 #include "../block/private.h"
 
-#define HW_FLASH_PAUSE_TIMEOUT_MS 1000u
+// How long the other core has to stop for an erase or a write
+#define HW_FLASH_LOCKOUT_TIMEOUT_US 1000000u
 
 extern char __flash_binary_end;
 
@@ -42,7 +43,9 @@ static const hw_block_callbacks_t _hw_flash_block_callbacks = {
     .deinit = _hw_flash_block_deinit_cb,
 };
 
-static critical_section_t _hw_flash_lock;
+// A mutex rather than a critical section: a core waiting for it has its
+// interrupts on, so the other core can lock it out to write
+static mutex_t _hw_flash_lock;
 static hw_flash_reservation_t _hw_flash_reservations[BLOCK_MAX_CAPACITY] = {0};
 
 static bool _hw_flash_block_allocated(const hw_flash_block_state_t *state) {
@@ -90,11 +93,11 @@ void _hw_flash_memory_get_usage(size_t *total_bytes, size_t *used_bytes,
       (used + FLASH_SECTOR_SIZE - 1u) & ~(size_t)(FLASH_SECTOR_SIZE - 1u);
   size_t reserved = 0u;
 
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
     reserved += _hw_flash_reservations[i].size_bytes;
   }
-  critical_section_exit(&_hw_flash_lock);
+  mutex_exit(&_hw_flash_lock);
 
   if (total_bytes != NULL) {
     *total_bytes = PICO_FLASH_SIZE_BYTES;
@@ -167,9 +170,13 @@ static bool _hw_flash_block_find_region(uintptr_t free_start,
   return false;
 }
 
-void _hw_flash_module_init(void) { critical_section_init(&_hw_flash_lock); }
+void _hw_flash_module_init(void) {
+  if (!mutex_is_initialized(&_hw_flash_lock)) {
+    mutex_init(&_hw_flash_lock);
+  }
+}
 
-void _hw_flash_module_exit(void) { critical_section_deinit(&_hw_flash_lock); }
+void _hw_flash_module_exit(void) {}
 
 hw_block_t *hw_block_flash_init(size_t size_bytes) {
   size_t aligned_size = size_bytes - size_bytes % FLASH_SECTOR_SIZE;
@@ -177,14 +184,14 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
     return NULL;
   }
 
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   uintptr_t free_start = 0;
   uintptr_t flash_end = 0;
   uintptr_t offset = 0;
   if (!_hw_flash_block_bounds(&free_start, &flash_end) ||
       !_hw_flash_block_find_region(free_start, flash_end, aligned_size,
                                    &offset)) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return NULL;
   }
 
@@ -196,7 +203,7 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
     }
   }
   if (reservation_index == BLOCK_MAX_CAPACITY) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return NULL;
   }
 
@@ -207,7 +214,7 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
   static_assert(sizeof(*state) <= BLOCK_CONTEXT_SIZE,
                 "flash block state exceeds BLOCK_CONTEXT_SIZE");
   if (state == NULL) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return NULL;
   }
 
@@ -220,103 +227,95 @@ hw_block_t *hw_block_flash_init(size_t size_bytes) {
   block->userdata = state;
   _hw_flash_reservations[reservation_index] = (hw_flash_reservation_t){
       .block = block, .offset_bytes = offset, .size_bytes = aligned_size};
-  critical_section_exit(&_hw_flash_lock);
+  mutex_exit(&_hw_flash_lock);
   return block;
 }
 
 size_t hw_block_flash_get_capacity(void) {
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   uintptr_t free_start = 0;
   uintptr_t flash_end = 0;
   size_t capacity = _hw_flash_block_bounds(&free_start, &flash_end)
                         ? _hw_flash_block_max_free(free_start, flash_end)
                         : 0u;
-  critical_section_exit(&_hw_flash_lock);
+  mutex_exit(&_hw_flash_lock);
   return capacity;
 }
 
 static bool __no_inline_not_in_flash_func(_hw_flash_block_read_cb)(
     const hw_block_t *block, void *userdata, size_t index, void *dst) {
   const hw_flash_block_state_t *state = userdata;
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   if (dst == NULL || !_hw_flash_block_index_valid(block, state, index)) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return false;
   }
 
   uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
   memcpy(dst, (const void *)(XIP_BASE + offset), state->erase_size_bytes);
-  critical_section_exit(&_hw_flash_lock);
+  mutex_exit(&_hw_flash_lock);
   return true;
+}
+
+// The other core, stopped in RAM by an interrupt from the SDK's multicore
+// lockout, if it's running, while flash is erased or written, with this core's
+// interrupts off: from either core, which sys_init() and core 1's thread loop
+// make lockout victims. False if it doesn't stop in time.
+static bool _hw_flash_lockout_start(void) {
+  return multicore_lockout_start_timeout_us(HW_FLASH_LOCKOUT_TIMEOUT_US);
+}
+
+static void _hw_flash_lockout_end(void) {
+  multicore_lockout_end_blocking();
 }
 
 static bool __no_inline_not_in_flash_func(_hw_flash_block_erase_cb)(
     hw_block_t *block, void *userdata, size_t index) {
-  // Checked before _hw_flash_lock, not after: that lock is a genuine
-  // cross-core spinlock, and _sys_pico_flash_pause_request() (below) needs
-  // core 1 to reach its own pause point promptly once core 0 holds this
-  // lock. A core-1 caller spinning to acquire the same lock first - which
-  // is exactly what happens if this check runs after it - can never reach
-  // that pause point, so core 0's own otherwise-valid erase times out and
-  // fails too. Checking core affinity first means a core-1 call backs out
-  // immediately without ever contending for the lock at all.
-  //
-  // @todo Currently just fails - see issue #113 for the planned fix.
-  if (get_core_num() != 0u) {
-    return false;
-  }
-
   const hw_flash_block_state_t *state = userdata;
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   if (!_hw_flash_block_index_valid(block, state, index)) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return false;
   }
 
   uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
-  if (!_sys_pico_flash_pause_request(HW_FLASH_PAUSE_TIMEOUT_MS)) {
-    critical_section_exit(&_hw_flash_lock);
+  if (!_hw_flash_lockout_start()) {
+    mutex_exit(&_hw_flash_lock);
     return false;
   }
   uint32_t irq_state = save_and_disable_interrupts();
   flash_range_erase((uint32_t)offset, state->erase_size_bytes);
   restore_interrupts(irq_state);
-  _sys_pico_flash_pause_release();
-  critical_section_exit(&_hw_flash_lock);
+  _hw_flash_lockout_end();
+  mutex_exit(&_hw_flash_lock);
   return true;
 }
 
 static bool __no_inline_not_in_flash_func(_hw_flash_block_write_cb)(
     hw_block_t *block, void *userdata, size_t index, const void *src) {
-  // See _hw_flash_block_erase_cb()'s own doc on why this is checked before
-  // _hw_flash_lock.
-  if (get_core_num() != 0u) {
-    return false;
-  }
-
   const hw_flash_block_state_t *state = userdata;
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   if (src == NULL || !_hw_flash_block_index_valid(block, state, index)) {
-    critical_section_exit(&_hw_flash_lock);
+    mutex_exit(&_hw_flash_lock);
     return false;
   }
 
   uintptr_t offset = state->offset_bytes + index * state->erase_size_bytes;
-  if (!_sys_pico_flash_pause_request(HW_FLASH_PAUSE_TIMEOUT_MS)) {
-    critical_section_exit(&_hw_flash_lock);
+  if (!_hw_flash_lockout_start()) {
+    mutex_exit(&_hw_flash_lock);
     return false;
   }
   uint32_t irq_state = save_and_disable_interrupts();
   flash_range_program((uint32_t)offset, src, state->erase_size_bytes);
   restore_interrupts(irq_state);
-  _sys_pico_flash_pause_release();
-  critical_section_exit(&_hw_flash_lock);
+  _hw_flash_lockout_end();
+  mutex_exit(&_hw_flash_lock);
   return true;
 }
 
 static void _hw_flash_block_deinit_cb(hw_block_t *block, void *userdata) {
   hw_flash_block_state_t *state = userdata;
-  critical_section_enter_blocking(&_hw_flash_lock);
+  mutex_enter_blocking(&_hw_flash_lock);
   if (_hw_flash_block_valid(block, state)) {
     for (size_t i = 0; i < BLOCK_MAX_CAPACITY; i++) {
       if (_hw_flash_reservations[i].block == block) {
@@ -326,5 +325,5 @@ static void _hw_flash_block_deinit_cb(hw_block_t *block, void *userdata) {
     }
     memset(state, 0, sizeof(*state));
   }
-  critical_section_exit(&_hw_flash_lock);
+  mutex_exit(&_hw_flash_lock);
 }

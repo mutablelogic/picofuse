@@ -9,6 +9,13 @@
 static sys_atomic_t _sys_thread_core1_worker_started;
 static sys_atomic_t _sys_thread_core1_worker_busy;
 
+// A thread for core 1, handed over in memory rather than the inter-core FIFO,
+// which is the SDK's flash lockout's (see hw/pico/flash.c): set, then pending,
+// with a __sev() to wake core 1 from its __wfe()
+static sys_thread_func_t _sys_thread_core1_func;
+static void *_sys_thread_core1_arg;
+static volatile uint32_t _sys_thread_core1_pending;
+
 ///////////////////////////////////////////////////////////////////////////////
 // FORWARD DECLARATIONS
 
@@ -32,13 +39,18 @@ static inline void _sys_thread_ensure_core1_worker(void) {
 // PRIVATE METHODS
 
 /**
- * @brief Wrapper function to adapt sys_thread_func_t to Pico multicore function
+ * @brief Core 1's loop: runs each thread it's handed. It can be locked out from
+ * the start, so core 0 can write to flash while it waits for one.
  */
 static void _sys_thread_wrapper(void) {
+  multicore_lockout_victim_init();
   for (;;) {
-    sys_thread_func_t func =
-        (sys_thread_func_t)(uintptr_t)multicore_fifo_pop_blocking();
-    void *arg = (void *)(uintptr_t)multicore_fifo_pop_blocking();
+    while (__atomic_load_n(&_sys_thread_core1_pending, __ATOMIC_ACQUIRE) == 0) {
+      __wfe();
+    }
+    sys_thread_func_t func = _sys_thread_core1_func;
+    void *arg = _sys_thread_core1_arg;
+    __atomic_store_n(&_sys_thread_core1_pending, 0, __ATOMIC_RELEASE);
 
     if (func == NULL) {
       sys_panicf("Pico thread wrapper: function pointer is NULL");
@@ -87,8 +99,6 @@ bool sys_thread_create_on_core(sys_thread_func_t func, void *arg,
   case 0:
     return false;
   case 1: {
-    const uint64_t timeout_us = 1000000;
-
     if (sys_atomic_get(&_sys_thread_core1_worker_busy) != 0) {
       return false;
     }
@@ -96,19 +106,11 @@ bool sys_thread_create_on_core(sys_thread_func_t func, void *arg,
     _sys_thread_ensure_core1_worker();
     sys_atomic_set(&_sys_thread_core1_worker_busy, 1);
 
-    if (!multicore_fifo_push_timeout_us((uint32_t)(uintptr_t)func,
-                                        timeout_us)) {
-      sys_atomic_set(&_sys_thread_core1_worker_busy, 0);
-      sys_panicf("Failed to push function pointer to core 1 FIFO");
-      return false;
-    }
-
-    if (!multicore_fifo_push_timeout_us((uint32_t)(uintptr_t)arg, timeout_us)) {
-      sys_atomic_set(&_sys_thread_core1_worker_busy, 0);
-      sys_panicf("Failed to push argument to core 1 FIFO");
-      return false;
-    }
-
+    // It's idle, so it's taken the last one: the slot's free
+    _sys_thread_core1_func = func;
+    _sys_thread_core1_arg = arg;
+    __atomic_store_n(&_sys_thread_core1_pending, 1, __ATOMIC_RELEASE);
+    __sev();
     return true;
   }
   default:

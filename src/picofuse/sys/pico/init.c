@@ -1,6 +1,7 @@
 #include "../printf/mutex.h"
 #include "sync.h"
 #include <picofuse/sys.h>
+#include <pico/multicore.h>
 #include <stdlib.h>
 
 // Defined in stdio.c.
@@ -32,6 +33,9 @@ void sys_init(int argc, char *argv[], size_t arena_size, sys_stdio_t stdio) {
   // arena creates a sys_mutex_t (see sys_mem_arena_init()), which depends on
   // this critical section already being usable.
   _sys_sync_module_init();
+
+  // Core 0 can be locked out by core 1, to write to flash (see hw/pico/flash.c)
+  multicore_lockout_victim_init();
 
   // Configure the default arena backing sys_malloc() and friends, if asked
   _sys_mem_module_init(arena_size, malloc, free);
