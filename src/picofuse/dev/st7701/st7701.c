@@ -789,9 +789,14 @@ void _dev_st7701_set_ready(_dev_st7701_t *st, void (*ready)(void *arg), void *ar
   if (st == NULL) {
     return;
   }
+  // Its argument's left when it's cleared, so an interrupt which has read the
+  // callback already doesn't call it with NULL; one which then comes late
+  // finds the display gone, or another's, which is only asked if it's ready
   st->ready = NULL;
-  st->ready_arg = arg;
-  st->ready = ready;
+  if (ready != NULL) {
+    st->ready_arg = arg;
+    st->ready = ready;
+  }
 }
 
 bool _dev_st7701_ready(_dev_st7701_t *st) {

@@ -161,6 +161,10 @@ struct pix_display_t {
   // only drawn while it's set
   sys_atomic_t posted;
 
+  // Nonzero if it was to be posted while it was claimed, which it is once
+  // it's let go (see _pix_display_post())
+  sys_atomic_t asked;
+
   _Alignas(max_align_t) uint8_t context[PIX_DISPLAY_CONTEXT_SIZE];
 };
 
@@ -177,27 +181,24 @@ static inline pix_display_t *_pix_bitmap_display(const pix_bitmap_t *bitmap) {
 }
 
 /**
- * @brief Post a display's draw now, if the display manager's started, the
- * display isn't claimed by a poll or draw, and it's due and ready.
- * @param display The display.
- * @param ready `true` if its backend's said it's ready, as from the interrupt
- * which says a refresh has finished, when ops->poll() isn't asked; `false` to
- * ask it, as pix_display_invalidate() does.
+ * @brief Post a display's draw now, if the display manager's started, and
+ * it's due and its backend's ready, rather than at the next poll.
+ * @param display The display, or NULL, or one which has gone, when it's
+ * nothing.
  *
- * With @p ready, safe from an interrupt on a Pico, where the pool lock is a
- * critical section, and from any thread. A main worker's display, such as
- * SDL's, is only posted from the main worker, without @p ready. A backend
- * calls _pix_display_ready().
+ * If a poll or draw has it, it's posted once that lets it go. A main worker's
+ * display, such as SDL's, isn't: pix_poll() posts it there. Safe from an
+ * interrupt on a Pico, where the pool lock is a critical section, if the
+ * backend's ops->poll() is, and from any thread.
  */
-void _pix_display_post(pix_display_t *display, bool ready);
+void _pix_display_post(pix_display_t *display);
 
 /**
  * @brief For a backend, when its display's refresh has finished: posts its
- * draw if it's due, without waiting for the next poll. Safe from an interrupt.
+ * draw if it's due and ops->poll() says it's ready, without waiting for the
+ * next poll. Safe from an interrupt, if its ops->poll() is.
  */
-static inline void _pix_display_ready(pix_display_t *display) {
-  _pix_display_post(display, true);
-}
+static inline void _pix_display_ready(pix_display_t *display) { _pix_display_post(display); }
 
 // The display manager: one, as HID's is (see pix_init())
 struct pix_t {

@@ -62,7 +62,8 @@ void _dev_st7701_swap(_dev_st7701_t *st7701, uint16_t y, uint16_t rows);
 
 // Calls @p ready with @p arg once each swap has happened, at 480, from a
 // low-priority interrupt on the core which started it, or nothing if it's
-// NULL, which it's set to before what it's given goes
+// NULL, which it's set to before what it's given goes. A call which was
+// starting as it's cleared may still come, with the last @p arg.
 void _dev_st7701_set_ready(_dev_st7701_t *st7701, void (*ready)(void *arg), void *arg);
 
 // Whether the last swap has happened, so the back framebuffer can be drawn
