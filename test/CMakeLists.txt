@@ -753,8 +753,9 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(hw_041 PRIVATE hardware_gpio_headers pico_time_headers hardware_irq_headers hardware_pio_headers)
 endif()
 
-# hw_buzzer_*: arguments, and on a Pimoroni Presto its piezo's tones, timing
-# and a scale - see hw_042/main.c
+# hw_buzzer_*: arguments, and on a Pimoroni Presto its piezo's, or on another
+# Pico GP2's, tones, timing, a scale, and calls from two threads - see
+# hw_042/main.c
 picofuse_test(hw_042
 	hw_042/main.c
 	LIBRARIES picofuse-hw

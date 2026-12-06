@@ -1,18 +1,31 @@
 #include <picofuse/hw/buzzer.h>
 #include <picofuse/sys.h>
 
+// Two locks. The short one guards a buzzer's timer, and is all the timer's
+// callback takes. The calls' one is held across all of hw_buzzer_tone() and
+// hw_buzzer_stop(), so two threads can't interleave their cancel, start and
+// store, which could leak a timer or start a freed one. It's shared by every
+// buzzer, as their calls are short, and needs no memory: a caller waiting on a
+// callback, in sys_timer_deinit(), holds it, which the callback never takes.
 #ifdef SYSTEM_NAME_PICO
 #include "../../sys/pico/sync.h"
+#include "pico/mutex.h"
 // The timer's callback is an interrupt on a Pico, and a PWM's level is only a
 // register, so it's silenced within the critical section
 #define _HW_BUZZER_LOCK() _sys_sync_pool_lock()
 #define _HW_BUZZER_UNLOCK() _sys_sync_pool_unlock()
+auto_init_mutex(_hw_buzzer_calls);
+#define _HW_BUZZER_CALLS_LOCK() mutex_enter_blocking(&_hw_buzzer_calls)
+#define _HW_BUZZER_CALLS_UNLOCK() mutex_exit(&_hw_buzzer_calls)
 #else
 #include <pthread.h>
 // The timer's callback is a thread of its own on a host
 static pthread_mutex_t _hw_buzzer_lock = PTHREAD_MUTEX_INITIALIZER;
 #define _HW_BUZZER_LOCK() pthread_mutex_lock(&_hw_buzzer_lock)
 #define _HW_BUZZER_UNLOCK() pthread_mutex_unlock(&_hw_buzzer_lock)
+static pthread_mutex_t _hw_buzzer_calls = PTHREAD_MUTEX_INITIALIZER;
+#define _HW_BUZZER_CALLS_LOCK() pthread_mutex_lock(&_hw_buzzer_calls)
+#define _HW_BUZZER_CALLS_UNLOCK() pthread_mutex_unlock(&_hw_buzzer_calls)
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -94,10 +107,8 @@ void hw_buzzer_deinit(hw_buzzer_t *buzzer) {
 ///////////////////////////////////////////////////////////////////////////////
 // METHODS
 
-bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duration_ms) {
-  if (buzzer == NULL) {
-    return false;
-  }
+// A tone, with the calls' lock held
+static bool _hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duration_ms) {
   _hw_buzzer_cancel(buzzer);
   if (frequency_hz < HW_BUZZER_FREQUENCY_MIN || frequency_hz > HW_BUZZER_FREQUENCY_MAX) {
     _hw_buzzer_silence(buzzer);
@@ -140,11 +151,23 @@ bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duratio
   return ok;
 }
 
+bool hw_buzzer_tone(hw_buzzer_t *buzzer, uint32_t frequency_hz, uint32_t duration_ms) {
+  if (buzzer == NULL) {
+    return false;
+  }
+  _HW_BUZZER_CALLS_LOCK();
+  bool ok = _hw_buzzer_tone(buzzer, frequency_hz, duration_ms);
+  _HW_BUZZER_CALLS_UNLOCK();
+  return ok;
+}
+
 bool hw_buzzer_stop(hw_buzzer_t *buzzer) {
   if (buzzer == NULL) {
     return false;
   }
+  _HW_BUZZER_CALLS_LOCK();
   _hw_buzzer_cancel(buzzer);
   _hw_buzzer_silence(buzzer);
+  _HW_BUZZER_CALLS_UNLOCK();
   return true;
 }
