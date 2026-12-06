@@ -6,12 +6,13 @@
 #include <test/test.h>
 
 // LittleFS on the Pico's own flash (#201), whose blocks are smaller than its
-// erases: FAT refused, as it writes without erasing; LittleFS formatted, with
-// files written, read back and listed, and in a directory; there again once
-// it's unmounted and mounted, on a new block handle for the same flash, as
-// after a reset; files written from event handlers on both cores, as each
-// locks out the other to erase and write (#113); and filled, when a write
-// stops short, with room again once a file's removed.
+// erases: LittleFS formatted, with files written, read back and listed, and in
+// a directory; FAT refused, as it writes without erasing, before it's wiped
+// anything; the files there again once it's mounted again, on a new block
+// handle for the same flash, as after a reset; a file of each core's written
+// and read back from event handlers on both, as each locks out the other to
+// erase and write (#113); and filled, when a write stops short, with room
+// again once a file's removed.
 
 #define REGION (64u * 1024u) // 16 sectors
 #define ROUNDS 24u
@@ -62,6 +63,7 @@ static sys_event_queue_t *_queue;
 static sys_atomic_t _rounds;
 static sys_atomic_t _core_seen[2];
 static sys_atomic_t _worker_ready;
+static char _core_text[2][32]; // what each core last wrote to its file
 
 static void on_init(uint8_t worker_index) {
   if (worker_index == 1u) {
@@ -76,7 +78,7 @@ static void on_timer(sys_timer_t *timer) {
   }
 }
 
-// A file of its own, written and read back, by whichever core has the event
+// Each core's own file, written and read back by whichever has the event
 static void on_event(sys_event_t event) {
   (void)event;
   uint32_t round = sys_atomic_inc(&_rounds);
@@ -85,12 +87,15 @@ static void on_event(sys_event_t event) {
   }
   uint8_t core = sys_thread_core() & 1u;
   char path[32], text[32];
-  snprintf(path, sizeof(path), "/cores/%u.txt", (unsigned)(round % 4));
+  snprintf(path, sizeof(path), "/cores/%u.txt", (unsigned)core);
   snprintf(text, sizeof(text), "round %u on core %u", (unsigned)round, (unsigned)core);
   sys_iostream_t *s = fs_file_open(_volume, path, W_NEW);
   bool ok = s != NULL && sys_iostream_write(s, text, strlen(text)) == strlen(text);
   sys_iostream_close(s);
-  if (!ok) {
+  ok = ok && _has(_volume, path, text);
+  if (ok) {
+    strcpy(_core_text[core], text);
+  } else {
     sys_printf("[fs_004] round %u on core %u couldn't write %s\n", (unsigned)round,
                (unsigned)core, path);
   }
@@ -122,7 +127,9 @@ static void _both_cores(void) {
              sys_atomic_get(&_core_seen[1]));
   test_assert(sys_atomic_get(&_core_seen[0]) != 0u);
   test_assert(sys_atomic_get(&_core_seen[1]) != 0u);
-  test_assert(_entries(_volume, "/cores") == 4);
+  test_assert(_entries(_volume, "/cores") == 2);
+  test_assert(_has(_volume, "/cores/0.txt", _core_text[0]));
+  test_assert(_has(_volume, "/cores/1.txt", _core_text[1]));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -132,8 +139,7 @@ test_main_hw(0) {
   test_assert(block != NULL);
   test_assert(hw_block_erase_size(block) > hw_block_size(block));
 
-  // FAT's refused, and LittleFS formats
-  test_assert(fs_volume_format(block, fs_volume_fat, NULL) == NULL);
+  // LittleFS formats
   fs_volume_t *volume = fs_volume_format(block, fs_volume_littlefs, "flash");
   test_assert(volume != NULL);
   test_assert(fs_volume_type(volume) == fs_volume_littlefs);
@@ -151,11 +157,13 @@ test_main_hw(0) {
   test_assert(_entries(volume, "/") == 2);
   test_assert(_entries(volume, "/dir") == 1);
 
-  // There again, mounted again, on a new handle for the same flash
+  // FAT's refused before it wipes anything; there again, mounted again, on a
+  // new handle for the same flash
   fs_volume_deinit(volume);
   hw_block_deinit(block);
   block = hw_block_init_flash(REGION);
   test_assert(block != NULL);
+  test_assert(fs_volume_format(block, fs_volume_fat, NULL) == NULL);
   volume = fs_volume_init(block);
   test_assert(volume != NULL);
   test_assert(fs_volume_type(volume) == fs_volume_littlefs);
