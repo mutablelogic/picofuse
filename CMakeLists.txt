@@ -61,7 +61,6 @@ option(PICOFUSE_LITTLEFS "LittleFS filesystems" ON)
 if(DEFINED PICO_BOARD)
     pico_sdk_init()
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/picosdk_bundle.cmake)
-    add_compile_definitions(PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1)
     set(_picosdk_targets
         hardware_adc
         hardware_dma
@@ -120,9 +119,9 @@ if(DEFINED PICO_BOARD)
     # device. It's left out with PICOFUSE_USB, which has the one USB controller
     # for a host, and then sys_stdio_usb is the UART.
     # TinyUSB's device stack, with the SDK's CDC descriptors, but not its
-    # pico_stdio_usb driver, which needs the default alarm pool that's disabled
-    # above. It adds about 12KB to every program, as the SDK bundle is linked
-    # whole, so it can be turned off. With PICOFUSE_STDIO_USB_RESET, it has the
+    # pico_stdio_usb driver, as sys_stdio_usb is picofuse's own. It adds about
+    # 12KB to every program, as the SDK bundle is linked whole, so it can be
+    # turned off. With PICOFUSE_STDIO_USB_RESET, it has the
     # SDK's vendor interface (pico_usb_reset), which picotool's -f uses to reboot
     # into BOOTSEL, or to run what's in flash, without the buttons.
     if(PICOFUSE_STDIO_USB AND NOT PICOFUSE_USB)

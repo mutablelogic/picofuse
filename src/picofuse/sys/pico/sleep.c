@@ -4,12 +4,15 @@
 /**
  * @brief Pauses the execution of the current thread for a specified time.
  *
- * Busy-waits to the exact target time rather than calling the SDK's
- * sleep_ms()/sleep_us(): with PICO_TIME_DEFAULT_ALARM_POOL_DISABLED set (see
- * CMakeLists.txt), the SDK's own busy-wait path shortens the wait by
- * PICO_TIME_SLEEP_OVERHEAD_ADJUST_US and never makes it up, which can return
- * early enough to violate the "at least the requested duration" contract.
+ * The core waits for an event, woken by an alarm from the SDK's default alarm
+ * pool just before the time, and busy-waits the rest, so it's at least the
+ * time asked for. In an interrupt, where the SDK can't sleep, it busy-waits.
  */
 void sys_sleep_ms(uint32_t ms) {
-  busy_wait_until(make_timeout_time_ms(ms));
+  absolute_time_t until = make_timeout_time_ms(ms);
+  if (__get_current_exception() != 0) {
+    busy_wait_until(until);
+  } else {
+    sleep_until(until);
+  }
 }
