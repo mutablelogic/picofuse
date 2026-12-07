@@ -177,10 +177,10 @@ test_main_sys(0) {
   pix_display_set_callback(display, _draw, NULL);
   test_assert(pix_poll(_pix));
   sys_event_t fresh = sys_event_queue_try_pop(queue);
-  sys_atomic_init(&_draws, 0);
+  sys_atomic_init(&_draws, DRAWS); // so it doesn't invalidate itself again
   test_assert(pix_draw(_pix, event));
   test_assert(!pix_draw(_pix, fresh));
-  test_assert(sys_atomic_get(&_draws) == 1);
+  test_assert(sys_atomic_get(&_draws) == DRAWS + 1);
   pix_display_deinit(display);
 
   pix_deinit(_pix);

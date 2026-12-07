@@ -48,6 +48,62 @@ static bool _pix_poll_claim(pix_display_t *display) {
   return claimed;
 }
 
+/** @brief Posts a claimed display's draw, unless it's posted already, if it's
+ * due and its backend's ready. Cleared again if the queue's full, so it's
+ * posted at the next poll. */
+static bool _pix_post(pix_t *pix, pix_display_t *display) {
+  if (sys_atomic_get(&display->posted) != 0u) {
+    return false;
+  }
+  bool ready = display->ops->poll == NULL || display->ops->poll(display);
+  if (!ready || !_pix_display_due(display, sys_timestamp_ms())) {
+    return false;
+  }
+  // Set first, as the worker which takes it may draw it at once
+  sys_atomic_set(&display->posted, 1);
+  sys_event_t event = (sys_event_t)display;
+  bool pushed = display->ops->main ? sys_event_queue_try_push_main(pix->queue, event)
+                                   : sys_event_queue_try_push(pix->queue, event);
+  if (!pushed) {
+    sys_atomic_set(&display->posted, 0);
+  }
+  return pushed;
+}
+
+/** @brief Lets a claimed display go, and posts it then if it was asked to be
+ * while it was claimed (see _pix_display_post()). */
+static void _pix_release(pix_display_t *display) {
+  sys_atomic_set(&display->polling, 0);
+  uint32_t asked = 1;
+  if (sys_atomic_get(&display->asked) != 0u && sys_atomic_compare_swap(&display->asked, &asked, 0)) {
+    _pix_display_post(display);
+  }
+}
+
+/**
+ * The backend's asked whether it's ready, under the claim, so a signal which
+ * comes late, after another draw's started, doesn't post one too soon. One
+ * which is claimed, by a poll or draw, is asked to be posted once it's let
+ * go, so a signal isn't lost. A main worker's display, such as SDL's, is
+ * only posted by pix_poll() there, as its poll has to be on its own thread.
+ */
+void _pix_display_post(pix_display_t *display) {
+  pix_t *pix = &_pix_instance;
+  if (display == NULL || !_pix_valid(pix)) {
+    return;
+  }
+  const pix_display_ops_t *ops = display->ops;
+  if (ops == NULL || ops->main) {
+    return;
+  }
+  if (!_pix_poll_claim(display)) {
+    sys_atomic_set(&display->asked, 1);
+    return;
+  }
+  _pix_post(pix, display);
+  _pix_release(display);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
@@ -98,26 +154,10 @@ bool pix_poll(pix_t *pix) {
     }
 
     // The main worker's, such as SDL's, are only polled there
-    if ((display->ops->main && !main) || sys_atomic_get(&display->posted) != 0u) {
-      sys_atomic_set(&display->polling, 0);
-      continue;
+    if ((!display->ops->main || main) && _pix_post(pix, display)) {
+      posted = true;
     }
-
-    bool ready = display->ops->poll == NULL || display->ops->poll(display);
-    if (ready && _pix_display_due(display, sys_timestamp_ms())) {
-      // Set first, as the worker which takes it may draw it at once; cleared
-      // again if the queue's full, so it's posted at the next poll
-      sys_atomic_set(&display->posted, 1);
-      sys_event_t event = (sys_event_t)display;
-      bool pushed = display->ops->main ? sys_event_queue_try_push_main(pix->queue, event)
-                                       : sys_event_queue_try_push(pix->queue, event);
-      if (pushed) {
-        posted = true;
-      } else {
-        sys_atomic_set(&display->posted, 0);
-      }
-    }
-    sys_atomic_set(&display->polling, 0);
+    _pix_release(display);
   }
   return posted;
 }
@@ -171,7 +211,14 @@ bool pix_draw(pix_t *pix, sys_event_t event) {
     display->ts = now;
     display->drawn = true;
   }
+  // What was invalidated while it drew is posted as it's let go, if its
+  // backend's ready already, as one which doesn't wait for its refresh is;
+  // not after a draw whose backend couldn't be locked, which puts its area
+  // back, or it'd be posted again at once, and again: the next poll posts it
   sys_atomic_set(&display->posted, 0);
-  sys_atomic_set(&display->polling, 0);
+  if (!drawn) {
+    sys_atomic_set(&display->asked, 0);
+  }
+  _pix_release(display);
   return drawn;
 }

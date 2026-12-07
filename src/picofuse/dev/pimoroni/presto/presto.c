@@ -115,10 +115,17 @@ static bool _dev_presto_poll(pix_display_t *display) {
   return st7701 != NULL && _dev_st7701_ready(st7701);
 }
 
+// From the panel's interrupt, once a swap has happened, so the next draw's
+// posted then, rather than at the next poll
+static void _dev_presto_ready(void *arg) { _pix_display_ready((pix_display_t *)arg); }
+
 static void _dev_presto_display_deinit(pix_display_t *display) {
   _PIX_DISPLAY_LOCK();
-  _dev_presto_ctx(display)->st7701 = NULL;
+  _dev_presto_ctx_t *ctx = _dev_presto_ctx(display);
+  _dev_st7701_t *st7701 = ctx->st7701;
+  ctx->st7701 = NULL;
   _PIX_DISPLAY_UNLOCK();
+  _dev_st7701_set_ready(st7701, NULL, NULL);
 }
 
 static const pix_display_ops_t _dev_presto_ops = {
@@ -326,6 +333,7 @@ dev_presto_t *dev_presto_init(const dev_presto_config_t *config) {
     ctx->st7701 = presto->st7701;
     ctx->swaps = size == 480;
     _PIX_DISPLAY_UNLOCK();
+    _dev_st7701_set_ready(presto->st7701, _dev_presto_ready, presto->display);
 
     // After a frame or two, so what was on the panel has gone
     sys_sleep_ms(50);

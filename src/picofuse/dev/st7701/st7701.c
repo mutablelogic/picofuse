@@ -6,6 +6,7 @@
 #include <hardware/dma.h>
 #include <hardware/irq.h>
 #include <hardware/pio.h>
+#include <hardware/structs/nvic.h>
 #include <hardware/structs/xip.h>
 #include <hardware/structs/xip_aux.h>
 #include <hardware/xip_cache.h>
@@ -142,6 +143,12 @@ struct _dev_st7701_t {
   volatile uint8_t frame, next;
   volatile int8_t pending;
   uint32_t filled;
+
+  // At 480, a user interrupt which the frame's raises once a swap has
+  // happened, at a lower priority, to call `ready` from, or -1
+  int ready_irq;
+  void (*volatile ready)(void *arg);
+  void *volatile ready_arg;
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -216,8 +223,22 @@ static void __not_in_flash_func(_dev_st7701_frame)(_dev_st7701_t *st) {
   // stream waits for, this frame's filled from its first row, and some rows of
   // it may be an earlier frame's, rather than the fill stopping
   if (st->lines != NULL) {
+    bool swapped = st->frame != st->next;
     st->frame = st->next;
     st->filled = st->filled > ST7701_PANEL_HEIGHT ? st->filled - ST7701_PANEL_HEIGHT : 0;
+    // Raised here, as irq_set_pending() is in flash
+    if (swapped && st->ready_irq >= 0) {
+      nvic_hw->ispr[st->ready_irq / 32] = 1u << (st->ready_irq % 32);
+    }
+  }
+}
+
+// The user interrupt, once a swap has happened: what's waiting for it's told
+static void _dev_st7701_ready_isr(void) {
+  _dev_st7701_t *st = _dev_st7701;
+  void (*ready)(void *arg) = st != NULL ? st->ready : NULL;
+  if (ready != NULL) {
+    ready(st->ready_arg);
   }
 }
 
@@ -494,6 +515,13 @@ static void _dev_st7701_start(_dev_st7701_t *st) {
   irq_set_priority(irq, ST7701_IRQ_PRIORITY);
   st->irqs = true;
   st->core = get_core_num();
+  if (st->lines != NULL) {
+    st->ready_irq = user_irq_claim_unused(false);
+    if (st->ready_irq >= 0) {
+      irq_set_exclusive_handler((uint)st->ready_irq, _dev_st7701_ready_isr);
+      irq_set_enabled((uint)st->ready_irq, true);
+    }
+  }
   irq_set_enabled(irq, true);
   st->timing_start = st->timing;
   dma_channel_set_read_addr((uint)st->dma_timing, st->timing, true);
@@ -585,6 +613,12 @@ static void _dev_st7701_free(_dev_st7701_t *st) {
     pio_interrupt_clear(st->pio, 0);
     pio_interrupt_clear(st->pio, 1);
   }
+  if (st->ready_irq >= 0) {
+    irq_set_enabled((uint)st->ready_irq, false);
+    irq_remove_handler((uint)st->ready_irq, _dev_st7701_ready_isr);
+    user_irq_unclaim((uint)st->ready_irq);
+    st->ready_irq = -1;
+  }
   // Each pair's chain stops at NULL, and an abort can trigger the chain
   if (st->dma_timing >= 0) {
     st->timing_start = NULL;
@@ -664,6 +698,7 @@ _dev_st7701_t *_dev_st7701_init(const _dev_st7701_config_t *config) {
     return NULL;
   }
   st->dma = st->dma_chain = st->dma_timing = st->dma_loop = st->dma_fill = -1;
+  st->ready_irq = -1;
   st->width = st->height = config->size;
   st->row_shift = config->size == ST7701_PANEL_SIZE ? 0 : 1;
   st->pending = -1;
@@ -748,6 +783,20 @@ void _dev_st7701_swap(_dev_st7701_t *st, uint16_t y, uint16_t rows) {
     xip_cache_clean_range(offset, (size_t)rows * st->width * sizeof(uint16_t));
   }
   st->pending = (int8_t)(st->frame ^ 1u);
+}
+
+void _dev_st7701_set_ready(_dev_st7701_t *st, void (*ready)(void *arg), void *arg) {
+  if (st == NULL) {
+    return;
+  }
+  // Its argument's left when it's cleared, so an interrupt which has read the
+  // callback already doesn't call it with NULL; one which then comes late
+  // finds the display gone, or another's, which is only asked if it's ready
+  st->ready = NULL;
+  if (ready != NULL) {
+    st->ready_arg = arg;
+    st->ready = ready;
+  }
 }
 
 bool _dev_st7701_ready(_dev_st7701_t *st) {

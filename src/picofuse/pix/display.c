@@ -58,6 +58,7 @@ pix_display_t *_pix_display_alloc(const pix_display_ops_t *ops, pix_size_t size,
                                      .op = PIX_BLEND};
     sys_atomic_init(&display->polling, 0);
     sys_atomic_init(&display->posted, 0);
+    sys_atomic_init(&display->asked, 0);
     display->ops = ops;
   }
   _PIX_DISPLAY_UNLOCK();
@@ -76,6 +77,7 @@ void _pix_display_free(pix_display_t *display) {
   // an event for this one which is still queued isn't drawn
   _PIX_DISPLAY_LOCK();
   sys_atomic_set(&display->posted, 0);
+  sys_atomic_set(&display->asked, 0);
   sys_atomic_set(&display->polling, 0);
   display->ops = NULL;
   _PIX_DISPLAY_UNLOCK();
@@ -202,6 +204,9 @@ void pix_display_invalidate(pix_display_t *display, pix_point_t origin,
                      (pix_size_t){.w = (uint16_t)(right - left),
                                   .h = (uint16_t)(bottom - top)});
   _PIX_DISPLAY_UNLOCK();
+
+  // Posted now, if it's ready and due, rather than at the next poll
+  _pix_display_post(display);
 }
 
 void pix_display_invalidate_all(pix_display_t *display) {

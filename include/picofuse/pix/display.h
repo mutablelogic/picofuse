@@ -106,8 +106,10 @@ void pix_display_set_interval(pix_display_t *display, uint32_t interval_ms);
  * The areas marked since the last redraw are combined into one rectangle
  * which covers them all, which pix_display_dirty() returns, and the display
  * is redrawn, by pix_draw(), once its interval has passed and its backend
- * is ready (see pix_poll()). Safe to call from any thread, including from a draw callback, when
- * the area is redrawn next time.
+ * is ready: its draw's posted at once if it is, and otherwise when its
+ * backend says it's ready, or by pix_poll(), which posts a main worker's
+ * display, such as SDL's. Safe to call from any thread,
+ * including from a draw callback, when the area's drawn once that draw's done.
  */
 void pix_display_invalidate(pix_display_t *display, pix_point_t origin,
                             pix_size_t size);
@@ -211,6 +213,12 @@ void pix_deinit(pix_t *pix);
  * @ingroup Pixel
  * @param pix The display manager.
  * @return `true` if a draw was posted.
+ *
+ * Draws are posted without it too, as a display's invalidated, once a draw's
+ * done, and when a backend which can says it's ready, such as the Presto's
+ * panel once a swap has happened; this posts the rest, those whose interval
+ * has passed since, and a main worker's display, such as SDL's, which only
+ * this posts.
  *
  * Polls every display's backend, and posts a draw for each which has changed
  * (see pix_display_invalidate()), whose interval has passed (see

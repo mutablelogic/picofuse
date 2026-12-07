@@ -161,6 +161,10 @@ struct pix_display_t {
   // only drawn while it's set
   sys_atomic_t posted;
 
+  // Nonzero if it was to be posted while it was claimed, which it is once
+  // it's let go (see _pix_display_post())
+  sys_atomic_t asked;
+
   _Alignas(max_align_t) uint8_t context[PIX_DISPLAY_CONTEXT_SIZE];
 };
 
@@ -175,6 +179,26 @@ static inline pix_display_t *_pix_bitmap_display(const pix_bitmap_t *bitmap) {
   return (pix_display_t *)((const uint8_t *)bitmap -
                            offsetof(pix_display_t, bitmap));
 }
+
+/**
+ * @brief Post a display's draw now, if the display manager's started, and
+ * it's due and its backend's ready, rather than at the next poll.
+ * @param display The display, or NULL, or one which has gone, when it's
+ * nothing.
+ *
+ * If a poll or draw has it, it's posted once that lets it go. A main worker's
+ * display, such as SDL's, isn't: pix_poll() posts it there. Safe from an
+ * interrupt on a Pico, where the pool lock is a critical section, if the
+ * backend's ops->poll() is, and from any thread.
+ */
+void _pix_display_post(pix_display_t *display);
+
+/**
+ * @brief For a backend, when its display's refresh has finished: posts its
+ * draw if it's due and ops->poll() says it's ready, without waiting for the
+ * next poll. Safe from an interrupt, if its ops->poll() is.
+ */
+static inline void _pix_display_ready(pix_display_t *display) { _pix_display_post(display); }
 
 // The display manager: one, as HID's is (see pix_init())
 struct pix_t {
