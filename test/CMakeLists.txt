@@ -752,7 +752,7 @@ picofuse_test(hw_040
 	LIBRARIES picofuse-hw picofuse-hid
 )
 if(DEFINED PICO_BOARD)
-	target_link_libraries(hw_040 PRIVATE hardware_gpio_headers)
+	target_link_libraries(hw_040 PRIVATE hardware_gpio_headers hardware_timer_headers)
 endif()
 
 # hw_infrared_*: one side or both, receiving edges made by a pin's pull,

@@ -5,6 +5,7 @@
 #if defined(SYSTEM_NAME_PICO)
 #include <hardware/gpio.h>
 #include <hardware/structs/io_bank0.h>
+#include <hardware/timer.h>
 #endif
 
 // hw_gpio_set_callback(): a callback for each pin. Everywhere, a NULL pin's
@@ -42,8 +43,20 @@ static void _callback(hw_gpio_t *gpio, hw_gpio_event_t event, void *userdata) {
 }
 
 #if defined(SYSTEM_NAME_PICO)
-// With nothing attached, pulled up it's high, and pulled down, low
+// With nothing attached, pulled up it's high, and pulled down, low. On an
+// RP2350, a pad's input holds a pin which was high against its pull-down
+// (erratum RP2350-E9), so its input's off until the pull's taken it low
 static void _flip_ms(uint8_t pin, bool low, uint32_t ms) {
+#if PICO_RP2350
+  if (low) {
+    gpio_set_input_enabled(pin, false);
+    gpio_set_pulls(pin, false, true);
+    busy_wait_us(20);
+    gpio_set_input_enabled(pin, true);
+    sys_sleep_ms(ms);
+    return;
+  }
+#endif
   gpio_set_pulls(pin, !low, low);
   sys_sleep_ms(ms);
 }
