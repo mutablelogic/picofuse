@@ -67,12 +67,25 @@ static void on_event(hw_infrared_t *ir, hw_infrared_event_t event, uint32_t dura
 
 #if defined(SYSTEM_NAME_PICO)
 // With nothing attached, pulled down it's low, which is a mark. Returns how
-// long it was the other way, by the CPU's timer, then waits.
+// long it was the other way, by the CPU's timer, then waits. On an RP2350,
+// a pad's input holds a pin which was high against its pull-down (erratum
+// RP2350-E9), so its input's off until the pull's taken it low
 static uint64_t _since;
 static uint32_t set_mark(bool mark, uint32_t then_us) {
   uint64_t now = time_us_64();
   uint32_t lasted = (uint32_t)(now - _since);
+#if PICO_RP2350
+  if (mark) {
+    gpio_set_input_enabled(PIN_RX, false);
+    gpio_set_pulls(PIN_RX, false, true);
+    busy_wait_us(20);
+    gpio_set_input_enabled(PIN_RX, true);
+  } else {
+    gpio_set_pulls(PIN_RX, true, false);
+  }
+#else
   gpio_set_pulls(PIN_RX, !mark, mark);
+#endif
   _since = now;
   busy_wait_us(then_us);
   return lasted;
