@@ -144,6 +144,11 @@ if(DEFINED PICO_BOARD)
         endif()
     endif()
 
+    # Shared interrupt handlers are four for the SDK, or six with its own
+    # pico_stdio_usb, but picofuse's take one each too: its USB stdio, the
+    # GPIO callbacks on each core, CYW43's, infrared and SPI DMA
+    add_compile_definitions(PICO_MAX_SHARED_IRQ_HANDLERS=8)
+
     if(PICOFUSE_USB)
         # Every RP2040/RP2350 board has the same on-chip dual-role USB
         # controller (unlike CYW43 above, nothing board-specific to check).
