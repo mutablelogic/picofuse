@@ -18,6 +18,12 @@ int main(int argc, char *argv[]) {
 
   snd_config_t config = {.rate = RATE, .channels = 1};
   snd_mixer_t *mixer = snd_mixer_init(&config);
+  if (mixer == NULL) {
+    sys_puts("No mixer.\n");
+    hw_exit();
+    sys_exit();
+    return 1;
+  }
   snd_voice_t *voices[NOTES];
   for (size_t i = 0; i < NOTES; i++) {
     // Their gains add up to less than 1, so it's never clipped

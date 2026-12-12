@@ -10,10 +10,11 @@
 //
 // A voice fades in when it's started and out when it's stopped, so that it
 // doesn't click: its level, which only the mixer changes, ramps between 0 and
-// 1 over SND_MIXER_FADE_MS. A voice that's deinitialized while it's audible
-// fades out too, and the mixer frees it once it's silent, so its slot isn't
-// reused while it's being mixed. Its state and level are all that's shared
-// with the mixer: its other fields are only written while it's silent.
+// 1 over SND_MIXER_FADE_MS. A deinitialized voice is released, and freed
+// when it's silent and the mixer can't be mixing it: by the mixer, or at once
+// if the mixer isn't filling. So its slot isn't reused while it's being mixed.
+// Its state and level are all that's shared with the mixer: its other fields
+// are only written while it's silent.
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -32,6 +33,7 @@ struct snd_voice_t {
   uint32_t step;      // phase a frame
   int32_t gain;       // 1 is 32768
   sys_atomic_t level; // the fade, 0 to 32768
+  snd_mixer_t *mixer;
 };
 
 struct snd_mixer_t {
@@ -40,7 +42,8 @@ struct snd_mixer_t {
   size_t frames;
   uint32_t rate;
   uint8_t channels;
-  int32_t fade_step; // level a frame
+  int32_t fade_step;    // level a frame
+  sys_atomic_t filling; // snd_mixer_fill() is running
   snd_voice_t voices[SND_MIXER_VOICES];
 };
 
@@ -171,6 +174,10 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
   }
   uint8_t channels = mixer->channels;
 
+  // Before any voice's state is read: see snd_voice_deinit()
+  sys_atomic_set(&mixer->filling, 1);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+
   // A block at a time, if the output asks for more
   while (frames > 0) {
     size_t n = frames < mixer->frames ? frames : mixer->frames;
@@ -179,16 +186,18 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       snd_voice_t *voice = &mixer->voices[i];
       uint32_t state = sys_atomic_get(&voice->state);
       bool playing = state == _snd_voice_playing;
-      if (state < _snd_voice_stopped ||
-          (!playing && sys_atomic_get(&voice->level) == 0)) {
+      if (state < _snd_voice_stopped) {
         continue;
       }
-      _snd_voice_sine(voice, mixer->block, n, channels, playing ? 32768 : 0,
-                      mixer->fade_step);
+      if (playing || sys_atomic_get(&voice->level) > 0) {
+        _snd_voice_sine(voice, mixer->block, n, channels, playing ? 32768 : 0,
+                        mixer->fade_step);
+      }
 
-      // Faded out, once deinitialized: free
+      // Silent, once deinitialized: free
+      uint32_t expected = _snd_voice_releasing;
       if (state == _snd_voice_releasing && sys_atomic_get(&voice->level) == 0) {
-        sys_atomic_set(&voice->state, _snd_voice_free);
+        sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free);
       }
     }
     for (size_t i = 0; i < n * channels; i++) {
@@ -199,6 +208,7 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
     samples += n * channels;
     frames -= n;
   }
+  sys_atomic_set(&mixer->filling, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -219,6 +229,7 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
                                  _snd_voice_claimed)) {
       continue;
     }
+    voice->mixer = mixer;
     voice->phase = 0;
     voice->step =
         (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate);
@@ -234,18 +245,24 @@ void snd_voice_deinit(snd_voice_t *voice) {
   if (voice == NULL) {
     return;
   }
-
-  // Silent: free now. Otherwise the mixer frees it once it's faded out
-  uint32_t expected = _snd_voice_stopped;
-  if (sys_atomic_get(&voice->level) == 0 &&
-      sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free)) {
-    return;
-  }
-  expected = _snd_voice_playing;
+  uint32_t expected = _snd_voice_playing;
   if (!sys_atomic_compare_swap(&voice->state, &expected,
                                _snd_voice_releasing)) {
     expected = _snd_voice_stopped;
-    sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_releasing);
+    if (!sys_atomic_compare_swap(&voice->state, &expected,
+                                 _snd_voice_releasing)) {
+      return;
+    }
+  }
+
+  // Silent, and not being mixed: free now. A fill that starts from here
+  // sees it released and silent, so leaves it alone, or frees it itself.
+  // Otherwise the mixer frees it once it's faded out
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if (sys_atomic_get(&voice->mixer->filling) == 0 &&
+      sys_atomic_get(&voice->level) == 0) {
+    expected = _snd_voice_releasing;
+    sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free);
   }
 }
 
