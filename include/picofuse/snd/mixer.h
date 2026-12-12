@@ -10,9 +10,11 @@
  * it's stopped. The mixer clips what's too loud, so voices' gains should add
  * up to at most 1.
  *
- * A voice's frequency and gain are set when it's initialized. Starting and
- * stopping it take effect from the mixer's next block, fading in and out over
- * SND_MIXER_FADE_MS, so that it doesn't click.
+ * Starting and stopping a voice, and changing its frequency, gain or pan,
+ * take effect from the mixer's next block. It fades in and out over
+ * SND_MIXER_FADE_MS, and a change of gain or pan ramps as fast, so that it
+ * doesn't click. A change of frequency keeps the wave's phase. A voice is
+ * changed from one thread at a time, though the mixer can be mixing it.
  *
  * @code
  * snd_config_t config = {.rate = 44100, .channels = 1};
@@ -151,6 +153,38 @@ void snd_voice_start(snd_voice_t *voice);
  * @param voice The voice, or NULL.
  */
 void snd_voice_stop(snd_voice_t *voice);
+
+/**
+ * @brief Change a voice's frequency, from the mixer's next block.
+ * @ingroup SoundMixer
+ * @param voice The voice.
+ * @param frequency Its frequency in Hz, above 0 and below half the rate.
+ * @return Whether it's changed: false if the voice is NULL or deinitialized,
+ * or the frequency's out of range.
+ */
+bool snd_voice_set_frequency(snd_voice_t *voice, float frequency);
+
+/**
+ * @brief Change a voice's gain, ramping to it from the mixer's next block.
+ * @ingroup SoundMixer
+ * @param voice The voice.
+ * @param gain Its gain, from 0 to 1.
+ * @return Whether it's changed: false if the voice is NULL or deinitialized,
+ * or the gain's out of range.
+ */
+bool snd_voice_set_gain(snd_voice_t *voice, float gain);
+
+/**
+ * @brief Change a voice's pan, ramping to it from the mixer's next block.
+ * @ingroup SoundMixer
+ * @param voice The voice.
+ * @param pan From -1, left, through 0, both, to 1, right: the channel it's
+ * panned away from is turned down, and the other stays at the voice's gain.
+ * A mono mixer ignores it. It's 0 when the voice is initialized.
+ * @return Whether it's changed: false if the voice is NULL or deinitialized,
+ * or the pan's out of range.
+ */
+bool snd_voice_set_pan(snd_voice_t *voice, float pan);
 
 /**
  * @brief Whether a voice is playing.

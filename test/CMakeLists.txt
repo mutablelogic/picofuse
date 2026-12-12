@@ -843,6 +843,13 @@ picofuse_test(snd_002
 	LIBRARIES picofuse-snd
 )
 
+# snd_voice_set_frequency(), snd_voice_set_gain(), snd_voice_set_pan(): a
+# voice changed while it plays - see snd_003/main.c
+picofuse_test(snd_003
+	snd_003/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)
