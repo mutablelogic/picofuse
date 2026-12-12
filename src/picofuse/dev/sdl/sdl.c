@@ -21,7 +21,7 @@ _Static_assert(sizeof(_dev_sdl_ctx_t) <= PIX_DISPLAY_CONTEXT_SIZE,
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
-// Retain count gating the shared SDL subsystem (SDL_Init/SDL_Quit)
+// Retain count gating SDL's video subsystem (SDL_Init/_dev_sdl_quit)
 static sys_atomic_t _dev_sdl_retain = {0};
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -397,6 +397,15 @@ static bool _dev_sdl_poll(pix_display_t *display) {
   return true;
 }
 
+// Video's no longer used: SDL itself is quit too, unless something else, such
+// as the snd module's audio, still uses it
+static void _dev_sdl_quit(void) {
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  if (SDL_WasInit(0) == 0) {
+    SDL_Quit();
+  }
+}
+
 static void _dev_sdl_deinit(pix_display_t *display) {
   _dev_sdl_ctx_t *ctx = _pix_display_context(display);
   _dev_sdl_destroy_texture(ctx);
@@ -406,7 +415,7 @@ static void _dev_sdl_deinit(pix_display_t *display) {
 
   // only tear the subsystem down once the last display using it has gone.
   if (sys_atomic_dec(&_dev_sdl_retain) == 0) {
-    SDL_Quit();
+    _dev_sdl_quit();
   }
 }
 
@@ -428,7 +437,7 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
   if (display == NULL) {
     sys_debugf("sdl", "dev_sdl_init: display pool exhausted");
     if (sys_atomic_dec(&_dev_sdl_retain) == 0) {
-      SDL_Quit();
+      _dev_sdl_quit();
     }
     return NULL;
   }
@@ -452,7 +461,7 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
                SDL_GetError());
     _pix_display_free(display);
     if (sys_atomic_dec(&_dev_sdl_retain) == 0) {
-      SDL_Quit();
+      _dev_sdl_quit();
     }
     return NULL;
   }
@@ -465,7 +474,7 @@ pix_display_t *dev_sdl_init(const char *title, pix_size_t size,
     SDL_DestroyWindow(ctx->window);
     _pix_display_free(display);
     if (sys_atomic_dec(&_dev_sdl_retain) == 0) {
-      SDL_Quit();
+      _dev_sdl_quit();
     }
     return NULL;
   }

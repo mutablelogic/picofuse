@@ -821,6 +821,21 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(hw_045 PRIVATE hardware_gpio_headers pico_time_headers)
 endif()
 
+# snd_output_init(), snd_output_init_i2s(): sound out, through SDL's dummy
+# driver on a host, or read back from I2S's pins on a Pico - see
+# snd_001/main.c
+picofuse_test(snd_001
+	snd_001/main.c
+	LIBRARIES picofuse-snd picofuse-hw
+)
+get_property(_snd_sdl GLOBAL PROPERTY PICOFUSE_SND_SDL)
+if(_snd_sdl)
+	target_compile_definitions(snd_001 PRIVATE TEST_SND_SDL)
+endif()
+if(DEFINED PICO_BOARD)
+	target_link_libraries(snd_001 PRIVATE hardware_gpio_headers pico_time_headers)
+endif()
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

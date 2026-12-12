@@ -11,6 +11,9 @@ add_subdirectory(pix)
 # fs provides filesystems on hw's block devices
 add_subdirectory(fs)
 
+# snd plays sound, through hw's I2S on a Pico, or SDL3 elsewhere
+add_subdirectory(snd)
+
 # dev provides drivers for external peripherals
 add_subdirectory(dev)
 
