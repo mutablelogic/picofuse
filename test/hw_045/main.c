@@ -7,7 +7,7 @@
 #include <pico/time.h>
 #endif
 
-// hw_i2s_init(): refused without pins, a rate or a callback, or with the
+// hw_i2s_init_out(): refused without pins, a rate or a callback, or with the
 // clocks' pins apart. On a Pico, with nothing attached to GP9 to GP11 (the
 // Pico Audio Pack's pins), read back as it drives them: frames go at about
 // the rate asked for, which the callbacks keep up with; the word clock's
@@ -56,7 +56,7 @@ static void _test_output(uint8_t bclk_pin, uint8_t lrclk_pin) {
 
   _sent.frames = 0;
   hw_i2s_config_t config = {.rate = RATE};
-  hw_i2s_t *i2s = hw_i2s_init(data, bclk, lrclk, &config, _fill, &_sent);
+  hw_i2s_t *i2s = hw_i2s_init_out(data, bclk, lrclk, &config, _fill, &_sent);
   test_assert(i2s != NULL);
   uint32_t rate = hw_i2s_rate(i2s);
   test_assert(rate > RATE * 999u / 1000u && rate < RATE * 1001u / 1000u);
@@ -114,7 +114,7 @@ static void _test_output(uint8_t bclk_pin, uint8_t lrclk_pin) {
 
 test_main_hw(0) {
   hw_i2s_config_t config = {.rate = RATE};
-  test_assert(hw_i2s_init(NULL, NULL, NULL, &config, _fill, NULL) == NULL);
+  test_assert(hw_i2s_init_out(NULL, NULL, NULL, &config, _fill, NULL) == NULL);
   test_assert(hw_i2s_rate(NULL) == 0);
   hw_i2s_deinit(NULL);
   if (hw_gpio_count(0) <= PIN_B) {
@@ -125,13 +125,13 @@ test_main_hw(0) {
   hw_gpio_t *a = hw_gpio_init(0, PIN_A, hw_gpio_none);
   hw_gpio_t *b = hw_gpio_init(0, PIN_B, hw_gpio_none);
   test_assert(data != NULL && a != NULL && b != NULL);
-  test_assert(hw_i2s_init(data, a, b, NULL, _fill, NULL) == NULL);
-  test_assert(hw_i2s_init(data, a, b, &config, NULL, NULL) == NULL);
-  test_assert(hw_i2s_init(data, a, b, &(hw_i2s_config_t){0}, _fill, NULL) == NULL);
-  test_assert(hw_i2s_init(data, a, b, &(hw_i2s_config_t){.rate = RATE, .partitions = 1}, _fill,
+  test_assert(hw_i2s_init_out(data, a, b, NULL, _fill, NULL) == NULL);
+  test_assert(hw_i2s_init_out(data, a, b, &config, NULL, NULL) == NULL);
+  test_assert(hw_i2s_init_out(data, a, b, &(hw_i2s_config_t){0}, _fill, NULL) == NULL);
+  test_assert(hw_i2s_init_out(data, a, b, &(hw_i2s_config_t){.rate = RATE, .partitions = 1}, _fill,
                           NULL) == NULL);
-  test_assert(hw_i2s_init(a, data, b, &config, _fill, NULL) == NULL); // clocks apart
-  test_assert(hw_i2s_init(data, a, data, &config, _fill, NULL) == NULL); // data a clock
+  test_assert(hw_i2s_init_out(a, data, b, &config, _fill, NULL) == NULL); // clocks apart
+  test_assert(hw_i2s_init_out(data, a, data, &config, _fill, NULL) == NULL); // data a clock
 #if defined(SYSTEM_NAME_PICO)
   hw_gpio_deinit(data);
   hw_gpio_deinit(a);
@@ -143,7 +143,7 @@ test_main_hw(0) {
   _test_output(PIN_A, PIN_B); // the word clock above the bit clock
   _test_output(PIN_B, PIN_A); // and below
 #else
-  test_assert(hw_i2s_init(data, a, b, &config, _fill, NULL) == NULL);
+  test_assert(hw_i2s_init_out(data, a, b, &config, _fill, NULL) == NULL);
   hw_gpio_deinit(data);
   hw_gpio_deinit(a);
   hw_gpio_deinit(b);

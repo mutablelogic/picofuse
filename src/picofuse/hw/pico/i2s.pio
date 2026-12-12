@@ -5,7 +5,7 @@
 ;
 ; From pico-extras' pico_audio_i2s (src/rp2_common/pico_audio_i2s/audio_i2s.pio),
 ; with its initialization changed for picofuse's hw_i2s: the pins are set to
-; the PIO's function here, and the clock divider's set by hw_i2s_init().
+; the PIO's function here, and the clock divider's set by hw_i2s_init_out().
 ;
 
 ; Transmit a stereo I2S audio stream, 16 bits per sample.
