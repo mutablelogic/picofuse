@@ -812,6 +812,15 @@ if(DEFINED PICO_BOARD)
 	)
 endif()
 
+# hw_i2s_init(): I2S out, read back from its pins on a Pico - see hw_045/main.c
+picofuse_test(hw_045
+	hw_045/main.c
+	LIBRARIES picofuse-hw
+)
+if(DEFINED PICO_BOARD)
+	target_link_libraries(hw_045 PRIVATE hardware_gpio_headers pico_time_headers)
+endif()
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)
