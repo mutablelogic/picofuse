@@ -22,7 +22,7 @@ endif()
 
 picofuse_library(
     NAME picofuse-snd
-    SOURCES ${_snd_src} mixer.c
+    SOURCES ${_snd_src} mixer.c wave.c
 )
 
 target_include_directories(picofuse-snd PRIVATE ${CMAKE_SOURCE_DIR}/include)

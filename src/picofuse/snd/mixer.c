@@ -1,4 +1,5 @@
 #include "private.h"
+#include "wave.h"
 #include <picofuse/sys.h>
 #include <string.h>
 
@@ -8,7 +9,7 @@
 // initialized. Mixers and their voices come from a static pool; each mixer's
 // block from the heap, as its size is the caller's.
 //
-// A voice's source is a sine, from a table, or a sample in memory, read at a
+// A voice's source is a wave (see wave.c), or a sample in memory, read at a
 // step a frame and interpolated between its frames. Started, a sample plays
 // from its start; once it's played through, unless it loops, it stops.
 //
@@ -42,7 +43,7 @@ typedef enum {
 } _snd_voice_state_t;
 
 typedef enum {
-  _snd_voice_sine = 0,
+  _snd_voice_wave = 0,
   _snd_voice_sample,
 } _snd_voice_kind_t;
 
@@ -73,9 +74,9 @@ struct snd_voice_t {
   snd_sample_t sample; // for a sample
 
   // The mixer's: 1 is 32768
-  uint32_t phase;     // a sine's: a turn is 2^32
+  _snd_wave_t wave;   // a wave's, its step and duty taken from pending
   uint64_t position;  // a sample's: a frame is 2^16
-  uint32_t step;      // phase or position a frame
+  uint32_t step;      // a sample's position a frame
   int32_t target[2];  // each channel's level: its gain and pan
   int32_t current[2]; // and now
   _snd_envelope_steps_t envelope;
@@ -86,6 +87,7 @@ struct snd_voice_t {
   // Pending, for the mixer to take
   sys_atomic_t seq; // odd while they're being written
   sys_atomic_t pending_step;
+  sys_atomic_t pending_duty;
   sys_atomic_t pending_target[2];
   sys_atomic_t pending_envelope[4]; // attack, decay, sustain, release
 
@@ -93,6 +95,7 @@ struct snd_voice_t {
   float frequency;
   float gain;
   float pan;
+  float duty;
   snd_envelope_t shape;
 };
 
@@ -112,39 +115,6 @@ struct snd_mixer_t {
 
 static snd_mixer_t _snd_mixer_pool[SND_MIXER_CAPACITY];
 
-// A turn of a sine, 32767 at its peak, with the first repeated at the end to
-// interpolate up to it
-static const int16_t _snd_sine[257] = {
-    0,      804,    1608,   2410,   3212,   4011,   4808,   5602,   6393,
-    7179,   7962,   8739,   9512,   10278,  11039,  11793,  12539,  13279,
-    14010,  14732,  15446,  16151,  16846,  17530,  18204,  18868,  19519,
-    20159,  20787,  21403,  22005,  22594,  23170,  23731,  24279,  24811,
-    25329,  25832,  26319,  26790,  27245,  27683,  28105,  28510,  28898,
-    29268,  29621,  29956,  30273,  30571,  30852,  31113,  31356,  31580,
-    31785,  31971,  32137,  32285,  32412,  32521,  32609,  32678,  32728,
-    32757,  32767,  32757,  32728,  32678,  32609,  32521,  32412,  32285,
-    32137,  31971,  31785,  31580,  31356,  31113,  30852,  30571,  30273,
-    29956,  29621,  29268,  28898,  28510,  28105,  27683,  27245,  26790,
-    26319,  25832,  25329,  24811,  24279,  23731,  23170,  22594,  22005,
-    21403,  20787,  20159,  19519,  18868,  18204,  17530,  16846,  16151,
-    15446,  14732,  14010,  13279,  12539,  11793,  11039,  10278,  9512,
-    8739,   7962,   7179,   6393,   5602,   4808,   4011,   3212,   2410,
-    1608,   804,    0,      -804,   -1608,  -2410,  -3212,  -4011,  -4808,
-    -5602,  -6393,  -7179,  -7962,  -8739,  -9512,  -10278, -11039, -11793,
-    -12539, -13279, -14010, -14732, -15446, -16151, -16846, -17530, -18204,
-    -18868, -19519, -20159, -20787, -21403, -22005, -22594, -23170, -23731,
-    -24279, -24811, -25329, -25832, -26319, -26790, -27245, -27683, -28105,
-    -28510, -28898, -29268, -29621, -29956, -30273, -30571, -30852, -31113,
-    -31356, -31580, -31785, -31971, -32137, -32285, -32412, -32521, -32609,
-    -32678, -32728, -32757, -32767, -32757, -32728, -32678, -32609, -32521,
-    -32412, -32285, -32137, -31971, -31785, -31580, -31356, -31113, -30852,
-    -30571, -30273, -29956, -29621, -29268, -28898, -28510, -28105, -27683,
-    -27245, -26790, -26319, -25832, -25329, -24811, -24279, -23731, -23170,
-    -22594, -22005, -21403, -20787, -20159, -19519, -18868, -18204, -17530,
-    -16846, -16151, -15446, -14732, -14010, -13279, -12539, -11793, -11039,
-    -10278, -9512,  -8739,  -7962,  -7179,  -6393,  -5602,  -4808,  -4011,
-    -3212,  -2410,  -1608,  -804,   0,
-};
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -156,6 +126,7 @@ static void _snd_voice_take(snd_voice_t *voice) {
     return;
   }
   uint32_t step = sys_atomic_get(&voice->pending_step);
+  uint32_t duty = sys_atomic_get(&voice->pending_duty);
   uint32_t left = sys_atomic_get(&voice->pending_target[0]);
   uint32_t right = sys_atomic_get(&voice->pending_target[1]);
   _snd_envelope_steps_t envelope = {
@@ -168,6 +139,8 @@ static void _snd_voice_take(snd_voice_t *voice) {
     return;
   }
   voice->step = step;
+  voice->wave.step = step;
+  voice->wave.duty = duty;
   voice->target[0] = (int32_t)left;
   voice->target[1] = (int32_t)right;
   voice->envelope = envelope;
@@ -216,17 +189,6 @@ static uint32_t _snd_envelope_next(snd_voice_t *voice, uint32_t env,
     break;
   }
   return env;
-}
-
-// A sine's next sample: the table's top 8 bits of phase, interpolated by the
-// next 16
-static inline int32_t _snd_voice_next_sine(snd_voice_t *voice) {
-  uint32_t phase = voice->phase;
-  uint32_t index = phase >> 24;
-  int32_t frac = (int32_t)((phase >> 8) & 0xFFFFu);
-  int32_t a = _snd_sine[index];
-  voice->phase = phase + voice->step;
-  return a + (((_snd_sine[index + 1] - a) * frac) >> 16);
 }
 
 // A sample's next sample, interpolated between its frames, or false once
@@ -286,8 +248,8 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   int32_t level[2] = {voice->current[0], voice->current[1]};
   for (size_t i = 0; i < frames; i++) {
     int32_t s;
-    if (voice->kind == _snd_voice_sine) {
-      s = _snd_voice_next_sine(voice);
+    if (voice->kind == _snd_voice_wave) {
+      s = _snd_wave_next(&voice->wave);
     } else if (!_snd_voice_next_sample(voice, &s)) {
       sounding = false;
       break;
@@ -328,14 +290,16 @@ static bool _snd_voice_valid(float gain, float pan) {
   return gain >= 0.0f && gain <= 1.0f && pan >= -1.0f && pan <= 1.0f;
 }
 
-// The step a frame for a frequency: a sine's phase, or a sample's position,
-// played at its root frequency as recorded. False if it's out of range. A
-// sample without a root frequency plays as recorded, at frequency 0, only
+// The step a frame for a frequency: a wave's phase, or a sample's position,
+// played at its root frequency as recorded. False if it's out of range: a
+// wave's below half the rate, except noise's, below the rate. A sample
+// without a root frequency plays as recorded, at frequency 0, only
 static bool _snd_voice_step(const snd_mixer_t *mixer, uint8_t kind,
-                            const snd_sample_t *sample, float frequency,
-                            uint32_t *step) {
-  if (kind == _snd_voice_sine) {
-    if (!(frequency > 0.0f) || !(frequency < (float)mixer->rate / 2.0f)) {
+                            uint8_t wave, const snd_sample_t *sample,
+                            float frequency, uint32_t *step) {
+  if (kind == _snd_voice_wave) {
+    float limit = (float)mixer->rate / (wave == snd_wave_noise ? 1.0f : 2.0f);
+    if (!(frequency > 0.0f) || !(frequency < limit)) {
       return false;
     }
     *step = (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate);
@@ -408,8 +372,11 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
     right *= pan < 0.0f ? 1.0f + pan : 1.0f;
   }
   uint32_t step = 0;
-  _snd_voice_step(mixer, voice->kind, &voice->sample, frequency, &step);
+  _snd_voice_step(mixer, voice->kind, voice->wave.shape, &voice->sample,
+                  frequency, &step);
   sys_atomic_set(&voice->pending_step, step);
+  sys_atomic_set(&voice->pending_duty,
+                 (uint32_t)((double)voice->duty * 4294967296.0));
   sys_atomic_set(&voice->pending_target[0], (uint32_t)(left * 32768.0f));
   sys_atomic_set(&voice->pending_target[1], (uint32_t)(right * 32768.0f));
 
@@ -544,8 +511,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
 
 // Claims a voice in the mixer, and sets it up: NULL if there's none free
 static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
-                                    const snd_sample_t *sample, float frequency,
-                                    float gain) {
+                                    snd_wave_t wave, const snd_sample_t *sample,
+                                    float frequency, float gain) {
   for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
     snd_voice_t *voice = &mixer->voices[i];
     uint32_t expected = _snd_voice_free;
@@ -561,7 +528,9 @@ static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
     if (sample != NULL) {
       voice->sample = *sample;
     }
-    voice->phase = 0;
+    // Each voice's noise differs
+    _snd_wave_init(&voice->wave, wave, 0x9E3779B9u * (uint32_t)(i + 1));
+    voice->duty = 0.5f;
     voice->position = 0;
     voice->current[0] = voice->current[1] = 0;
     voice->target[0] = voice->target[1] = 0;
@@ -575,14 +544,21 @@ static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
   return NULL;
 }
 
-snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
-                                 float gain) {
+snd_voice_t *snd_voice_init_wave(snd_mixer_t *mixer, snd_wave_t wave,
+                                 float frequency, float gain) {
   uint32_t step;
-  if (mixer == NULL || mixer->block == NULL || !_snd_voice_valid(gain, 0.0f) ||
-      !_snd_voice_step(mixer, _snd_voice_sine, NULL, frequency, &step)) {
+  if (mixer == NULL || mixer->block == NULL ||
+      (unsigned)wave > snd_wave_noise || !_snd_voice_valid(gain, 0.0f) ||
+      !_snd_voice_step(mixer, _snd_voice_wave, (uint8_t)wave, NULL, frequency,
+                       &step)) {
     return NULL;
   }
-  return _snd_voice_init(mixer, _snd_voice_sine, NULL, frequency, gain);
+  return _snd_voice_init(mixer, _snd_voice_wave, wave, NULL, frequency, gain);
+}
+
+snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
+                                 float gain) {
+  return snd_voice_init_wave(mixer, snd_wave_sine, frequency, gain);
 }
 
 snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
@@ -596,10 +572,12 @@ snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
   }
   float frequency = sample->root;
   uint32_t step;
-  if (!_snd_voice_step(mixer, _snd_voice_sample, sample, frequency, &step)) {
+  if (!_snd_voice_step(mixer, _snd_voice_sample, 0, sample, frequency,
+                       &step)) {
     return NULL;
   }
-  return _snd_voice_init(mixer, _snd_voice_sample, sample, frequency, gain);
+  return _snd_voice_init(mixer, _snd_voice_sample, snd_wave_sine, sample,
+                         frequency, gain);
 }
 
 void snd_voice_deinit(snd_voice_t *voice) {
@@ -646,8 +624,8 @@ bool snd_voice_set_frequency(snd_voice_t *voice, float frequency) {
   // A sample without a root frequency only plays as recorded
   if (voice == NULL || !_snd_voice_alive(voice) ||
       (voice->kind == _snd_voice_sample && voice->sample.root == 0.0f) ||
-      !_snd_voice_step(voice->mixer, voice->kind, &voice->sample, frequency,
-                       &step)) {
+      !_snd_voice_step(voice->mixer, voice->kind, voice->wave.shape,
+                       &voice->sample, frequency, &step)) {
     return false;
   }
   _snd_voice_put(voice, frequency, voice->gain, voice->pan, &voice->shape);
@@ -682,6 +660,19 @@ bool snd_voice_set_envelope(snd_voice_t *voice,
     return false;
   }
   _snd_voice_put(voice, voice->frequency, voice->gain, voice->pan, envelope);
+  return true;
+}
+
+bool snd_voice_set_duty(snd_voice_t *voice, float duty) {
+  // Written so that NaN's refused too
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      voice->kind != _snd_voice_wave || voice->wave.shape != snd_wave_square ||
+      !(duty > 0.0f && duty < 1.0f)) {
+    return false;
+  }
+  voice->duty = duty;
+  _snd_voice_put(voice, voice->frequency, voice->gain, voice->pan,
+                 &voice->shape);
   return true;
 }
 
