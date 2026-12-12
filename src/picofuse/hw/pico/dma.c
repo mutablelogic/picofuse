@@ -10,20 +10,15 @@
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-// The control channel's source: two words, copied in one burst into a pair
-// of the data channel's registers, the second of which triggers it. In,
-// they're al1_write_addr and al1_transfer_count_trig, so the partition's
-// address comes first; out, al3_transfer_count and al3_read_addr_trig, so
-// it comes second. The count is always `samples` - only the address ever
-// changes - so one reusable instance is enough; the control channel's own
-// read_addr is set to point at it once, at setup, and never touched again.
-// Each cycle just overwrites the address in place (a plain memory write,
-// not a DMA register poke) with the next partition's, before the control
-// channel's next firing reads it.
-typedef struct hw_dma_fifo_entry_t {
-  uint32_t first;
-  uint32_t second;
-} hw_dma_fifo_entry_t;
+// The control channel copies one word, the next partition's address, into
+// the data channel's address register which triggers it: out,
+// al3_read_addr_trig; in, al2_write_addr_trig. The transfer count reloads on
+// each trigger, so it's never written again. Neither of the control
+// channel's addresses increments, and its count reloads too, so it never
+// needs resetting: the interrupt handler only overwrites the address it
+// copies (a plain memory write), with the partition after next. If the
+// handler's late, a partition's sent or filled again, rather than the
+// control channel copying from or to the wrong place.
 
 struct hw_dma_fifo_t {
   uint8_t data_chan;
@@ -31,12 +26,12 @@ struct hw_dma_fifo_t {
   uint8_t *buf; // byte-addressed, sample_bytes gives the real stride; NULL
                 // means this pool slot is free - set by _hw_dma_fifo_alloc(),
                 // cleared by hw_dma_fifo_deinit()
-  bool out;            // from the buffer to the FIFO, rather than in
+  bool out;     // from the buffer to the FIFO, rather than in
   size_t sample_bytes; // 1, 2, or 4 - from data_size (1 << data_size)
   size_t samples;
   size_t partitions;
   size_t report_next; // partition index the next IRQ will report as filled
-  hw_dma_fifo_entry_t staging;
+  uint32_t staging;   // the next partition's address, for the control channel
   hw_dma_fifo_callback_t callback;
   void *userdata;
 };
@@ -45,6 +40,11 @@ struct hw_dma_fifo_t {
 // GLOBALS
 
 static hw_dma_fifo_t _hw_dma_fifo_pool[HW_DMA_FIFO_CAPACITY] = {0};
+
+// The core which handles DMA_IRQ_0, and whether the handler's running there:
+// a teardown from the other core waits for it, as it can't disable it
+static uint _hw_dma_fifo_irq_core;
+static volatile uint32_t _hw_dma_fifo_in_irq;
 
 // Guards the one-time DMA_IRQ_0 handler install below against both cores
 // racing through _hw_dma_fifo_init() for the first time at once: whichever
@@ -106,26 +106,24 @@ static hw_dma_fifo_t *_hw_dma_fifo_alloc(void *buf) {
   return NULL;
 }
 
-/** @brief The data channel's register pair the control channel writes: the
- * first of the two. */
+/** @brief The data channel's register the control channel writes: its
+ * address, which triggers it. */
 static volatile void *_hw_dma_fifo_ctrl_dst(const hw_dma_fifo_t *dma) {
   dma_channel_hw_t *hw = dma_channel_hw_addr((uint)dma->data_chan);
-  return dma->out ? (volatile void *)&hw->al3_transfer_count
-                  : (volatile void *)&hw->al1_write_addr;
+  return dma->out ? (volatile void *)&hw->al3_read_addr_trig
+                  : (volatile void *)&hw->al2_write_addr_trig;
 }
 
 /** @brief Stages partition `index` as the next for the control channel. */
 static void _hw_dma_fifo_stage(hw_dma_fifo_t *dma, size_t index) {
-  uint32_t addr =
-      (uint32_t)(uintptr_t)(dma->buf + index * dma->samples * dma->sample_bytes);
-  if (dma->out) {
-    dma->staging.second = addr;
-  } else {
-    dma->staging.first = addr;
-  }
+  dma->staging = (uint32_t)(uintptr_t)(dma->buf + index * dma->samples *
+                                                      dma->sample_bytes);
 }
 
 static void _hw_dma_fifo_irq_handler(void) {
+  // Before any channel's status is read: see hw_dma_fifo_deinit()
+  _hw_dma_fifo_in_irq = 1;
+  __dmb();
   for (size_t i = 0; i < HW_DMA_FIFO_CAPACITY; i++) {
     hw_dma_fifo_t *dma = &_hw_dma_fifo_pool[i];
     if (dma->buf == NULL ||
@@ -143,28 +141,13 @@ static void _hw_dma_fifo_irq_handler(void) {
       continue;
     }
 
-    // The control channel has already reprogrammed the data channel to
-    // fill "filled + 1" (staged one cycle ago, triggered by the data
-    // channel's own completion that caused this IRQ) - prepare the entry
-    // one further ahead, "filled + 2", for the control channel's next
-    // firing, by overwriting the one staging entry it always reads from.
-    //
-    // The control channel's own read_addr, write_addr and transfer_count
-    // registers also aren't where they started, independent of the
-    // above: the 2-word copy it just did auto-incremented read_addr past
-    // the end of the staging entry and write_addr past the data
-    // channel's al1_transfer_count_trig register (onto the unrelated,
-    // non-triggering al2_ctrl/al2_transfer_count that happen to follow
-    // it), and its transfer_count decremented to 0 - all three need
-    // resetting here, or its next firing would silently read/write the
-    // wrong locations without ever retriggering the data channel.
+    // The control channel has already set the data channel going on
+    // "filled + 1", staged a cycle ago: the one after that's staged next
     dma->report_next = (filled + 1) % dma->partitions;
     _hw_dma_fifo_stage(dma, (filled + 2) % dma->partitions);
-    dma_channel_set_read_addr((uint)dma->ctrl_chan, &dma->staging, false);
-    dma_channel_set_write_addr((uint)dma->ctrl_chan, _hw_dma_fifo_ctrl_dst(dma),
-                               false);
-    dma_channel_set_trans_count((uint)dma->ctrl_chan, 2, false);
   }
+  __dmb();
+  _hw_dma_fifo_in_irq = 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -172,9 +155,10 @@ static void _hw_dma_fifo_irq_handler(void) {
 
 // Both directions: in, from the FIFO into each partition, and out, from
 // each partition to the FIFO
-static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out, uint dreq,
-                                        hw_dma_fifo_size_t data_size, void *buf,
-                                        size_t samples, size_t partitions,
+static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out,
+                                        uint dreq, hw_dma_fifo_size_t data_size,
+                                        void *buf, size_t samples,
+                                        size_t partitions,
                                         hw_dma_fifo_callback_t callback,
                                         void *userdata) {
   dma_channel_transfer_size_t sdk_data_size;
@@ -218,36 +202,28 @@ static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out, uint
   dma->callback = callback;
   dma->userdata = userdata;
 
-  // Seeded for partition 1 (partition 0 is data_chan's own initial
-  // config below); the count never changes after this.
-  if (out) {
-    dma->staging.first = (uint32_t)samples;
-  } else {
-    dma->staging.second = (uint32_t)samples;
-  }
+  // Partition 1 is next: partition 0 is data_chan's own initial config
+  // below
   _hw_dma_fifo_stage(dma, 1);
 
   if (sys_atomic_inc(&_hw_dma_fifo_irq_installed) == 1) {
+    _hw_dma_fifo_irq_core = get_core_num();
     irq_set_exclusive_handler(DMA_IRQ_0, _hw_dma_fifo_irq_handler);
     irq_set_enabled(DMA_IRQ_0, true);
   }
 
-  // Control channel: on each trigger, copies the staging entry straight into
-  // the data channel's register pair - the second write is what actually
-  // re-arms and starts the data channel, with the address and count the two
-  // writes just staged. chain_to is
-  // left at its default (itself), which the hardware treats as "no
-  // chaining" - the data channel is retriggered by this direct register
-  // write, not by the control channel's own completion.
+  // Control channel: on each trigger, copies the staged address into the
+  // data channel's register which triggers it. chain_to is left at its
+  // default (itself), the hardware's "no chaining".
   dma_channel_config ctrl_cfg = dma_channel_get_default_config((uint)ctrl_chan);
   channel_config_set_transfer_data_size(&ctrl_cfg, DMA_SIZE_32);
-  channel_config_set_read_increment(&ctrl_cfg, true);
-  channel_config_set_write_increment(&ctrl_cfg, true);
+  channel_config_set_read_increment(&ctrl_cfg, false);
+  channel_config_set_write_increment(&ctrl_cfg, false);
   channel_config_set_dreq(&ctrl_cfg, DREQ_FORCE);
   dma_channel_configure((uint)ctrl_chan, &ctrl_cfg,
                         _hw_dma_fifo_ctrl_dst(dma), // dst
                         &dma->staging,              // src
-                        2,                          // 2 words
+                        1,                          // 1 word
                         false);
 
   // Data channel: transfers `samples` values of `data_size` width between
@@ -255,7 +231,7 @@ static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out, uint
   // chain_to the control channel, so completing a partition automatically
   // arms the next one with no CPU/interrupt involvement in between - the
   // IRQ handler only needs to run once per partition to report it and
-  // stage the entry after next. Configured but not triggered here -
+  // stage the address after next. Configured but not triggered here -
   // hw_dma_fifo_start() does that.
   dma_channel_config data_cfg = dma_channel_get_default_config((uint)data_chan);
   channel_config_set_transfer_data_size(&data_cfg, sdk_data_size);
@@ -265,8 +241,9 @@ static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out, uint
   channel_config_set_chain_to(&data_cfg, (uint)ctrl_chan);
   dma_channel_configure((uint)data_chan, &data_cfg,
                         out ? (volatile void *)fifo_addr : buf, // dst
-                        out ? (const volatile void *)buf : fifo_addr, // src: partition 0 out
-                        (uint32_t)samples, false);              // configure only
+                        out ? (const volatile void *)buf
+                            : fifo_addr,           // src: partition 0 out
+                        (uint32_t)samples, false); // configure only
 
   dma_channel_set_irq0_enabled((uint)data_chan, true);
 
@@ -276,15 +253,18 @@ static hw_dma_fifo_t *_hw_dma_fifo_init(volatile void *fifo_addr, bool out, uint
 hw_dma_fifo_t *hw_dma_fifo_init_in(const volatile void *fifo_addr, uint dreq,
                                    hw_dma_fifo_size_t data_size, void *buf,
                                    size_t samples, size_t partitions,
-                                   hw_dma_fifo_callback_t callback, void *userdata) {
+                                   hw_dma_fifo_callback_t callback,
+                                   void *userdata) {
   return _hw_dma_fifo_init((volatile void *)(uintptr_t)fifo_addr, false, dreq,
-                           data_size, buf, samples, partitions, callback, userdata);
+                           data_size, buf, samples, partitions, callback,
+                           userdata);
 }
 
 hw_dma_fifo_t *hw_dma_fifo_init_out(volatile void *fifo_addr, uint dreq,
                                     hw_dma_fifo_size_t data_size, void *buf,
                                     size_t samples, size_t partitions,
-                                    hw_dma_fifo_callback_t callback, void *userdata) {
+                                    hw_dma_fifo_callback_t callback,
+                                    void *userdata) {
   return _hw_dma_fifo_init(fifo_addr, true, dreq, data_size, buf, samples,
                            partitions, callback, userdata);
 }
@@ -318,6 +298,16 @@ void hw_dma_fifo_deinit(hw_dma_fifo_t *dma) {
   }
 
   dma_channel_set_irq0_enabled(dma->data_chan, false);
+
+  // On the other core, the handler may be running: once it's seen this
+  // channel's interrupt disabled, it's left alone, so it's waited for
+  // (briefly, as callbacks are quick) before the caller frees the buffer
+  if (get_core_num() != _hw_dma_fifo_irq_core) {
+    __dmb();
+    while (_hw_dma_fifo_in_irq) {
+      tight_loop_contents();
+    }
+  }
 
   // Aborting data_chan alone isn't enough to stop it for good: as long as
   // its chain_to link to ctrl_chan is intact, a completion that lands

@@ -72,8 +72,8 @@ static uint32_t _hw_i2s_divider(uint32_t rate) {
 // LIFECYCLE
 
 hw_i2s_t *hw_i2s_init_out(hw_gpio_t *data, hw_gpio_t *bclk, hw_gpio_t *lrclk,
-                          const hw_i2s_config_t *config, hw_i2s_callback_t callback,
-                          void *userdata) {
+                          const hw_i2s_config_t *config,
+                          hw_i2s_callback_t callback, void *userdata) {
   if (data == NULL || bclk == NULL || lrclk == NULL || config == NULL ||
       callback == NULL || config->rate == 0) {
     return NULL;
@@ -81,7 +81,7 @@ hw_i2s_t *hw_i2s_init_out(hw_gpio_t *data, hw_gpio_t *bclk, hw_gpio_t *lrclk,
   size_t frames = config->frames != 0 ? config->frames : HW_I2S_DEFAULT_FRAMES;
   size_t partitions =
       config->partitions != 0 ? config->partitions : HW_I2S_DEFAULT_PARTITIONS;
-  if (partitions < 2) {
+  if (partitions < 2 || frames > SIZE_MAX / sizeof(uint32_t) / partitions) {
     return NULL;
   }
 
@@ -130,15 +130,15 @@ hw_i2s_t *hw_i2s_init_out(hw_gpio_t *data, hw_gpio_t *bclk, hw_gpio_t *lrclk,
   // there, they're left as they were
   uint8_t low = data_pin < base ? data_pin : base;
   uint8_t high = data_pin > base + 1 ? data_pin : base + 1;
-  if (!pio_claim_free_sm_and_add_program_for_gpio_range(program, &i2s->pio, &i2s->sm,
-                                                        &i2s->offset, low,
-                                                        (uint)(high - low + 1), true)) {
+  if (!pio_claim_free_sm_and_add_program_for_gpio_range(
+          program, &i2s->pio, &i2s->sm, &i2s->offset, low,
+          (uint)(high - low + 1), true)) {
     _hw_i2s_free(i2s);
     return NULL;
   }
-  i2s->dma = hw_dma_fifo_init_out(&i2s->pio->txf[i2s->sm],
-                                  pio_get_dreq(i2s->pio, i2s->sm, true), hw_dma_fifo_uint32,
-                                  i2s->ring, frames, partitions, _hw_i2s_sent, i2s);
+  i2s->dma = hw_dma_fifo_init_out(
+      &i2s->pio->txf[i2s->sm], pio_get_dreq(i2s->pio, i2s->sm, true),
+      hw_dma_fifo_uint32, i2s->ring, frames, partitions, _hw_i2s_sent, i2s);
   if (i2s->dma == NULL) {
     pio_remove_program_and_unclaim_sm(program, i2s->pio, i2s->sm, i2s->offset);
     _hw_i2s_free(i2s);
@@ -146,11 +146,14 @@ hw_i2s_t *hw_i2s_init_out(hw_gpio_t *data, hw_gpio_t *bclk, hw_gpio_t *lrclk,
   }
 
   // The state machine, at the rate's divider, its pins low
-  pio_sm_config sm_config = program == &i2s_out_program
-                                ? i2s_out_program_get_default_config(i2s->offset)
-                                : i2s_out_swapped_program_get_default_config(i2s->offset);
-  sm_config_set_clkdiv_int_frac8(&sm_config, divider >> 8, (uint8_t)(divider & 0xFFu));
-  i2s_out_program_init(i2s->pio, i2s->sm, i2s->offset, sm_config, entry_point, data_pin, base);
+  pio_sm_config sm_config =
+      program == &i2s_out_program
+          ? i2s_out_program_get_default_config(i2s->offset)
+          : i2s_out_swapped_program_get_default_config(i2s->offset);
+  sm_config_set_clkdiv_int_frac8(&sm_config, divider >> 8,
+                                 (uint8_t)(divider & 0xFFu));
+  i2s_out_program_init(i2s->pio, i2s->sm, i2s->offset, sm_config, entry_point,
+                       data_pin, base);
   i2s->program = program;
   i2s->data = data;
   i2s->bclk = bclk;
@@ -171,7 +174,8 @@ void hw_i2s_deinit(hw_i2s_t *i2s) {
   hw_dma_fifo_deinit(i2s->dma);
   pio_sm_set_enabled(i2s->pio, i2s->sm, false);
   pio_sm_clear_fifos(i2s->pio, i2s->sm);
-  pio_remove_program_and_unclaim_sm(i2s->program, i2s->pio, i2s->sm, i2s->offset);
+  pio_remove_program_and_unclaim_sm(i2s->program, i2s->pio, i2s->sm,
+                                    i2s->offset);
   hw_gpio_deinit(i2s->data);
   hw_gpio_deinit(i2s->bclk);
   hw_gpio_deinit(i2s->lrclk);

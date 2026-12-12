@@ -29,7 +29,8 @@ static struct {
 } _sent;
 
 // Every frame the left sample all ones, the right all zeros
-static void _fill(hw_i2s_t *i2s, uint32_t *frames, size_t count, void *userdata) {
+static void _fill(hw_i2s_t *i2s, uint32_t *frames, size_t count,
+                  void *userdata) {
   (void)i2s;
   if (userdata != &_sent) {
     _sent.wrong = true;
@@ -67,9 +68,10 @@ static void _test_output(uint8_t bclk_pin, uint8_t lrclk_pin) {
   }
   test_assert(!_sent.wrong);
   uint32_t frames = _sent.frames - HW_I2S_DEFAULT_FRAMES;
-  double measured = (double)frames * 1e6 / (double)(_sent.last_us - _sent.first_us);
-  sys_printf("bclk=GP%u lrclk=GP%u rate=%u measured=%.0f\n", bclk_pin, lrclk_pin, rate,
-             measured);
+  double measured =
+      (double)frames * 1e6 / (double)(_sent.last_us - _sent.first_us);
+  sys_printf("bclk=GP%u lrclk=GP%u rate=%u measured=%.0f\n", bclk_pin,
+             lrclk_pin, rate, measured);
   test_assert(measured > rate * 0.99 && measured < rate * 1.01);
 
   // On the wire: the word clock's rising edges, and the data while it's low
@@ -95,8 +97,8 @@ static void _test_output(uint8_t bclk_pin, uint8_t lrclk_pin) {
     }
   }
   double expected = (double)rate * WATCH_US / 1e6;
-  sys_printf("edges=%u expected=%.0f left=%u/%u right=%u/%u\n", edges, expected, low_high, low,
-             high_high, high);
+  sys_printf("edges=%u expected=%.0f left=%u/%u right=%u/%u\n", edges, expected,
+             low_high, low, high_high, high);
   test_assert(edges > expected * 0.98 && edges < expected * 1.02);
   test_assert(low_high > low * 85u / 100u);
   test_assert(high_high < high * 15u / 100u);
@@ -127,11 +129,20 @@ test_main_hw(0) {
   test_assert(data != NULL && a != NULL && b != NULL);
   test_assert(hw_i2s_init_out(data, a, b, NULL, _fill, NULL) == NULL);
   test_assert(hw_i2s_init_out(data, a, b, &config, NULL, NULL) == NULL);
-  test_assert(hw_i2s_init_out(data, a, b, &(hw_i2s_config_t){0}, _fill, NULL) == NULL);
-  test_assert(hw_i2s_init_out(data, a, b, &(hw_i2s_config_t){.rate = RATE, .partitions = 1}, _fill,
-                          NULL) == NULL);
-  test_assert(hw_i2s_init_out(a, data, b, &config, _fill, NULL) == NULL); // clocks apart
-  test_assert(hw_i2s_init_out(data, a, data, &config, _fill, NULL) == NULL); // data a clock
+  test_assert(hw_i2s_init_out(data, a, b, &(hw_i2s_config_t){0}, _fill, NULL) ==
+              NULL);
+  test_assert(hw_i2s_init_out(data, a, b,
+                              &(hw_i2s_config_t){.rate = RATE, .partitions = 1},
+                              _fill, NULL) == NULL);
+  test_assert(hw_i2s_init_out(
+                  data, a, b,
+                  &(hw_i2s_config_t){
+                      .rate = RATE, .frames = 256, .partitions = 16777217},
+                  _fill, NULL) == NULL); // too big: the ring's size overflows
+  test_assert(hw_i2s_init_out(a, data, b, &config, _fill, NULL) ==
+              NULL); // clocks apart
+  test_assert(hw_i2s_init_out(data, a, data, &config, _fill, NULL) ==
+              NULL); // data a clock
 #if defined(SYSTEM_NAME_PICO)
   hw_gpio_deinit(data);
   hw_gpio_deinit(a);
@@ -142,6 +153,25 @@ test_main_hw(0) {
   timer_hw->dbgpause = 0;
   _test_output(PIN_A, PIN_B); // the word clock above the bit clock
   _test_output(PIN_B, PIN_A); // and below
+
+  // The smallest ring: both partitions sent before the interrupt for the
+  // first, and the FIFO filled, before the clocks start. It keeps going
+  hw_gpio_t *d = hw_gpio_init(0, PIN_DATA, hw_gpio_none);
+  hw_gpio_t *bclk = hw_gpio_init(0, PIN_A, hw_gpio_none);
+  hw_gpio_t *lrclk = hw_gpio_init(0, PIN_B, hw_gpio_none);
+  _sent.frames = 0;
+  hw_i2s_t *i2s = hw_i2s_init_out(
+      d, bclk, lrclk,
+      &(hw_i2s_config_t){.rate = RATE, .frames = 1, .partitions = 2}, _fill,
+      &_sent);
+  test_assert(i2s != NULL);
+  sleep_ms(10);
+  uint32_t before = _sent.frames;
+  sleep_ms(50);
+  uint32_t frames = _sent.frames - before;
+  sys_printf("smallest ring: %u frames in 50 ms\n", frames);
+  test_assert(frames > RATE / 20 / 2);
+  hw_i2s_deinit(i2s);
 #else
   test_assert(hw_i2s_init_out(data, a, b, &config, _fill, NULL) == NULL);
   hw_gpio_deinit(data);
