@@ -836,6 +836,13 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(snd_001 PRIVATE hardware_gpio_headers pico_time_headers)
 endif()
 
+# snd_mixer_init(), snd_voice_init_sine(): voices mixed, by calling the
+# output's callback - see snd_002/main.c
+picofuse_test(snd_002
+	snd_002/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

@@ -10,3 +10,4 @@
  */
 #pragma once
 #include "snd/output.h"
+#include "snd/mixer.h"
