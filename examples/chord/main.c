@@ -3,7 +3,9 @@
 #include <picofuse/sys.h>
 
 // Builds a C major chord a note at a time, through a mixer: C, then E, then
-// G, half a second apart, then a rest, until it's stopped. On a Pico through
+// G, half a second apart, then a rest, until it's stopped. Each note's
+// plucked: quick to sound, then dying away to a third, and fading out once
+// it's stopped. On a Pico through
 // a Pico Audio Pack (data on GP9, BCLK on GP10, LRCLK on GP11), elsewhere
 // through the default playback device.
 
@@ -28,6 +30,10 @@ int main(int argc, char *argv[]) {
   for (size_t i = 0; i < NOTES; i++) {
     // Their gains add up to less than 1, so it's never clipped
     voices[i] = snd_voice_init_sine(mixer, _notes[i], 0.3f);
+    snd_voice_set_envelope(voices[i], &(snd_envelope_t){.attack_ms = 5,
+                                                        .decay_ms = 300,
+                                                        .sustain = 0.3f,
+                                                        .release_ms = 400});
   }
 #if defined(SYSTEM_NAME_PICO)
   hw_gpio_t *data = hw_gpio_init(0, 9, hw_gpio_none);
