@@ -6,7 +6,9 @@
 // frequency or gain, or with too many voices. Mixed by calling the output's
 // callback here: silence with nothing playing; a sine at its frequency and
 // gain, in both channels for stereo; two voices added, and clipped when too
-// loud; more frames than a block at once; silence again once stopped.
+// loud; more frames than a block at once. Voices fade in when they're
+// started, and out when they're stopped or deinitialized, without a jump: a
+// deinitialized voice's slot is free once it has.
 
 #define RATE 48000
 #define FRAMES 64
@@ -37,6 +39,19 @@ static _measure_t _measure(uint8_t channels, uint8_t channel) {
 
 static void _fill(snd_mixer_t *mixer) {
   snd_mixer_fill(NULL, _samples, BLOCK, mixer);
+}
+
+// No jump between samples bigger than a 1 kHz sine at half of full scale's
+// steepest, 16384 x 2pi / 48 = 2145, and the fade's
+static bool _smooth(int16_t previous) {
+  for (size_t i = 0; i < BLOCK; i++) {
+    int32_t step = (int32_t)_samples[i] - (i > 0 ? _samples[i - 1] : previous);
+    if (step > 2300 || step < -2300) {
+      sys_printf("jump of %d at %u\n", (int)step, (unsigned)i);
+      return false;
+    }
+  }
+  return true;
 }
 
 static bool _silent(uint8_t channels) {
@@ -84,6 +99,9 @@ test_main_sys(0) {
   // block, so it's mixed a block at a time
   snd_voice_start(a);
   test_assert(snd_voice_playing(a));
+  _fill(mixer); // fading in
+  test_assert(_smooth(0));
+  test_assert(_samples[1] < 100);
   _fill(mixer);
   _measure_t m = _measure(1, 0);
   sys_printf("sine: min=%d max=%d rises=%u power=%.0f\n", (int)m.min,
@@ -99,16 +117,36 @@ test_main_sys(0) {
   test_assert(b != NULL);
   snd_voice_start(b);
   _fill(mixer);
+  _fill(mixer);
   m = _measure(1, 0);
   expected = 16384.0 * 16384.0 / 2.0 + 8192.0 * 8192.0 / 2.0;
   test_assert(m.power > expected * 0.98 && m.power < expected * 1.02);
 
-  // Stopped: silence
-  snd_voice_stop(a);
+  // Stopped: faded out, then silence. Until it has, it's playing
   snd_voice_stop(b);
+  _fill(mixer);
+  snd_voice_stop(a);
+  test_assert(snd_voice_playing(a));
+  int16_t last = _samples[BLOCK - 1];
+  _fill(mixer);
+  test_assert(_smooth(last));
+  test_assert(_samples[BLOCK - 1] == 0);
   test_assert(!snd_voice_playing(a));
   _fill(mixer);
   test_assert(_silent(1));
+
+  // Started again while it's fading out: no jump
+  snd_voice_start(a);
+  _fill(mixer);
+  _fill(mixer);
+  snd_voice_stop(a);
+  snd_mixer_fill(NULL, _samples, 50, mixer);
+  last = _samples[49];
+  snd_voice_start(a);
+  _fill(mixer);
+  test_assert(_smooth(last));
+  snd_voice_stop(a);
+  _fill(mixer);
 
   // As many voices as there are, and no more; once one's gone, another
   snd_voice_deinit(b);
@@ -126,13 +164,25 @@ test_main_sys(0) {
     snd_voice_start(voices[i]);
   }
   _fill(mixer);
+  _fill(mixer);
   m = _measure(1, 0);
   test_assert(m.max == INT16_MAX && m.min == INT16_MIN);
   for (size_t i = 1; i < BLOCK; i++) {
     int32_t step = (int32_t)_samples[i] - _samples[i - 1];
     test_assert(step < 20000 && step > -20000); // no jump from wrapping
   }
+  for (size_t i = 2; i < SND_MIXER_VOICES; i++) {
+    snd_voice_stop(voices[i]);
+  }
+  _fill(mixer);
+
+  // Deinitialized while playing: faded out, and only then is its slot free
+  last = _samples[BLOCK - 1];
   snd_voice_deinit(voices[1]);
+  test_assert(snd_voice_init_sine(mixer, 500.0f, 0.2f) == NULL);
+  _fill(mixer);
+  test_assert(_smooth(last));
+  test_assert(_samples[BLOCK - 1] == 0);
   voices[1] = snd_voice_init_sine(mixer, 500.0f, 0.2f);
   test_assert(voices[1] != NULL);
   snd_mixer_deinit(mixer);
@@ -143,6 +193,7 @@ test_main_sys(0) {
   test_assert(mixer != NULL);
   a = snd_voice_init_sine(mixer, 1000.0f, 0.5f);
   snd_voice_start(a);
+  _fill(mixer);
   _fill(mixer);
   for (size_t i = 0; i < BLOCK; i++) {
     test_assert(_samples[i * 2] == _samples[i * 2 + 1]);

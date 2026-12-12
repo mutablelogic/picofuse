@@ -11,7 +11,8 @@
  * up to at most 1.
  *
  * A voice's frequency and gain are set when it's initialized. Starting and
- * stopping it take effect from the mixer's next block.
+ * stopping it take effect from the mixer's next block, fading in and out over
+ * SND_MIXER_FADE_MS, so that it doesn't click.
  *
  * @code
  * snd_config_t config = {.rate = 44100, .channels = 1};
@@ -53,6 +54,16 @@
  */
 #ifndef SND_MIXER_VOICES
 #define SND_MIXER_VOICES 8u
+#endif
+
+/**
+ * @def SND_MIXER_FADE_MS
+ * @ingroup SoundMixer
+ * @brief How long a voice takes to fade in when it's started, and out when
+ * it's stopped, in milliseconds.
+ */
+#ifndef SND_MIXER_FADE_MS
+#define SND_MIXER_FADE_MS 5u
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -120,7 +131,10 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
 /**
  * @brief Remove a voice from its mixer.
  * @ingroup SoundMixer
- * @param voice The voice, or NULL.
+ * @param voice The voice, or NULL. Not to be used again.
+ *
+ * If it's playing, or still fading out, it fades out first: its slot's free
+ * for another voice once it has, which needs the mixer to be filling.
  */
 void snd_voice_deinit(snd_voice_t *voice);
 
@@ -132,7 +146,7 @@ void snd_voice_deinit(snd_voice_t *voice);
 void snd_voice_start(snd_voice_t *voice);
 
 /**
- * @brief Stop playing a voice, from the mixer's next block.
+ * @brief Stop playing a voice, from the mixer's next block, fading out.
  * @ingroup SoundMixer
  * @param voice The voice, or NULL.
  */
@@ -142,6 +156,7 @@ void snd_voice_stop(snd_voice_t *voice);
  * @brief Whether a voice is playing.
  * @ingroup SoundMixer
  * @param voice The voice.
- * @return Whether it's been started and not stopped; false if it's NULL.
+ * @return Whether it's been started, and if it's been stopped since, whether
+ * it's still fading out; false if it's NULL.
  */
 bool snd_voice_playing(const snd_voice_t *voice);

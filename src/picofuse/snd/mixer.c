@@ -8,9 +8,12 @@
 // initialized. Mixers and their voices come from a static pool; each mixer's
 // block from the heap, as its size is the caller's.
 //
-// A voice's state is all that's shared with the mixer while it plays: the
-// mixer only reads a voice's other fields while it's playing, and they're
-// only written while it's not.
+// A voice fades in when it's started and out when it's stopped, so that it
+// doesn't click: its level, which only the mixer changes, ramps between 0 and
+// 1 over SND_MIXER_FADE_MS. A voice that's deinitialized while it's audible
+// fades out too, and the mixer frees it once it's silent, so its slot isn't
+// reused while it's being mixed. Its state and level are all that's shared
+// with the mixer: its other fields are only written while it's silent.
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -20,13 +23,15 @@ typedef enum {
   _snd_voice_claimed, // being initialized
   _snd_voice_stopped,
   _snd_voice_playing,
+  _snd_voice_releasing, // deinitialized, fading out to be freed
 } _snd_voice_state_t;
 
 struct snd_voice_t {
   sys_atomic_t state;
-  uint32_t phase; // a turn is 2^32
-  uint32_t step;  // phase a frame
-  int32_t gain;   // 1 is 32768
+  uint32_t phase;     // a turn is 2^32
+  uint32_t step;      // phase a frame
+  int32_t gain;       // 1 is 32768
+  sys_atomic_t level; // the fade, 0 to 32768
 };
 
 struct snd_mixer_t {
@@ -35,6 +40,7 @@ struct snd_mixer_t {
   size_t frames;
   uint32_t rate;
   uint8_t channels;
+  int32_t fade_step; // level a frame
   snd_voice_t voices[SND_MIXER_VOICES];
 };
 
@@ -80,23 +86,31 @@ static const int16_t _snd_sine[257] = {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// Adds a sine to the block: the table's top 8 bits of phase, interpolated by
-// the next 16
+// Adds a sine to the block, its level ramping towards target: the table's top
+// 8 bits of phase, interpolated by the next 16
 static void _snd_voice_sine(snd_voice_t *voice, int32_t *block, size_t frames,
-                            uint8_t channels) {
+                            uint8_t channels, int32_t target,
+                            int32_t fade_step) {
   uint32_t phase = voice->phase;
+  int32_t level = (int32_t)sys_atomic_get(&voice->level);
   for (size_t i = 0; i < frames; i++) {
+    if (level < target) {
+      level = level + fade_step < target ? level + fade_step : target;
+    } else if (level > target) {
+      level = level - fade_step > target ? level - fade_step : target;
+    }
     uint32_t index = phase >> 24;
     int32_t frac = (int32_t)((phase >> 8) & 0xFFFFu);
     int32_t a = _snd_sine[index];
     int32_t s = a + (((_snd_sine[index + 1] - a) * frac) >> 16);
-    int32_t v = (s * voice->gain) >> 15;
+    int32_t v = (((s * voice->gain) >> 15) * level) >> 15;
     for (uint8_t c = 0; c < channels; c++) {
       block[i * channels + c] += v;
     }
     phase += voice->step;
   }
   voice->phase = phase;
+  sys_atomic_set(&voice->level, (uint32_t)level);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -128,6 +142,11 @@ snd_mixer_t *snd_mixer_init(const snd_config_t *config) {
   mixer->frames = frames;
   mixer->rate = config->rate;
   mixer->channels = channels;
+  uint32_t fade = config->rate * SND_MIXER_FADE_MS / 1000u;
+  mixer->fade_step = fade > 0 && fade < 32768u ? (int32_t)(32768u / fade) : 1;
+  if (fade == 0) {
+    mixer->fade_step = 32768;
+  }
   for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
     sys_atomic_set(&mixer->voices[i].state, _snd_voice_free);
   }
@@ -158,8 +177,18 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
     memset(mixer->block, 0, n * channels * sizeof(int32_t));
     for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
       snd_voice_t *voice = &mixer->voices[i];
-      if (sys_atomic_get(&voice->state) == _snd_voice_playing) {
-        _snd_voice_sine(voice, mixer->block, n, channels);
+      uint32_t state = sys_atomic_get(&voice->state);
+      bool playing = state == _snd_voice_playing;
+      if (state < _snd_voice_stopped ||
+          (!playing && sys_atomic_get(&voice->level) == 0)) {
+        continue;
+      }
+      _snd_voice_sine(voice, mixer->block, n, channels, playing ? 32768 : 0,
+                      mixer->fade_step);
+
+      // Faded out, once deinitialized: free
+      if (state == _snd_voice_releasing && sys_atomic_get(&voice->level) == 0) {
+        sys_atomic_set(&voice->state, _snd_voice_free);
       }
     }
     for (size_t i = 0; i < n * channels; i++) {
@@ -194,6 +223,7 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
     voice->step =
         (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate);
     voice->gain = (int32_t)(gain * 32768.0f);
+    sys_atomic_set(&voice->level, 0);
     sys_atomic_set(&voice->state, _snd_voice_stopped);
     return voice;
   }
@@ -201,8 +231,21 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
 }
 
 void snd_voice_deinit(snd_voice_t *voice) {
-  if (voice != NULL) {
-    sys_atomic_set(&voice->state, _snd_voice_free);
+  if (voice == NULL) {
+    return;
+  }
+
+  // Silent: free now. Otherwise the mixer frees it once it's faded out
+  uint32_t expected = _snd_voice_stopped;
+  if (sys_atomic_get(&voice->level) == 0 &&
+      sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free)) {
+    return;
+  }
+  expected = _snd_voice_playing;
+  if (!sys_atomic_compare_swap(&voice->state, &expected,
+                               _snd_voice_releasing)) {
+    expected = _snd_voice_stopped;
+    sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_releasing);
   }
 }
 
@@ -221,5 +264,10 @@ void snd_voice_stop(snd_voice_t *voice) {
 }
 
 bool snd_voice_playing(const snd_voice_t *voice) {
-  return voice != NULL && sys_atomic_get(&voice->state) == _snd_voice_playing;
+  if (voice == NULL) {
+    return false;
+  }
+  uint32_t state = sys_atomic_get(&voice->state);
+  return state == _snd_voice_playing ||
+         (state == _snd_voice_stopped && sys_atomic_get(&voice->level) > 0);
 }
