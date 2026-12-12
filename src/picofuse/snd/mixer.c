@@ -208,18 +208,19 @@ static uint32_t _snd_envelope_next(snd_voice_t *voice, uint32_t env,
 // next 16
 static void _snd_voice_sine(snd_voice_t *voice, int32_t *block, size_t frames,
                             uint8_t channels, bool playing, int32_t fade_step) {
-  // Started, or stopped, from the start of the block. Silent, its levels are
-  // already where they're going
+  // Silent, its levels are already where they're going
+  if (voice->stage == _snd_envelope_idle) {
+    voice->current[0] = voice->target[0];
+    voice->current[1] = voice->target[1];
+  }
+
+  // Started, or stopped, from the start of the block
   if (playing && (voice->stage == _snd_envelope_idle ||
                   voice->stage == _snd_envelope_release)) {
     voice->stage = _snd_envelope_attack;
   } else if (!playing && voice->stage != _snd_envelope_idle &&
              voice->stage != _snd_envelope_release) {
     voice->stage = _snd_envelope_release;
-  }
-  if (voice->stage == _snd_envelope_idle) {
-    voice->current[0] = voice->target[0];
-    voice->current[1] = voice->target[1];
   }
 
   uint32_t phase = voice->phase;
