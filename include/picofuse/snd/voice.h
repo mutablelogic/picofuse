@@ -4,12 +4,12 @@
  * @defgroup SoundVoice Voices
  * @ingroup Sound
  *
- * A voice makes a sound in a mixer, such as a sine wave, and plays once it's
- * started, until it's stopped. Starting and stopping it take effect from the
- * mixer's next block, shaped by its envelope (see snd_voice_set_envelope()):
- * without one, it fades in and out over SND_MIXER_FADE_MS, so that it doesn't
- * click. A voice is changed from one thread at a time, though the
- * mixer can be mixing it.
+ * A voice makes a sound in a mixer, a sine wave or a sample, and plays once
+ * it's started, until it's stopped. Starting and stopping it take effect from
+ * the mixer's next block, shaped by its envelope (see
+ * snd_voice_set_envelope()): without one, it fades in and out over
+ * SND_MIXER_FADE_MS, so that it doesn't click. A voice is changed from one
+ * thread at a time, though the mixer can be mixing it.
  */
 #pragma once
 #include "mixer.h"
@@ -33,6 +33,25 @@
 // TYPES
 
 /**
+ * @brief A sample: 16-bit mono audio in memory, the caller's.
+ * @ingroup SoundVoice
+ * @headerfile voice.h picofuse/snd.h
+ *
+ * Its samples aren't copied, so they stay put, unchanged, while a voice plays
+ * them. With a root frequency, a voice playing it can be set to another
+ * frequency, which plays it faster or slower: an octave up is twice as fast,
+ * and lasts half as long.
+ */
+typedef struct {
+  const int16_t *samples; ///< Its samples, a frame each
+  size_t length;          ///< How many
+  uint32_t rate;          ///< Frames a second, as it was recorded
+  float root; ///< The frequency it plays as recorded, in Hz, or 0 for none
+  bool loop;  ///< Whether it plays from loop_start again at its end
+  size_t loop_start; ///< Where it loops back to, before its length
+} snd_sample_t;
+
+/**
  * @brief A voice in a mixer.
  * @ingroup SoundVoice
  * @headerfile voice.h picofuse/snd.h
@@ -53,6 +72,23 @@ typedef struct snd_voice_t snd_voice_t;
  */
 snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
                                  float gain);
+
+/**
+ * @brief Add a sample to a mixer, stopped.
+ * @ingroup SoundVoice
+ * @param mixer The mixer.
+ * @param sample The sample, copied, though its samples aren't.
+ * @param gain Its gain, from 0 to 1.
+ * @return The voice, at its root frequency, or as recorded without one; or
+ * NULL if an argument's wrong, it would play more than 65535 times faster
+ * than recorded, or the mixer has SND_MIXER_VOICES already.
+ *
+ * Started, it plays from its start, converted to the mixer's rate. Once it's
+ * played through, it stops, unless it loops: then it plays on from loop_start
+ * until it's stopped.
+ */
+snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
+                                   const snd_sample_t *sample, float gain);
 
 /**
  * @brief Remove a voice from its mixer.
