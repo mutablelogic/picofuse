@@ -255,6 +255,7 @@ add_subdirectory(examples/stdin)
 add_subdirectory(examples/pitft)
 add_subdirectory(examples/tone)
 add_subdirectory(examples/chord)
+add_subdirectory(examples/sampler)
 add_subdirectory(examples/siren)
 if(NOT DEFINED PICO_BOARD)
     # A --server command-line argument doesn't fit Pico (no argv, no

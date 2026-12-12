@@ -857,6 +857,13 @@ picofuse_test(snd_004
 	LIBRARIES picofuse-snd
 )
 
+# snd_voice_init_sample(): a sample in memory, played once or looped, at its
+# rate or another frequency - see snd_005/main.c
+picofuse_test(snd_005
+	snd_005/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

@@ -62,9 +62,11 @@ typedef struct {
  * @brief Change a voice's frequency, from the mixer's next block.
  * @ingroup SoundControl
  * @param voice The voice.
- * @param frequency Its frequency in Hz, above 0 and below half the rate.
+ * @param frequency Its frequency in Hz: for a sine, above 0 and below half the
+ * rate; for a sample, the frequency it plays as if its root frequency were
+ * this, so at most 65535 times faster than recorded.
  * @return Whether it's changed: false if the voice is NULL or deinitialized,
- * or the frequency's out of range.
+ * the frequency's out of range, or it's a sample without a root frequency.
  */
 bool snd_voice_set_frequency(snd_voice_t *voice, float frequency);
 
