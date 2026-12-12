@@ -11,3 +11,5 @@
 #pragma once
 #include "snd/output.h"
 #include "snd/mixer.h"
+#include "snd/voice.h"
+#include "snd/control.h"
