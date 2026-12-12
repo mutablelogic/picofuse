@@ -850,6 +850,13 @@ picofuse_test(snd_003
 	LIBRARIES picofuse-snd
 )
 
+# snd_voice_set_envelope(): a voice's attack, decay, sustain and release -
+# see snd_004/main.c
+picofuse_test(snd_004
+	snd_004/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

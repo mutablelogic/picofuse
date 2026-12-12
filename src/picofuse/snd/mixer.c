@@ -8,12 +8,15 @@
 // initialized. Mixers and their voices come from a static pool; each mixer's
 // block from the heap, as its size is the caller's.
 //
-// A voice fades in when it's started and out when it's stopped, so that it
-// doesn't click: each channel's level, which only the mixer changes, ramps
-// towards its target (its gain and pan while it plays, otherwise 0) at full
-// scale over SND_MIXER_FADE_MS. A change of gain or pan ramps the same way.
+// A voice's envelope shapes it: started, it rises over its attack to full,
+// then falls over its decay to its sustain level, which it holds until it's
+// stopped, then falls to silence over its release. Its envelope runs in
+// 2^30ths, so that long stages still change smoothly. Without one set, it
+// fades in and out over SND_MIXER_FADE_MS, so that it doesn't click. Each
+// channel's level, its gain and pan, ramps to a change at full scale over
+// SND_MIXER_FADE_MS too.
 //
-// Its frequency, gain and pan are changed while it plays through its pending
+// Its frequency, gain, pan and envelope are changed through its pending
 // values, which the mixer takes at the start of each block: a sequence count,
 // odd while they're being written, makes sure it takes them whole.
 //
@@ -34,6 +37,26 @@ typedef enum {
   _snd_voice_releasing, // deinitialized, fading out to be freed
 } _snd_voice_state_t;
 
+typedef enum {
+  _snd_envelope_idle = 0, // silent
+  _snd_envelope_attack,
+  _snd_envelope_decay,
+  _snd_envelope_sustain,
+  _snd_envelope_release,
+} _snd_envelope_stage_t;
+
+// Full scale for an envelope
+#define _SND_ENVELOPE_FULL (1u << 30)
+
+// An envelope, as the mixer runs it: each stage's change a frame, and the
+// sustain level, in 2^30ths
+typedef struct {
+  uint32_t attack;
+  uint32_t decay;
+  uint32_t sustain;
+  uint32_t release;
+} _snd_envelope_steps_t;
+
 struct snd_voice_t {
   sys_atomic_t state;
   snd_mixer_t *mixer;
@@ -41,19 +64,24 @@ struct snd_voice_t {
   // The mixer's: 1 is 32768
   uint32_t phase;     // a turn is 2^32
   uint32_t step;      // phase a frame
-  int32_t target[2];  // each channel's level while it plays
+  int32_t target[2];  // each channel's level: its gain and pan
   int32_t current[2]; // and now
-  sys_atomic_t level; // the louder of current, for when it's silent
+  _snd_envelope_steps_t envelope;
+  uint32_t env; // the envelope now, 0 to _SND_ENVELOPE_FULL
+  uint8_t stage;
+  sys_atomic_t level; // above 0 unless the envelope's idle
 
   // Pending, for the mixer to take
   sys_atomic_t seq; // odd while they're being written
   sys_atomic_t pending_step;
   sys_atomic_t pending_target[2];
+  sys_atomic_t pending_envelope[4]; // attack, decay, sustain, release
 
   // The caller's, from which the pending values are worked out
   float frequency;
   float gain;
   float pan;
+  snd_envelope_t shape;
 };
 
 struct snd_mixer_t {
@@ -62,7 +90,7 @@ struct snd_mixer_t {
   size_t frames;
   uint32_t rate;
   uint8_t channels;
-  int32_t fade_step;    // level a frame
+  int32_t fade_step;    // a channel's level a frame, ramping to a change
   sys_atomic_t filling; // snd_mixer_fill() is running
   snd_voice_t voices[SND_MIXER_VOICES];
 };
@@ -118,44 +146,116 @@ static void _snd_voice_take(snd_voice_t *voice) {
   uint32_t step = sys_atomic_get(&voice->pending_step);
   uint32_t left = sys_atomic_get(&voice->pending_target[0]);
   uint32_t right = sys_atomic_get(&voice->pending_target[1]);
+  _snd_envelope_steps_t envelope = {
+      sys_atomic_get(&voice->pending_envelope[0]),
+      sys_atomic_get(&voice->pending_envelope[1]),
+      sys_atomic_get(&voice->pending_envelope[2]),
+      sys_atomic_get(&voice->pending_envelope[3]),
+  };
   if (sys_atomic_get(&voice->seq) != seq) {
     return;
   }
   voice->step = step;
   voice->target[0] = (int32_t)left;
   voice->target[1] = (int32_t)right;
+  voice->envelope = envelope;
 }
 
-// Adds a sine to the block, each channel's level ramping towards its target,
-// or 0: the table's top 8 bits of phase, interpolated by the next 16
+// The envelope's next frame
+static uint32_t _snd_envelope_next(snd_voice_t *voice, uint32_t env,
+                                   uint32_t smooth) {
+  const _snd_envelope_steps_t *e = &voice->envelope;
+  switch (voice->stage) {
+  case _snd_envelope_attack:
+    env += e->attack;
+    if (env >= _SND_ENVELOPE_FULL) {
+      env = _SND_ENVELOPE_FULL;
+      voice->stage = _snd_envelope_decay;
+    }
+    break;
+  case _snd_envelope_decay:
+    // A sustain raised above it is ramped to, in the sustain
+    if (env > e->sustain && env - e->sustain > e->decay) {
+      env -= e->decay;
+    } else {
+      if (env > e->sustain) {
+        env = e->sustain;
+      }
+      voice->stage = _snd_envelope_sustain;
+    }
+    break;
+  case _snd_envelope_sustain:
+    // A changed sustain level's ramped to
+    if (env > e->sustain) {
+      env = env - e->sustain > smooth ? env - smooth : e->sustain;
+    } else if (env < e->sustain) {
+      env = e->sustain - env > smooth ? env + smooth : e->sustain;
+    }
+    break;
+  case _snd_envelope_release:
+    if (env > e->release) {
+      env -= e->release;
+    } else {
+      env = 0;
+      voice->stage = _snd_envelope_idle;
+    }
+    break;
+  default:
+    break;
+  }
+  return env;
+}
+
+// Adds a sine to the block, shaped by its envelope, each channel's level
+// ramping to its target: the table's top 8 bits of phase, interpolated by the
+// next 16
 static void _snd_voice_sine(snd_voice_t *voice, int32_t *block, size_t frames,
                             uint8_t channels, bool playing, int32_t fade_step) {
+  // Silent, its levels are already where they're going
+  if (voice->stage == _snd_envelope_idle) {
+    voice->current[0] = voice->target[0];
+    voice->current[1] = voice->target[1];
+  }
+
+  // Started, or stopped, from the start of the block
+  if (playing && (voice->stage == _snd_envelope_idle ||
+                  voice->stage == _snd_envelope_release)) {
+    voice->stage = _snd_envelope_attack;
+  } else if (!playing && voice->stage != _snd_envelope_idle &&
+             voice->stage != _snd_envelope_release) {
+    voice->stage = _snd_envelope_release;
+  }
+
   uint32_t phase = voice->phase;
+  uint32_t env = voice->env;
+  uint32_t smooth = (uint32_t)fade_step << 15;
   int32_t level[2] = {voice->current[0], voice->current[1]};
-  int32_t target[2] = {playing ? voice->target[0] : 0,
-                       playing ? voice->target[1] : 0};
   for (size_t i = 0; i < frames; i++) {
     uint32_t index = phase >> 24;
     int32_t frac = (int32_t)((phase >> 8) & 0xFFFFu);
     int32_t a = _snd_sine[index];
     int32_t s = a + (((_snd_sine[index + 1] - a) * frac) >> 16);
+    env = _snd_envelope_next(voice, env, smooth);
+    s = (s * (int32_t)(env >> 15)) >> 15;
     for (uint8_t c = 0; c < channels; c++) {
-      if (level[c] < target[c]) {
+      int32_t target = voice->target[c];
+      if (level[c] < target) {
         level[c] =
-            level[c] + fade_step < target[c] ? level[c] + fade_step : target[c];
-      } else if (level[c] > target[c]) {
+            level[c] + fade_step < target ? level[c] + fade_step : target;
+      } else if (level[c] > target) {
         level[c] =
-            level[c] - fade_step > target[c] ? level[c] - fade_step : target[c];
+            level[c] - fade_step > target ? level[c] - fade_step : target;
       }
       block[i * channels + c] += (s * level[c]) >> 15;
     }
     phase += voice->step;
   }
   voice->phase = phase;
+  voice->env = env;
   voice->current[0] = level[0];
   voice->current[1] = level[1];
-  int32_t loudest = level[0] > level[1] ? level[0] : level[1];
-  sys_atomic_set(&voice->level, (uint32_t)loudest);
+  sys_atomic_set(&voice->level,
+                 voice->stage == _snd_envelope_idle ? 0 : (env >> 15) | 1u);
 }
 
 // Whether a voice's values are in range
@@ -167,12 +267,41 @@ static bool _snd_voice_valid(const snd_mixer_t *mixer, float frequency,
            !(pan <= 1.0f));
 }
 
-// Sets the voice's pending values, from its frequency, gain and pan. Each
-// channel's turned down by the pan away from it, and stays at the gain
-// towards it; mono ignores it. One caller at a time: the sequence count's odd
-// while they're written
+// Whether an envelope's in range
+static bool _snd_envelope_valid(const snd_envelope_t *shape) {
+  return shape->attack_ms <= SND_ENVELOPE_MAX_MS &&
+         shape->decay_ms <= SND_ENVELOPE_MAX_MS &&
+         shape->release_ms <= SND_ENVELOPE_MAX_MS && shape->sustain >= 0.0f &&
+         shape->sustain <= 1.0f;
+}
+
+// The change a frame which covers range in ms, or less: all at once for 0
+static uint32_t _snd_envelope_step(uint32_t rate, uint32_t ms, uint32_t range) {
+  uint64_t frames = (uint64_t)rate * ms / 1000u;
+  if (frames == 0) {
+    return _SND_ENVELOPE_FULL;
+  }
+  // Rounded up, so that it's over in time
+  uint64_t step = (range + frames - 1u) / frames;
+  return step > 0 ? (uint32_t)step : 1u;
+}
+
+// The default envelope: a fade in and out
+static const snd_envelope_t _snd_envelope_default = {
+    .attack_ms = SND_MIXER_FADE_MS,
+    .decay_ms = 0,
+    .sustain = 1.0f,
+    .release_ms = SND_MIXER_FADE_MS,
+};
+
+// Sets the voice's pending values, from its frequency, gain, pan and envelope.
+// Each channel's turned down by the pan away from it, and stays at the gain
+// towards it; mono ignores it. The decay covers full scale down to the sustain
+// level, and the release the sustain level (or full scale, without one) down
+// to silence. One caller at a time: the sequence count's odd while they're
+// written
 static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
-                           float pan) {
+                           float pan, const snd_envelope_t *shape) {
   const snd_mixer_t *mixer = voice->mixer;
   uint32_t seq = sys_atomic_get(&voice->seq);
   sys_atomic_set(&voice->seq, seq + 1u);
@@ -181,6 +310,7 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
   voice->frequency = frequency;
   voice->gain = gain;
   voice->pan = pan;
+  voice->shape = *shape;
   float left = gain, right = gain;
   if (mixer->channels == 2) {
     left *= pan > 0.0f ? 1.0f - pan : 1.0f;
@@ -191,6 +321,20 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
       (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate));
   sys_atomic_set(&voice->pending_target[0], (uint32_t)(left * 32768.0f));
   sys_atomic_set(&voice->pending_target[1], (uint32_t)(right * 32768.0f));
+
+  uint32_t sustain = (uint32_t)(shape->sustain * (float)_SND_ENVELOPE_FULL);
+  sustain = sustain > _SND_ENVELOPE_FULL ? _SND_ENVELOPE_FULL : sustain;
+  sys_atomic_set(
+      &voice->pending_envelope[0],
+      _snd_envelope_step(mixer->rate, shape->attack_ms, _SND_ENVELOPE_FULL));
+  sys_atomic_set(&voice->pending_envelope[1],
+                 _snd_envelope_step(mixer->rate, shape->decay_ms,
+                                    _SND_ENVELOPE_FULL - sustain));
+  sys_atomic_set(&voice->pending_envelope[2], sustain);
+  sys_atomic_set(
+      &voice->pending_envelope[3],
+      _snd_envelope_step(mixer->rate, shape->release_ms,
+                         sustain > 0 ? sustain : _SND_ENVELOPE_FULL));
   sys_atomic_set(&voice->seq, seq + 2u);
 }
 
@@ -323,8 +467,10 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
     voice->phase = 0;
     voice->current[0] = voice->current[1] = 0;
     voice->target[0] = voice->target[1] = 0;
+    voice->env = 0;
+    voice->stage = _snd_envelope_idle;
     sys_atomic_set(&voice->level, 0);
-    _snd_voice_put(voice, frequency, gain, 0.0f);
+    _snd_voice_put(voice, frequency, gain, 0.0f, &_snd_envelope_default);
     sys_atomic_set(&voice->state, _snd_voice_stopped);
     return voice;
   }
@@ -375,7 +521,7 @@ bool snd_voice_set_frequency(snd_voice_t *voice, float frequency) {
       !_snd_voice_valid(voice->mixer, frequency, voice->gain, voice->pan)) {
     return false;
   }
-  _snd_voice_put(voice, frequency, voice->gain, voice->pan);
+  _snd_voice_put(voice, frequency, voice->gain, voice->pan, &voice->shape);
   return true;
 }
 
@@ -384,7 +530,7 @@ bool snd_voice_set_gain(snd_voice_t *voice, float gain) {
       !_snd_voice_valid(voice->mixer, voice->frequency, gain, voice->pan)) {
     return false;
   }
-  _snd_voice_put(voice, voice->frequency, gain, voice->pan);
+  _snd_voice_put(voice, voice->frequency, gain, voice->pan, &voice->shape);
   return true;
 }
 
@@ -393,7 +539,20 @@ bool snd_voice_set_pan(snd_voice_t *voice, float pan) {
       !_snd_voice_valid(voice->mixer, voice->frequency, voice->gain, pan)) {
     return false;
   }
-  _snd_voice_put(voice, voice->frequency, voice->gain, pan);
+  _snd_voice_put(voice, voice->frequency, voice->gain, pan, &voice->shape);
+  return true;
+}
+
+bool snd_voice_set_envelope(snd_voice_t *voice,
+                            const snd_envelope_t *envelope) {
+  if (envelope == NULL) {
+    envelope = &_snd_envelope_default;
+  }
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_envelope_valid(envelope)) {
+    return false;
+  }
+  _snd_voice_put(voice, voice->frequency, voice->gain, voice->pan, envelope);
   return true;
 }
 
