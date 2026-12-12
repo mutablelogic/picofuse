@@ -4,8 +4,9 @@
 
 // Plays the same phrase on each wave in turn, to hear how they differ: sine,
 // square, saw and triangle. Then a held square, its duty swept from square to
-// a narrow pulse and back, and a drum pattern on noise: a hi-hat, high and
-// short, and a snare, lower and longer. On a Pico through a Pico Audio Pack
+// a narrow pulse and back, and a drum pattern: a kick, a sine falling fast in
+// pitch; a snare, gritty noise over a short triangle; and a hi-hat, short
+// high noise. On a Pico through a Pico Audio Pack
 // (data on GP9, BCLK on GP10, LRCLK on GP11), elsewhere through the default
 // playback device.
 
@@ -26,9 +27,19 @@ static const snd_wave_t _waves[] = {snd_wave_sine, snd_wave_square,
 static const snd_envelope_t _note = {
     .attack_ms = 5, .decay_ms = 150, .sustain = 0.5f, .release_ms = 100};
 
-// A drum: struck, and dying away whether or not it's held
-static const snd_envelope_t _hat = {.attack_ms = 0, .decay_ms = 50};
-static const snd_envelope_t _snare = {.attack_ms = 0, .decay_ms = 180};
+// Drums: struck, and dying away while they're held. Stopped before the next
+// hit, they're let go quickly but not at once, so they don't click
+static const snd_envelope_t _kick = {.decay_ms = 250, .release_ms = 10};
+static const snd_envelope_t _snare = {.decay_ms = 150, .release_ms = 10};
+static const snd_envelope_t _body = {.decay_ms = 60, .release_ms = 10};
+static const snd_envelope_t _hat = {.decay_ms = 30, .release_ms = 10};
+
+typedef struct {
+  snd_voice_t *kick;
+  snd_voice_t *snare; // noise
+  snd_voice_t *body;  // the snare's
+  snd_voice_t *hat;
+} _drums_t;
 
 static void _phrase_on(snd_voice_t *voice) {
   for (size_t i = 0; i < NOTES; i++) {
@@ -54,14 +65,37 @@ static void _sweep(snd_voice_t *voice) {
   sys_sleep_ms(500);
 }
 
-static void _drums(snd_voice_t *hat, snd_voice_t *snare) {
-  for (int bar = 0; bar < 2; bar++) {
+// A kick's pitch falls from 150 to 50 Hz, as the mixer's next blocks play
+static void _kick_hit(snd_voice_t *kick) {
+  snd_voice_set_frequency(kick, 150.0f);
+  snd_voice_start(kick);
+  for (int i = 1; i <= 10; i++) {
+    sys_sleep_ms(6);
+    snd_voice_set_frequency(kick, 150.0f - 10.0f * (float)i);
+  }
+}
+
+// Eighth notes: kick on 1 and 3, the "and" of 3 too; snare on 2 and 4; hi-hat
+// on every eighth. Each rings until just before the next, then stops
+static void _drums(const _drums_t *d) {
+  static const char *const _pattern = "K-S-KKS-";
+  for (int bar = 0; bar < 4; bar++) {
     for (int beat = 0; beat < 8; beat++) {
-      snd_voice_t *voice = (beat % 4 == 2) ? snare : hat;
-      snd_voice_start(voice);
-      sys_sleep_ms(20);
-      snd_voice_stop(voice);
-      sys_sleep_ms(130);
+      snd_voice_start(d->hat);
+      int waited = 0;
+      if (_pattern[beat] == 'K') {
+        _kick_hit(d->kick);
+        waited = 60;
+      } else if (_pattern[beat] == 'S') {
+        snd_voice_start(d->snare);
+        snd_voice_start(d->body);
+      }
+      sys_sleep_ms(135 - waited);
+      snd_voice_stop(d->hat);
+      snd_voice_stop(d->snare);
+      snd_voice_stop(d->body);
+      snd_voice_stop(d->kick);
+      sys_sleep_ms(15);
     }
   }
   sys_sleep_ms(500);
@@ -85,11 +119,16 @@ int main(int argc, char *argv[]) {
     snd_voice_set_envelope(voices[i], &_note);
   }
   // Noise near the rate is hiss; lower, it's grittier
-  snd_voice_t *hat = snd_voice_init_wave(mixer, snd_wave_noise, 40000.0f, 0.3f);
-  snd_voice_set_envelope(hat, &_hat);
-  snd_voice_t *snare =
-      snd_voice_init_wave(mixer, snd_wave_noise, 8000.0f, 0.4f);
-  snd_voice_set_envelope(snare, &_snare);
+  _drums_t drums = {
+      .kick = snd_voice_init_wave(mixer, snd_wave_sine, 150.0f, 0.8f),
+      .snare = snd_voice_init_wave(mixer, snd_wave_noise, 2000.0f, 0.3f),
+      .body = snd_voice_init_wave(mixer, snd_wave_triangle, 180.0f, 0.4f),
+      .hat = snd_voice_init_wave(mixer, snd_wave_noise, 40000.0f, 0.15f),
+  };
+  snd_voice_set_envelope(drums.kick, &_kick);
+  snd_voice_set_envelope(drums.snare, &_snare);
+  snd_voice_set_envelope(drums.body, &_body);
+  snd_voice_set_envelope(drums.hat, &_hat);
 
 #if defined(SYSTEM_NAME_PICO)
   hw_gpio_t *data = hw_gpio_init(0, 9, hw_gpio_none);
@@ -113,6 +152,6 @@ int main(int argc, char *argv[]) {
       _phrase_on(voices[i]);
     }
     _sweep(voices[1]);
-    _drums(hat, snare);
+    _drums(&drums);
   }
 }
