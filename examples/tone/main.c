@@ -2,20 +2,20 @@
 #include <picofuse/snd.h>
 #include <picofuse/sys.h>
 
-// Plays a 440 Hz tone for two seconds: on a Pico through a Pico Audio Pack
-// (data on GP9, BCLK on GP10, LRCLK on GP11), elsewhere through the default
-// playback device.
+// Beeps at 440 Hz, half a second on and half off, until it's stopped: on a Pico
+// through a Pico Audio Pack (data on GP9, BCLK on GP10, LRCLK on GP11),
+// elsewhere through the default playback device.
 
 #define RATE 44100
 #define FREQUENCY 440.0f
 #define VOLUME 8000.0f
-#define SECONDS 2
 
 // A sine wave without libm: a point turning round a circle, a small angle a
 // sample, which needs only that angle's sine and cosine
 static struct {
-  float x, y; // the point
-  float c, s; // the angle's cosine and sine
+  float x, y;     // the point
+  float c, s;     // the angle's cosine and sine
+  uint32_t frame; // frames so far, in the beep's second
 } _tone;
 
 static void _tone_init(float frequency, uint32_t rate) {
@@ -32,7 +32,10 @@ static void _fill(snd_output_t *output, int16_t *samples, size_t frames,
   (void)output;
   (void)userdata;
   for (size_t i = 0; i < frames; i++) {
-    samples[i] = (int16_t)(_tone.y * VOLUME);
+    if (_tone.frame < RATE / 2) {
+      samples[i] = (int16_t)(_tone.y * VOLUME);
+    }
+    _tone.frame = (_tone.frame + 1) % RATE;
     float x = _tone.x * _tone.c - _tone.y * _tone.s;
     _tone.y = _tone.x * _tone.s + _tone.y * _tone.c;
     _tone.x = x;
@@ -69,10 +72,7 @@ int main(int argc, char *argv[]) {
 
   sys_printf("Playing %.0f Hz at %u frames a second.\n", (double)FREQUENCY,
              snd_output_rate(output));
-  sys_sleep_ms(SECONDS * 1000);
-  snd_output_deinit(output);
-
-  hw_exit();
-  sys_exit();
-  return 0;
+  while (true) {
+    sys_sleep_ms(1000);
+  }
 }
