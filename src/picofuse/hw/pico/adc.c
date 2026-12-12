@@ -295,7 +295,7 @@ float hw_adc_read_temperature(hw_adc_t *adc, uint16_t num_samples) {
  * @brief Bridges hw_dma_fifo_t's generic (buf, samples, userdata) callback
  * back to the caller's hw_adc_dma_callback_t, which additionally wants the
  * hw_adc_t handle. `userdata` here is always the owning hw_adc_t*, passed
- * as such to hw_dma_fifo_init() below.
+ * as such to hw_dma_fifo_init_in() below.
  */
 static bool _hw_adc_dma_trampoline(void *buf, size_t samples, void *userdata) {
   hw_adc_t *adc = userdata;
@@ -352,8 +352,8 @@ bool hw_adc_read_dma(hw_adc_t *adc, uint16_t *buf, size_t samples,
 
   adc->dma_callback = callback;
   adc->dma_userdata = userdata;
-  adc->dma = hw_dma_fifo_init(&adc_hw->fifo, DREQ_ADC, hw_dma_fifo_uint16, buf,
-                              samples, partitions, _hw_adc_dma_trampoline, adc);
+  adc->dma = hw_dma_fifo_init_in(&adc_hw->fifo, DREQ_ADC, hw_dma_fifo_uint16, buf,
+                                 samples, partitions, _hw_adc_dma_trampoline, adc);
   if (adc->dma == NULL) {
     _hw_adc_dma_release();
     return false;
