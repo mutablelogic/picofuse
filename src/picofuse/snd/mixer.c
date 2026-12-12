@@ -9,12 +9,19 @@
 // block from the heap, as its size is the caller's.
 //
 // A voice fades in when it's started and out when it's stopped, so that it
-// doesn't click: its level, which only the mixer changes, ramps between 0 and
-// 1 over SND_MIXER_FADE_MS. A deinitialized voice is released, and freed
-// when it's silent and the mixer can't be mixing it: by the mixer, or at once
-// if the mixer isn't filling. So its slot isn't reused while it's being mixed.
-// Its state and level are all that's shared with the mixer: its other fields
-// are only written while it's silent.
+// doesn't click: each channel's level, which only the mixer changes, ramps
+// towards its target (its gain and pan while it plays, otherwise 0) at full
+// scale over SND_MIXER_FADE_MS. A change of gain or pan ramps the same way.
+//
+// Its frequency, gain and pan are changed while it plays through its pending
+// values, which the mixer takes at the start of each block: a sequence count,
+// odd while they're being written, makes sure it takes them whole.
+//
+// A deinitialized voice is released, and freed when it's silent and the mixer
+// can't be mixing it: by the mixer, or at once if the mixer isn't filling. So
+// its slot isn't reused while it's being mixed. Its state, level and pending
+// values are all that's shared between the mixer and the caller: its other
+// fields are one or the other's, or written only while it's claimed.
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
@@ -29,11 +36,24 @@ typedef enum {
 
 struct snd_voice_t {
   sys_atomic_t state;
+  snd_mixer_t *mixer;
+
+  // The mixer's: 1 is 32768
   uint32_t phase;     // a turn is 2^32
   uint32_t step;      // phase a frame
-  int32_t gain;       // 1 is 32768
-  sys_atomic_t level; // the fade, 0 to 32768
-  snd_mixer_t *mixer;
+  int32_t target[2];  // each channel's level while it plays
+  int32_t current[2]; // and now
+  sys_atomic_t level; // the louder of current, for when it's silent
+
+  // Pending, for the mixer to take
+  sys_atomic_t seq; // odd while they're being written
+  sys_atomic_t pending_step;
+  sys_atomic_t pending_target[2];
+
+  // The caller's, from which the pending values are worked out
+  float frequency;
+  float gain;
+  float pan;
 };
 
 struct snd_mixer_t {
@@ -89,31 +109,96 @@ static const int16_t _snd_sine[257] = {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// Adds a sine to the block, its level ramping towards target: the table's top
-// 8 bits of phase, interpolated by the next 16
+// Takes the voice's pending values, unless they're being written
+static void _snd_voice_take(snd_voice_t *voice) {
+  uint32_t seq = sys_atomic_get(&voice->seq);
+  if (seq & 1u) {
+    return;
+  }
+  uint32_t step = sys_atomic_get(&voice->pending_step);
+  uint32_t left = sys_atomic_get(&voice->pending_target[0]);
+  uint32_t right = sys_atomic_get(&voice->pending_target[1]);
+  if (sys_atomic_get(&voice->seq) != seq) {
+    return;
+  }
+  voice->step = step;
+  voice->target[0] = (int32_t)left;
+  voice->target[1] = (int32_t)right;
+}
+
+// Adds a sine to the block, each channel's level ramping towards its target,
+// or 0: the table's top 8 bits of phase, interpolated by the next 16
 static void _snd_voice_sine(snd_voice_t *voice, int32_t *block, size_t frames,
-                            uint8_t channels, int32_t target,
-                            int32_t fade_step) {
+                            uint8_t channels, bool playing, int32_t fade_step) {
   uint32_t phase = voice->phase;
-  int32_t level = (int32_t)sys_atomic_get(&voice->level);
+  int32_t level[2] = {voice->current[0], voice->current[1]};
+  int32_t target[2] = {playing ? voice->target[0] : 0,
+                       playing ? voice->target[1] : 0};
   for (size_t i = 0; i < frames; i++) {
-    if (level < target) {
-      level = level + fade_step < target ? level + fade_step : target;
-    } else if (level > target) {
-      level = level - fade_step > target ? level - fade_step : target;
-    }
     uint32_t index = phase >> 24;
     int32_t frac = (int32_t)((phase >> 8) & 0xFFFFu);
     int32_t a = _snd_sine[index];
     int32_t s = a + (((_snd_sine[index + 1] - a) * frac) >> 16);
-    int32_t v = (((s * voice->gain) >> 15) * level) >> 15;
     for (uint8_t c = 0; c < channels; c++) {
-      block[i * channels + c] += v;
+      if (level[c] < target[c]) {
+        level[c] =
+            level[c] + fade_step < target[c] ? level[c] + fade_step : target[c];
+      } else if (level[c] > target[c]) {
+        level[c] =
+            level[c] - fade_step > target[c] ? level[c] - fade_step : target[c];
+      }
+      block[i * channels + c] += (s * level[c]) >> 15;
     }
     phase += voice->step;
   }
   voice->phase = phase;
-  sys_atomic_set(&voice->level, (uint32_t)level);
+  voice->current[0] = level[0];
+  voice->current[1] = level[1];
+  int32_t loudest = level[0] > level[1] ? level[0] : level[1];
+  sys_atomic_set(&voice->level, (uint32_t)loudest);
+}
+
+// Whether a voice's values are in range
+static bool _snd_voice_valid(const snd_mixer_t *mixer, float frequency,
+                             float gain, float pan) {
+  // Written so that NaN's refused too
+  return !(!(frequency > 0.0f) || !(frequency < (float)mixer->rate / 2.0f) ||
+           !(gain >= 0.0f) || !(gain <= 1.0f) || !(pan >= -1.0f) ||
+           !(pan <= 1.0f));
+}
+
+// Sets the voice's pending values, from its frequency, gain and pan. Each
+// channel's turned down by the pan away from it, and stays at the gain
+// towards it; mono ignores it. One caller at a time: the sequence count's odd
+// while they're written
+static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
+                           float pan) {
+  const snd_mixer_t *mixer = voice->mixer;
+  uint32_t seq = sys_atomic_get(&voice->seq);
+  sys_atomic_set(&voice->seq, seq + 1u);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+
+  voice->frequency = frequency;
+  voice->gain = gain;
+  voice->pan = pan;
+  float left = gain, right = gain;
+  if (mixer->channels == 2) {
+    left *= pan > 0.0f ? 1.0f - pan : 1.0f;
+    right *= pan < 0.0f ? 1.0f + pan : 1.0f;
+  }
+  sys_atomic_set(
+      &voice->pending_step,
+      (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate));
+  sys_atomic_set(&voice->pending_target[0], (uint32_t)(left * 32768.0f));
+  sys_atomic_set(&voice->pending_target[1], (uint32_t)(right * 32768.0f));
+  sys_atomic_set(&voice->seq, seq + 2u);
+}
+
+// Whether the caller can change the voice: neither it nor its mixer's been
+// deinitialized, which frees its voices
+static bool _snd_voice_alive(const snd_voice_t *voice) {
+  uint32_t state = sys_atomic_get(&voice->state);
+  return state == _snd_voice_stopped || state == _snd_voice_playing;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -160,6 +245,9 @@ void snd_mixer_deinit(snd_mixer_t *mixer) {
   if (mixer == NULL || mixer->block == NULL) {
     return;
   }
+  for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
+    sys_atomic_set(&mixer->voices[i].state, _snd_voice_free);
+  }
   sys_free(mixer->block);
   mixer->block = NULL;
   sys_atomic_set(&mixer->used, 0);
@@ -190,7 +278,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
         continue;
       }
       if (playing || sys_atomic_get(&voice->level) > 0) {
-        _snd_voice_sine(voice, mixer->block, n, channels, playing ? 32768 : 0,
+        _snd_voice_take(voice);
+        _snd_voice_sine(voice, mixer->block, n, channels, playing,
                         mixer->fade_step);
       }
 
@@ -216,10 +305,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
 
 snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
                                  float gain) {
-  // Written so that NaN's refused too
-  if (mixer == NULL || mixer->block == NULL || !(frequency > 0.0f) ||
-      !(frequency < (float)mixer->rate / 2.0f) || !(gain >= 0.0f) ||
-      !(gain <= 1.0f)) {
+  if (mixer == NULL || mixer->block == NULL ||
+      !_snd_voice_valid(mixer, frequency, gain, 0.0f)) {
     return NULL;
   }
   for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
@@ -229,12 +316,15 @@ snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
                                  _snd_voice_claimed)) {
       continue;
     }
+
+    // Not mixed while it's claimed: what's pending's taken from its first
+    // block
     voice->mixer = mixer;
     voice->phase = 0;
-    voice->step =
-        (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate);
-    voice->gain = (int32_t)(gain * 32768.0f);
+    voice->current[0] = voice->current[1] = 0;
+    voice->target[0] = voice->target[1] = 0;
     sys_atomic_set(&voice->level, 0);
+    _snd_voice_put(voice, frequency, gain, 0.0f);
     sys_atomic_set(&voice->state, _snd_voice_stopped);
     return voice;
   }
@@ -278,6 +368,33 @@ void snd_voice_stop(snd_voice_t *voice) {
   if (voice != NULL) {
     sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_stopped);
   }
+}
+
+bool snd_voice_set_frequency(snd_voice_t *voice, float frequency) {
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_voice_valid(voice->mixer, frequency, voice->gain, voice->pan)) {
+    return false;
+  }
+  _snd_voice_put(voice, frequency, voice->gain, voice->pan);
+  return true;
+}
+
+bool snd_voice_set_gain(snd_voice_t *voice, float gain) {
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_voice_valid(voice->mixer, voice->frequency, gain, voice->pan)) {
+    return false;
+  }
+  _snd_voice_put(voice, voice->frequency, gain, voice->pan);
+  return true;
+}
+
+bool snd_voice_set_pan(snd_voice_t *voice, float pan) {
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_voice_valid(voice->mixer, voice->frequency, voice->gain, pan)) {
+    return false;
+  }
+  _snd_voice_put(voice, voice->frequency, voice->gain, pan);
+  return true;
 }
 
 bool snd_voice_playing(const snd_voice_t *voice) {

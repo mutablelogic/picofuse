@@ -39,6 +39,7 @@ digraph modules {
   Infrared    [label="Infrared",                 URL="\ref Infrared"];
   WiFi        [label="WiFi",                     URL="\ref WiFi"];
   UART        [label="UART",                     URL="\ref UART"];
+  I2S         [label="I2S",                      URL="\ref I2S"];
   DeviceIO    [label="Device I/O",               URL="\ref DeviceIO"];
   BlockIO     [label="Block I/O",                URL="\ref Block"];
   Flash       [label="Flash",                    URL="\ref Flash"];
@@ -90,6 +91,11 @@ digraph modules {
   NTP         [label="NTP",                      URL="\ref NetworkNTP"];
   DNS         [label="DNS",                      URL="\ref NetworkDNS"];
   MQTT        [label="MQTT",                     URL="\ref NetworkMQTT"];
+  Sound       [label="Sound",                    URL="\ref Sound"];
+  SoundOutput [label="Output",                   URL="\ref SoundOutput"];
+  SoundMixer  [label="Mixer",                    URL="\ref SoundMixer"];
+  SoundVoice  [label="Voices",                   URL="\ref SoundVoice"];
+  SoundControl [label="Control",                 URL="\ref SoundControl"];
 
   System -> Memory;
   System -> Sync;
@@ -124,6 +130,7 @@ digraph modules {
   Hardware -> Infrared;
   Hardware -> WiFi;
   Hardware -> UART;
+  Hardware -> I2S;
   Hardware -> DeviceIO;
   Hardware -> BlockIO;
   Hardware -> HardwareMemory;
@@ -173,5 +180,10 @@ digraph modules {
   Network -> NTP;
   Network -> DNS;
   Network -> MQTT;
+  Sound -> SoundOutput;
+  Sound -> SoundMixer;
+  Sound -> SoundVoice;
+  Sound -> SoundControl;
+  I2S -> SoundOutput;
 }
 \enddot

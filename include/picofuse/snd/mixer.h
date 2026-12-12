@@ -1,18 +1,12 @@
 /**
  * @file mixer.h
- * @brief Sound mixer and voices
+ * @brief Sound mixer
  * @defgroup SoundMixer Mixer
  * @ingroup Sound
  *
  * A mixer adds up its voices' samples, a block at a time, for an output: it's
- * the output's callback, snd_mixer_fill(), with the mixer as its userdata. A
- * voice makes a sound, such as a sine wave, and plays once it's started, until
- * it's stopped. The mixer clips what's too loud, so voices' gains should add
- * up to at most 1.
- *
- * A voice's frequency and gain are set when it's initialized. Starting and
- * stopping it take effect from the mixer's next block, fading in and out over
- * SND_MIXER_FADE_MS, so that it doesn't click.
+ * the output's callback, snd_mixer_fill(), with the mixer as its userdata. It
+ * clips what's too loud, so its voices' gains should add up to at most 1.
  *
  * @code
  * snd_config_t config = {.rate = 44100, .channels = 1};
@@ -56,16 +50,6 @@
 #define SND_MIXER_VOICES 8u
 #endif
 
-/**
- * @def SND_MIXER_FADE_MS
- * @ingroup SoundMixer
- * @brief How long a voice takes to fade in when it's started, and out when
- * it's stopped, in milliseconds.
- */
-#ifndef SND_MIXER_FADE_MS
-#define SND_MIXER_FADE_MS 5u
-#endif
-
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
@@ -75,13 +59,6 @@
  * @headerfile mixer.h picofuse/snd.h
  */
 typedef struct snd_mixer_t snd_mixer_t;
-
-/**
- * @brief A voice in a mixer.
- * @ingroup SoundMixer
- * @headerfile mixer.h picofuse/snd.h
- */
-typedef struct snd_voice_t snd_voice_t;
 
 ///////////////////////////////////////////////////////////////////////////////
 // MIXER
@@ -112,51 +89,3 @@ void snd_mixer_deinit(snd_mixer_t *mixer);
  */
 void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
                     void *mixer);
-
-///////////////////////////////////////////////////////////////////////////////
-// VOICES
-
-/**
- * @brief Add a sine wave to a mixer, stopped.
- * @ingroup SoundMixer
- * @param mixer The mixer.
- * @param frequency Its frequency in Hz, above 0 and below half the rate.
- * @param gain Its gain, from 0 to 1.
- * @return The voice, or NULL if an argument's wrong, or the mixer has
- * SND_MIXER_VOICES already.
- */
-snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
-                                 float gain);
-
-/**
- * @brief Remove a voice from its mixer.
- * @ingroup SoundMixer
- * @param voice The voice, or NULL. Not to be used again.
- *
- * If it's playing, or still fading out, it fades out first: its slot's free
- * for another voice once it has, which needs the mixer to be filling.
- */
-void snd_voice_deinit(snd_voice_t *voice);
-
-/**
- * @brief Start playing a voice, from the mixer's next block.
- * @ingroup SoundMixer
- * @param voice The voice, or NULL.
- */
-void snd_voice_start(snd_voice_t *voice);
-
-/**
- * @brief Stop playing a voice, from the mixer's next block, fading out.
- * @ingroup SoundMixer
- * @param voice The voice, or NULL.
- */
-void snd_voice_stop(snd_voice_t *voice);
-
-/**
- * @brief Whether a voice is playing.
- * @ingroup SoundMixer
- * @param voice The voice.
- * @return Whether it's been started, and if it's been stopped since, whether
- * it's still fading out; false if it's NULL.
- */
-bool snd_voice_playing(const snd_voice_t *voice);
