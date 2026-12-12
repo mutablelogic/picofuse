@@ -50,7 +50,8 @@ struct snd_voice_t {
   sys_atomic_t pending_step;
   sys_atomic_t pending_target[2];
 
-  // The caller's, from which the targets are worked out
+  // The caller's, from which the pending values are worked out
+  float frequency;
   float gain;
   float pan;
 };
@@ -168,8 +169,8 @@ static bool _snd_voice_valid(const snd_mixer_t *mixer, float frequency,
 
 // Sets the voice's pending values, from its frequency, gain and pan. Each
 // channel's turned down by the pan away from it, and stays at the gain
-// towards it; mono ignores it. Only frequencies above 0 are set. One caller at
-// a time: the sequence count's odd while they're written
+// towards it; mono ignores it. One caller at a time: the sequence count's odd
+// while they're written
 static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
                            float pan) {
   const snd_mixer_t *mixer = voice->mixer;
@@ -177,6 +178,7 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
   sys_atomic_set(&voice->seq, seq + 1u);
   __atomic_thread_fence(__ATOMIC_RELEASE);
 
+  voice->frequency = frequency;
   voice->gain = gain;
   voice->pan = pan;
   float left = gain, right = gain;
@@ -184,23 +186,16 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
     left *= pan > 0.0f ? 1.0f - pan : 1.0f;
     right *= pan < 0.0f ? 1.0f + pan : 1.0f;
   }
-  if (frequency > 0.0f) {
-    sys_atomic_set(
-        &voice->pending_step,
-        (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate));
-  }
+  sys_atomic_set(
+      &voice->pending_step,
+      (uint32_t)((double)frequency * 4294967296.0 / (double)mixer->rate));
   sys_atomic_set(&voice->pending_target[0], (uint32_t)(left * 32768.0f));
   sys_atomic_set(&voice->pending_target[1], (uint32_t)(right * 32768.0f));
   sys_atomic_set(&voice->seq, seq + 2u);
 }
 
-// The voice's frequency, from its pending step
-static float _snd_voice_frequency(const snd_voice_t *voice) {
-  return (float)((double)sys_atomic_get(&voice->pending_step) *
-                 (double)voice->mixer->rate / 4294967296.0);
-}
-
-// Whether the caller can change the voice: it's not been deinitialized
+// Whether the caller can change the voice: neither it nor its mixer's been
+// deinitialized, which frees its voices
 static bool _snd_voice_alive(const snd_voice_t *voice) {
   uint32_t state = sys_atomic_get(&voice->state);
   return state == _snd_voice_stopped || state == _snd_voice_playing;
@@ -250,6 +245,9 @@ void snd_mixer_deinit(snd_mixer_t *mixer) {
   if (mixer == NULL || mixer->block == NULL) {
     return;
   }
+  for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
+    sys_atomic_set(&mixer->voices[i].state, _snd_voice_free);
+  }
   sys_free(mixer->block);
   mixer->block = NULL;
   sys_atomic_set(&mixer->used, 0);
@@ -279,8 +277,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       if (state < _snd_voice_stopped) {
         continue;
       }
-      _snd_voice_take(voice);
       if (playing || sys_atomic_get(&voice->level) > 0) {
+        _snd_voice_take(voice);
         _snd_voice_sine(voice, mixer->block, n, channels, playing,
                         mixer->fade_step);
       }
@@ -382,26 +380,20 @@ bool snd_voice_set_frequency(snd_voice_t *voice, float frequency) {
 }
 
 bool snd_voice_set_gain(snd_voice_t *voice, float gain) {
-  if (voice == NULL || !_snd_voice_alive(voice)) {
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_voice_valid(voice->mixer, voice->frequency, gain, voice->pan)) {
     return false;
   }
-  float frequency = _snd_voice_frequency(voice);
-  if (!_snd_voice_valid(voice->mixer, frequency, gain, voice->pan)) {
-    return false;
-  }
-  _snd_voice_put(voice, 0.0f, gain, voice->pan);
+  _snd_voice_put(voice, voice->frequency, gain, voice->pan);
   return true;
 }
 
 bool snd_voice_set_pan(snd_voice_t *voice, float pan) {
-  if (voice == NULL || !_snd_voice_alive(voice)) {
+  if (voice == NULL || !_snd_voice_alive(voice) ||
+      !_snd_voice_valid(voice->mixer, voice->frequency, voice->gain, pan)) {
     return false;
   }
-  float frequency = _snd_voice_frequency(voice);
-  if (!_snd_voice_valid(voice->mixer, frequency, voice->gain, pan)) {
-    return false;
-  }
-  _snd_voice_put(voice, 0.0f, voice->gain, pan);
+  _snd_voice_put(voice, voice->frequency, voice->gain, pan);
   return true;
 }
 

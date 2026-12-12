@@ -69,24 +69,31 @@ test_main_sys(0) {
   test_assert(!snd_voice_set_pan(voice, -1.1f));
   test_assert(!snd_voice_set_pan(voice, 1.1f));
 
-  // Set while stopped: started with
-  test_assert(snd_voice_set_frequency(voice, 2000.0f));
+  // A frequency so low its step's 0: gain and pan still change
+  test_assert(snd_voice_set_frequency(voice, 1e-6f));
+  test_assert(snd_voice_set_gain(voice, 0.4f));
+  test_assert(snd_voice_set_pan(voice, 0.0f));
+
+  // Set while stopped: started with. Frequencies which don't fit a whole
+  // number of cycles in a block, so changes come mid-cycle
+  test_assert(snd_voice_set_frequency(voice, 2013.0f));
   test_assert(snd_voice_set_gain(voice, 0.25f));
   snd_voice_start(voice);
   _fill(mixer);
   _fill(mixer);
   _measure_t m = _measure(1, 0);
-  test_assert(m.rises >= 19 && m.rises <= 20);
+  test_assert(m.rises >= 20 && m.rises <= 21);
   test_assert(m.max > 8150 && m.max <= 8192);
 
-  // A new frequency, from the next block, without a jump: 1 kHz at a
-  // quarter of full scale is at most 8192 x 2pi / 48 = 1072 a sample
-  test_assert(snd_voice_set_frequency(voice, 1000.0f));
+  // A new frequency, from the next block, without a jump: 1013 Hz at a
+  // quarter of full scale is at most 8192 x 2pi x 1013 / 48000 = 1086 a
+  // sample
+  test_assert(snd_voice_set_frequency(voice, 1013.0f));
   int16_t last = _samples[BLOCK - 1];
   _fill(mixer);
-  test_assert(_smooth(1, last, 2200)); // 2 kHz's steepest
+  test_assert(_smooth(1, last, 2200)); // 2013 Hz's steepest: 2158
   m = _measure(1, 0);
-  test_assert(m.rises >= 9 && m.rises <= 10);
+  test_assert(m.rises >= 10 && m.rises <= 11);
 
   // A new gain, ramped to without a jump
   test_assert(snd_voice_set_gain(voice, 0.5f));
@@ -137,5 +144,10 @@ test_main_sys(0) {
   m = _measure(2, 0);
   test_assert(m.max > 8150 && m.max <= 8192);
   test_assert(_measure(2, 1).max > 16300);
+
+  // Its mixer deinitialized: refused
   snd_mixer_deinit(mixer);
+  test_assert(!snd_voice_set_frequency(voice, 1000.0f));
+  test_assert(!snd_voice_set_gain(voice, 0.5f));
+  test_assert(!snd_voice_set_pan(voice, 0.0f));
 }
