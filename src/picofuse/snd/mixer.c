@@ -174,10 +174,13 @@ static uint32_t _snd_envelope_next(snd_voice_t *voice, uint32_t env,
     }
     break;
   case _snd_envelope_decay:
+    // A sustain raised above it is ramped to, in the sustain
     if (env > e->sustain && env - e->sustain > e->decay) {
       env -= e->decay;
     } else {
-      env = e->sustain;
+      if (env > e->sustain) {
+        env = e->sustain;
+      }
       voice->stage = _snd_envelope_sustain;
     }
     break;

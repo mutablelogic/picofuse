@@ -7,7 +7,8 @@
 // its attack, falls over its decay to its sustain level, holds it, and falls
 // to silence over its release, and is only then not playing. Started again
 // while it's releasing, it rises from where it is. An attack of 0 is at once;
-// NULL puts back the fade.
+// NULL puts back the fade. A sustain raised above it while it decays is ramped
+// to.
 //
 // At 4800 Hz, 10 samples are a cycle: the loudest in each is the envelope,
 // times the sine's loudest sample of the ten, sin(72 degrees) = 0.951.
@@ -131,6 +132,21 @@ test_main_sys(0) {
   _fill(mixer);
   test_assert(_near(_first(), 0.0));
   test_assert(_near(_envelope(BLOCK / 2), 1.0));
+
+  // Sustain raised above the envelope while it decays: ramped to, not jumped
+  snd_voice_stop(voice);
+  _fill(mixer);
+  test_assert(!snd_voice_playing(voice));
+  test_assert(snd_voice_set_envelope(
+      voice, &(snd_envelope_t){.decay_ms = 20, .sustain = 0.2f}));
+  snd_voice_start(voice);
+  _fill(mixer);
+  test_assert(_near(_last(), 0.6)); // halfway down from 1 to 0.2
+  test_assert(snd_voice_set_envelope(
+      voice, &(snd_envelope_t){.decay_ms = 20, .sustain = 0.9f}));
+  _fill(mixer);
+  test_assert(_near(_first(), 0.6));
+  test_assert(_near(_last(), 0.9));
 
   // Deinitialized: refused
   snd_voice_stop(voice);
