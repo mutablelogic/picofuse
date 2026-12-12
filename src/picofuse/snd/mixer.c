@@ -240,11 +240,10 @@ static inline bool _snd_voice_next_sample(snd_voice_t *voice, int32_t *out) {
     if (!sample->loop) {
       return false;
     }
+    uint64_t start = (uint64_t)sample->loop_start << 16;
     uint64_t span = (uint64_t)(sample->length - sample->loop_start) << 16;
-    while (index >= sample->length) {
-      position -= span;
-      index = (size_t)(position >> 16);
-    }
+    position = start + (position - start) % span;
+    index = (size_t)(position >> 16);
   }
   int32_t a = sample->samples[index];
   int32_t b = a;
@@ -306,6 +305,11 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
       }
       block[i * channels + c] += (s * level[c]) >> 15;
     }
+  }
+  // A one-shot that's played through on the block's last frame
+  if (sounding && voice->kind == _snd_voice_sample && !voice->sample.loop &&
+      (voice->position >> 16) >= voice->sample.length) {
+    sounding = false;
   }
   if (!sounding) {
     env = 0;
