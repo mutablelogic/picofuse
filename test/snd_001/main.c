@@ -137,6 +137,10 @@ test_main_hw(0) {
               NULL);
   test_assert(snd_output_init_i2s(data, bclk, lrclk, &config, NULL, NULL) ==
               NULL);
+  test_assert(snd_output_init_i2s(
+                  data, bclk, lrclk,
+                  &(snd_config_t){.rate = RATE, .frames = SIZE_MAX / 3 + 1},
+                  _fill, NULL) == NULL); // the ring's size overflows
   test_assert(snd_output_init_i2s(data, bclk, lrclk,
                                   &(snd_config_t){.rate = RATE, .channels = 3},
                                   _fill, NULL) == NULL);
@@ -170,13 +174,13 @@ test_main_hw(0) {
     test_assert(output != NULL);
     test_assert(snd_output_rate(output) == RATE);
     test_assert(snd_output_channels(output) == channels);
+    // Read once it's stopped, as SDL's audio thread writes them
     sys_sleep_ms(500);
+    snd_output_deinit(output);
     uint32_t frames = _played.frames;
     sys_printf("channels=%u frames=%u in 500 ms\n", channels, frames);
     test_assert(!_played.wrong);
     test_assert(frames > RATE / 4 && frames < RATE);
-    snd_output_deinit(output);
-    frames = _played.frames;
     sys_sleep_ms(100);
     test_assert(_played.frames == frames);
   }
