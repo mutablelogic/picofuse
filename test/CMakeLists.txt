@@ -864,6 +864,13 @@ picofuse_test(snd_005
 	LIBRARIES picofuse-snd
 )
 
+# snd_voice_init_wave(): square, saw, triangle and noise, smoothed at their
+# edges, and a square's duty - see snd_006/main.c
+picofuse_test(snd_006
+	snd_006/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

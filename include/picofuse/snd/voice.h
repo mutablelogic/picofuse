@@ -4,7 +4,7 @@
  * @defgroup SoundVoice Voices
  * @ingroup Sound
  *
- * A voice makes a sound in a mixer, a sine wave or a sample, and plays once
+ * A voice makes a sound in a mixer, a wave or a sample, and plays once
  * it's started, until it's stopped. Starting and stopping it take effect from
  * the mixer's next block, shaped by its envelope (see
  * snd_voice_set_envelope()): without one, it fades in and out over
@@ -31,6 +31,23 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
+
+/**
+ * @brief A voice's wave.
+ * @ingroup SoundVoice
+ * @headerfile voice.h picofuse/snd.h
+ *
+ * A square, saw or triangle's edges and corners are smoothed, so they don't
+ * fold back down as tones out of tune with the note: they're clean up to
+ * high notes, a little duller than their sharp-edged shapes.
+ */
+typedef enum {
+  snd_wave_sine = 0, ///< Pure
+  snd_wave_square,   ///< Hollow: odd harmonics. See snd_voice_set_duty()
+  snd_wave_saw,      ///< Bright and buzzy: every harmonic, rising each turn
+  snd_wave_triangle, ///< Soft: odd harmonics, falling away fast
+  snd_wave_noise,    ///< A random level, held for each turn of the frequency
+} snd_wave_t;
 
 /**
  * @brief A sample: 16-bit mono audio in memory, the caller's.
@@ -62,7 +79,8 @@ typedef struct snd_voice_t snd_voice_t;
 // LIFECYCLE
 
 /**
- * @brief Add a sine wave to a mixer, stopped.
+ * @brief Add a sine wave to a mixer, stopped: snd_voice_init_wave() with
+ * snd_wave_sine.
  * @ingroup SoundVoice
  * @param mixer The mixer.
  * @param frequency Its frequency in Hz, above 0 and below half the rate.
@@ -72,6 +90,23 @@ typedef struct snd_voice_t snd_voice_t;
  */
 snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
                                  float gain);
+
+/**
+ * @brief Add a wave to a mixer, stopped.
+ * @ingroup SoundVoice
+ * @param mixer The mixer.
+ * @param wave The wave.
+ * @param frequency Its frequency in Hz, above 0 and below half the rate; for
+ * noise, how often its level changes, below the rate. Noise near the rate is
+ * hiss, and lower down, rumbling and crunchy.
+ * @param gain Its gain, from 0 to 1.
+ * @return The voice, or NULL if an argument's wrong, or the mixer has
+ * SND_MIXER_VOICES already.
+ *
+ * A square starts square: its duty is 0.5.
+ */
+snd_voice_t *snd_voice_init_wave(snd_mixer_t *mixer, snd_wave_t wave,
+                                 float frequency, float gain);
 
 /**
  * @brief Add a sample to a mixer, stopped.
