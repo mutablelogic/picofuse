@@ -87,7 +87,7 @@ snd_output_t *snd_output_init(const snd_config_t *config,
   if (output == NULL) {
     return NULL;
   }
-  output->buf = sys_calloc(frames * channels, sizeof(int16_t));
+  output->buf = sys_calloc(frames, channels * sizeof(int16_t));
   if (output->buf == NULL) {
     _snd_output_free(output);
     return NULL;

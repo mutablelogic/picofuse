@@ -39,8 +39,9 @@ static snd_output_t *_snd_output_alloc(void) {
 
 static void _snd_output_fill(hw_i2s_t *i2s, uint32_t *frames, size_t count,
                              void *userdata) {
-  (void)i2s;
+  // The first can come before hw_i2s_init_out() has returned it
   snd_output_t *output = userdata;
+  output->i2s = i2s;
   int16_t *samples = (int16_t *)frames;
   memset(frames, 0, count * sizeof(uint32_t));
   output->callback(output, samples, count, output->userdata);
