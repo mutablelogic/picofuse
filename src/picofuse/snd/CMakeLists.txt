@@ -20,12 +20,20 @@ else()
     endif()
 endif()
 
+# MP3 through PacketVideo's decoder, from Android (vendored in
+# third_party/pvmp3): C in .cpp files, compiled as C++, without its warnings
+set(_pvmp3 ${CMAKE_SOURCE_DIR}/third_party/pvmp3)
+file(GLOB _pvmp3_src ${_pvmp3}/src/*.cpp)
+set_source_files_properties(${_pvmp3_src} PROPERTIES COMPILE_OPTIONS
+    "-w;-fno-exceptions;-fno-rtti;-DOSCL_UNUSED_ARG(x)=(void)(x)")
+
 picofuse_library(
     NAME picofuse-snd
-    SOURCES ${_snd_src} mixer.c wave.c
+    SOURCES ${_snd_src} mixer.c mp3.c wave.c ${_pvmp3_src}
 )
 
-target_include_directories(picofuse-snd PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(picofuse-snd PRIVATE ${CMAKE_SOURCE_DIR}/include
+    ${_pvmp3}/include ${_pvmp3}/src)
 target_link_libraries(picofuse-snd PRIVATE picofuse-sys picofuse-hw)
 if(SDL3_FOUND)
     target_link_libraries(picofuse-snd PRIVATE PkgConfig::SDL3)

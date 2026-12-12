@@ -871,6 +871,15 @@ picofuse_test(snd_006
 	LIBRARIES picofuse-snd
 )
 
+# snd_mp3_init(): MP3s made by FFmpeg's LAME, decoded to their length,
+# however they're written and read, and seeked in exactly - see
+# snd_007/main.c
+picofuse_test(snd_007
+	snd_007/main.c
+	TESTRUNNER_TIMEOUT 120
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)
