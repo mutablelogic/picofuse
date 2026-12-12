@@ -13,7 +13,7 @@ underlying hardware. There are a variety of modules which define the abstraction
 block-beta
   columns 5
 
-  net["<b>net</b><br/>Network"] fs["<b>fs</b><br/>Filesystem"] pix["<b>pix</b><br/>Graphics"] wav["<b>wav</b><br/>Audio"] hid["<b>hid</b><br/>Input devices"]
+  net["<b>net</b><br/>Network"] fs["<b>fs</b><br/>Filesystem"] pix["<b>pix</b><br/>Graphics"] snd["<b>snd</b><br/>Sound"] hid["<b>hid</b><br/>Input devices"]
 
   block:middle:5
     columns 4
@@ -37,7 +37,7 @@ block-beta
 * `pix`: [Graphics library for drawing on displays.](https://mutablelogic.github.io/picofuse/group__Pixel.html)
 * `fs` : [Filesystems: FAT and LittleFS volumes on block devices, such as SD cards, and their files.](https://mutablelogic.github.io/picofuse/group__Filesystem.html)
 * `net`: [Network stack for TCP/IP communication.](https://mutablelogic.github.io/picofuse/group__Network.html)
-* `wav`: Audio library for playing and recording sound.
+* `snd`: [Sound: 16-bit samples played through I2S on a Pico, or SDL3 elsewhere.](https://mutablelogic.github.io/picofuse/group__Sound.html)
 * `hid`: [Human Interface Device library for handling input events from keyboards, buttons and mice, plus sensor readings.](https://mutablelogic.github.io/picofuse/group__HID.html)
 
 A standalone, per-board "picofuse"
