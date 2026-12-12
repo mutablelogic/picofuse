@@ -55,15 +55,15 @@ static const int16_t _snd_wave_sine[257] = {
 // PRIVATE METHODS
 
 // How near the phase is to an edge at phase 0, under a frame away: 32768
-// less the distance, so 32768 on it and 0 a frame away; 0 if it's further.
-// Whether it's after the edge, or before it, is set
+// less the distance, so 32768 on it and 0 a frame away; 0 if it's further,
+// or the wave doesn't move. Whether it's after the edge, or before it, is set
 static inline int32_t _snd_wave_near(uint32_t phase, uint32_t step,
                                      bool *after) {
   uint32_t distance;
   if (phase < step) {
     distance = phase;
     *after = true;
-  } else if ((uint32_t)(0u - phase) <= step) {
+  } else if ((uint32_t)(0u - phase) < step) {
     distance = 0u - phase;
     *after = false;
   } else {
@@ -125,7 +125,8 @@ static inline int32_t _snd_wave_triangle_next(uint32_t phase, uint32_t step) {
 
 // A random level, held until the phase turns: xorshift32
 static inline int32_t _snd_wave_noise_next(_snd_wave_t *wave) {
-  if (wave->phase < wave->step) {
+  if (wave->turned) {
+    wave->turned = false;
     uint32_t x = wave->seed;
     x ^= x << 13;
     x ^= x >> 17;
@@ -144,6 +145,7 @@ void _snd_wave_init(_snd_wave_t *wave, snd_wave_t shape, uint32_t seed) {
   wave->phase = 0;
   wave->seed = seed != 0 ? seed : 1u; // xorshift's stuck at 0
   wave->held = 0;
+  wave->turned = true; // a level from the first frame
 }
 
 int32_t _snd_wave_next(_snd_wave_t *wave) {
@@ -168,5 +170,8 @@ int32_t _snd_wave_next(_snd_wave_t *wave) {
     break;
   }
   wave->phase = phase + step;
+  if (wave->phase < phase) {
+    wave->turned = true;
+  }
   return s;
 }

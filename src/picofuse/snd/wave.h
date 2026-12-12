@@ -1,5 +1,6 @@
 #pragma once
 #include <picofuse/snd.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 // A wave's state, as a voice plays it: integers only, as it runs from an
@@ -11,6 +12,7 @@ typedef struct {
   uint32_t duty;  // a square's: the part of a turn it's high for
   uint32_t seed;  // noise's: its random number generator
   int32_t held;   // noise's: its level, until the phase next turns
+  bool turned;    // the phase has turned since: noise's next level is due
 } _snd_wave_t;
 
 // Sets up a wave, at phase 0. Its step and duty are set by the caller; seed

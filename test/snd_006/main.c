@@ -8,8 +8,9 @@
 // the output's the wave. At 100 Hz, a block's a turn: a square's high then
 // low, a saw rises, and a triangle rises then falls, each where it should be
 // away from its edges, and halfway on them, where it's smoothed. A square's
-// duty moves its fall. Noise holds each level for a turn of its frequency,
-// and differs between voices.
+// duty moves its fall; at a frequency so low it doesn't move, it holds. Noise
+// holds each level for a turn of its frequency, even when that's changed
+// mid-turn, and differs between voices.
 
 #define RATE 48000
 #define BLOCK 480 // a turn at 100 Hz
@@ -65,6 +66,13 @@ test_main_sys(0) {
   test_assert(snd_voice_set_frequency(voice, RATE / 2));
   test_assert(!snd_voice_set_duty(voice, 0.5f)); // not a square
   snd_voice_deinit(voice);
+
+  // A frequency so low its step's 0: held where it starts, high, not a
+  // division by zero
+  voice = _play(mixer, snd_wave_square, 1e-6f);
+  test_assert(_near(0, 32767, 0) && _near(BLOCK - 1, 32767, 0));
+  snd_voice_deinit(voice);
+  _fill(mixer);
 
   // Square: high, smoothed halfway, low, smoothed halfway at the turn
   voice = _play(mixer, snd_wave_square, 100.0f);
@@ -135,5 +143,21 @@ test_main_sys(0) {
   test_assert(same < BLOCK / 2);
   snd_voice_deinit(voice);
   snd_voice_deinit(other);
+  _fill(mixer);
+
+  // A turn is a turn of the phase, whatever the frequency is now: changed a
+  // frame into a turn, its level's held until its phase turns
+  snd_voice_t *changed =
+      snd_voice_init_wave(mixer, snd_wave_noise, 3000.0f, 1.0f);
+  test_assert(changed != NULL);
+  test_assert(snd_voice_set_envelope(changed, &_at_once));
+  snd_voice_start(changed);
+  snd_mixer_fill(NULL, _samples, 1, mixer);
+  int16_t level = _samples[0];
+  test_assert(snd_voice_set_frequency(changed, 12000.0f));
+  snd_mixer_fill(NULL, _samples, 5, mixer);
+  test_assert(_samples[0] == level && _samples[3] == level);
+  test_assert(_samples[4] != level);
+  snd_voice_deinit(changed);
   snd_mixer_deinit(mixer);
 }
