@@ -5,9 +5,10 @@
 #include <stdint.h>
 
 // Private helper shared by hw/pico backends that need continuous,
-// round-robin DMA capture from a hardware FIFO (currently just adc.c, but
-// generic over sample width so it also suits e.g. a UART/SPI/PIO RX FIFO)
-// - not part of the public picofuse/hw API.
+// round-robin DMA between a buffer and a hardware FIFO, in either direction:
+// capture from one (the ADC's, or a PIO RX FIFO), or output to one (a PIO
+// TX FIFO, such as I2S). Generic over sample width - not part of the public
+// picofuse/hw API.
 
 #ifndef HW_DMA_FIFO_CAPACITY
 #define HW_DMA_FIFO_CAPACITY 4
@@ -28,22 +29,22 @@ typedef enum {
 
 /**
  * @brief Called from the DMA IRQ handler each time one partition of the
- * buffer passed to hw_dma_fifo_init() finishes filling.
- * @param buf Pointer to the partition that just filled - sized `samples *
- * (1 << data_size)` bytes (data_size the hw_dma_fifo_size_t passed to
- * hw_dma_fifo_init()), i.e. `samples` values of whatever width that was.
- * Cast to the matching fixed-width integer type before indexing.
- * @param samples Number of samples in that partition (matches the
- * `samples` passed to hw_dma_fifo_init()).
- * @param userdata User-defined data pointer passed to hw_dma_fifo_init().
- * @retval true Continue: keep capturing into the next partition.
+ * buffer is done: filled, for capture (hw_dma_fifo_init_in()), or sent, for
+ * output (hw_dma_fifo_init_out()).
+ * @param buf Pointer to that partition - sized `samples * (1 << data_size)`
+ * bytes, i.e. `samples` values of whatever width was given. Cast to the
+ * matching fixed-width integer type before indexing. For capture, read it
+ * out; for output, fill it again (or zero it, for silence) for its next turn.
+ * @param samples Number of samples in that partition.
+ * @param userdata User-defined data pointer given at init.
+ * @retval true Continue with the next partition.
  * @retval false Stop; hw_dma_fifo_deinit() is called for you and no
  * further callbacks fire.
  *
  * Called synchronously from the DMA-complete interrupt, so it must return
- * immediately - hand `buf` off asynchronously to be read out elsewhere
- * rather than processing it here. The round-robin cycle only reaches this
- * same partition again after `(partitions - 1) * samples` more samples.
+ * quickly - for capture, hand `buf` off to be read elsewhere rather than
+ * processing it here. The round-robin cycle only reaches this same
+ * partition again after `(partitions - 1) * samples` more samples.
  */
 typedef bool (*hw_dma_fifo_callback_t)(void *buf, size_t samples,
                                        void *userdata);
@@ -92,28 +93,57 @@ typedef bool (*hw_dma_fifo_callback_t)(void *buf, size_t samples,
  * `partitions < 2`, `callback` is NULL, the static instance pool
  * (HW_DMA_FIFO_CAPACITY) is full, or no DMA channels are available.
  */
-hw_dma_fifo_t *hw_dma_fifo_init(const volatile void *fifo_addr, uint dreq,
-                                hw_dma_fifo_size_t data_size,
-                                void *buf, size_t samples, size_t partitions,
-                                hw_dma_fifo_callback_t callback,
-                                void *userdata);
+hw_dma_fifo_t *hw_dma_fifo_init_in(const volatile void *fifo_addr, uint dreq,
+                                   hw_dma_fifo_size_t data_size, void *buf,
+                                   size_t samples, size_t partitions,
+                                   hw_dma_fifo_callback_t callback, void *userdata);
 
 /**
- * @brief Start a capture configured by hw_dma_fifo_init().
- * @param dma Handle returned by hw_dma_fifo_init().
+ * @brief Configure (but don't yet start) continuous, round-robin DMA output
+ * from a buffer to a hardware FIFO register, notifying by callback after
+ * each partition's been sent.
+ *
+ * As hw_dma_fifo_init_in(), the other way: the data channel, paced by
+ * `dreq`, sends `samples` values from the current partition to `fifo_addr`,
+ * and the control channel re-arms it with the next partition's address.
+ * Fill every partition before hw_dma_fifo_start(), as partition 0 is sent
+ * first and the callback only asks for one after it's been sent.
+ * @param fifo_addr Fixed hardware FIFO register to write samples to, such
+ * as a PIO state machine's TX FIFO.
+ * @param dreq Data request line of the peripheral which owns `fifo_addr`,
+ * such as pio_get_dreq(pio, sm, true), which pulses when there's room.
+ * @param data_size Width of one sample.
+ * @param buf Buffer of `samples * partitions` samples of that width.
+ * @param samples Number of samples per partition.
+ * @param partitions Number of partitions, at least 2.
+ * @param callback Called after each partition's been sent, to fill it again.
+ * @param userdata User-defined data pointer passed to `callback`.
+ * @return Handle to the configured (not yet running) output, or NULL as for
+ * hw_dma_fifo_init_in().
+ */
+hw_dma_fifo_t *hw_dma_fifo_init_out(volatile void *fifo_addr, uint dreq,
+                                    hw_dma_fifo_size_t data_size, void *buf,
+                                    size_t samples, size_t partitions,
+                                    hw_dma_fifo_callback_t callback, void *userdata);
+
+/**
+ * @brief Start a capture or an output configured by hw_dma_fifo_init_in() or
+ * hw_dma_fifo_init_out().
+ * @param dma Handle returned by either.
  *
  * The caller is responsible for actually starting the peripheral that
- * feeds `fifo_addr` (e.g. adc_run(true)) after this returns - the DMA
+ * feeds or drains `fifo_addr` (e.g. adc_run(true)) after this returns - the DMA
  * channel is armed and waiting on `dreq`, but won't move anything until
  * the peripheral starts asserting it.
  */
 void hw_dma_fifo_start(hw_dma_fifo_t *dma);
 
 /**
- * @brief Stop a capture and release its DMA channels and pool slot.
- * @param dma Handle returned by hw_dma_fifo_init(), or NULL (a safe
- * no-op). Safe to call whether or not hw_dma_fifo_start() was ever
- * called on it.
+ * @brief Stop a capture or an output, and release its DMA channels and
+ * pool slot.
+ * @param dma Handle returned by hw_dma_fifo_init_in() or
+ * hw_dma_fifo_init_out(), or NULL (a safe no-op). Safe to call whether or
+ * not hw_dma_fifo_start() was ever called on it.
  *
  * Safe to call from within the hw_dma_fifo_callback_t itself (e.g.
  * instead of just returning false) or from any other context.
