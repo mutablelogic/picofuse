@@ -39,6 +39,7 @@ picofuse_library(
         ../stub/block.c
         ../sdcard/sdcard.c
         infrared.c
+        i2s.c
         ../deviceio/deviceio.c
         ../led/led.c
         ../usb/usb.c
@@ -58,6 +59,7 @@ picofuse_library(
 pico_generate_pio_header(picofuse-hw ${CMAKE_CURRENT_LIST_DIR}/led_neopixel.pio)
 pico_generate_pio_header(picofuse-hw ${CMAKE_CURRENT_LIST_DIR}/infrared_tx.pio)
 pico_generate_pio_header(picofuse-hw ${CMAKE_CURRENT_LIST_DIR}/infrared_rx.pio)
+pico_generate_pio_header(picofuse-hw ${CMAKE_CURRENT_LIST_DIR}/i2s.pio)
 
 target_link_libraries(picofuse-hw PRIVATE picofuse-sys)
 

@@ -84,6 +84,17 @@ and summarized here:
 - License: MIT (see `src/picofuse/dev/st7701/LICENSE`, installed as
   `docs/LICENSE.pimoroni-presto`)
 
+## Raspberry Pi pico-extras I2S program
+
+- Path: `src/picofuse/hw/pico/i2s.pio`, adapted from
+  <https://github.com/raspberrypi/pico-extras>
+  (`src/rp2_common/pico_audio_i2s/audio_i2s.pio`): the I2S output PIO
+  programs, with their initialization changed for `hw_i2s`
+- Copyright: Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+- License: BSD-3-Clause, by its SPDX identifier in the header of
+  `src/picofuse/hw/pico/i2s.pio`: the same license and holder as the Pico
+  SDK's (see `third_party/pico-sdk/LICENSE.TXT`)
+
 ## picotool
 
 - Path: `third_party/picotool`
@@ -108,5 +119,6 @@ Not all of the above are linked into every build:
 - cyw43-driver and lwIP: boards with a CYW43, such as `pico_w`, `pico2_w` and
   `pimoroni_presto`
 - the ST7701 driver: `pimoroni_presto`
+- the pico-extras I2S program: every board
 - TJpgDec: programs which decode JPEGs (`pix/jpeg.h`)
 - BTstack and LittleFS: not yet linked, vendored for planned use

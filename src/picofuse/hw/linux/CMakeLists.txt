@@ -40,6 +40,7 @@ picofuse_library(
         ../posix/block.c
         ../sdcard/sdcard.c
         infrared.c
+        ../stub/i2s.c
         ../gpio/gpio.c
         ../led/led.c
         ../usb/usb.c
