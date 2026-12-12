@@ -813,13 +813,13 @@ if(DEFINED PICO_BOARD)
 endif()
 
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
-# paced by a DMA timer - see hw_044/main.c
+# looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)
 	picofuse_test(hw_044
 		hw_044/main.c
 		LIBRARIES picofuse-hw
 	)
-	target_link_libraries(hw_044 PRIVATE hardware_dma_headers hardware_clocks_headers pico_time_headers)
+	target_link_libraries(hw_044 PRIVATE hardware_dma_headers hardware_clocks_headers hardware_pio_headers pico_time_headers)
 endif()
 
 # hw_i2c_* basic lifecycle
