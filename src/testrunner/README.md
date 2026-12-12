@@ -96,8 +96,8 @@ Usage: testrunner [options] <elf-file>
 Example, run directly against real hardware:
 
 ```sh
-build/src/testrunner/testrunner --target target/rp2350.cfg \
-    build-pico/test/sys_019.elf
+build/host/src/testrunner/testrunner --target target/rp2350.cfg \
+    build/pico2/test/sys_019.elf
 ```
 
 ### How to write a `picofuse_test` in CMakeLists.txt

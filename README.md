@@ -72,15 +72,15 @@ Then build it:
 
 ```sh
 # Host
-cmake -S . -B build && cmake --build build
+cmake -S . -B build/host && cmake --build build/host
 
 # Pico: set the board, and cross-compile
-cmake -S . -B build-pico \
+cmake -S . -B build/pico \
     -D PICO_BOARD=pico \
     -D CMAKE_SYSTEM_NAME=Generic \
     -D CMAKE_C_COMPILER=arm-none-eabi-gcc \
     -D CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
-cmake --build build-pico
+cmake --build build/pico
 ```
 
 The aim is that prototyping can be performed on a host computer, while deployment to the target hardware (such as Raspberry Pi or Pico)
@@ -160,22 +160,23 @@ Use `make` to configure and build:
 make
 ```
 
-By default this builds for the host (`CMAKE_BUILD_TYPE=Release`) into `build/`.
-Set `PICO_BOARD` to cross-compile for a specific board/chip combination, and
+By default this builds for the host (`CMAKE_BUILD_TYPE=Release`) into `build/host`.
+Set `PICO_BOARD` to cross-compile for a specific board/chip combination, into
+`build/<board>`, and
 `CMAKE_BUILD_TYPE` to change the build type (e.g. `Debug`):
 
 ```sh
 # Pico (RP2040)
-make PICO_BOARD=pico BUILD_DIR=build-pico
+make PICO_BOARD=pico
 
 # Pico W (RP2040 + CYW43 Wi-Fi/Bluetooth)
-make PICO_BOARD=pico_w BUILD_DIR=build-pico_w
+make PICO_BOARD=pico_w
 
 # Pico 2 (RP2350)
-make PICO_BOARD=pico2 BUILD_DIR=build-pico2
+make PICO_BOARD=pico2
 
 # Pico 2 W (RP2350 + CYW43)
-make PICO_BOARD=pico2_w BUILD_DIR=build-pico2_w
+make PICO_BOARD=pico2_w
 
 # Debug build
 make CMAKE_BUILD_TYPE=Debug
@@ -217,7 +218,7 @@ and any number of boards can be installed into the same prefix:
 make install
 
 # Pico (RP2040)
-make PICO_BOARD=pico BUILD_DIR=build-pico install
+make PICO_BOARD=pico install
 ```
 
 Installing produces, under the prefix:
@@ -275,7 +276,7 @@ Tests also run when cross-compiling for a Pico board (i.e. with
 `PICO_BOARD` set), on real hardware, via a debug probe:
 
 ```sh
-make PICO_BOARD=pico2 BUILD_DIR=build-pico test
+make PICO_BOARD=pico2 test
 ```
 
 Tests for a display run only when `PICO_DISPLAY` names the one attached:
@@ -286,7 +287,7 @@ Tests for a display run only when `PICO_DISPLAY` names the one attached:
 | A host | `pitft`, `waveshare750-mono`, `waveshare970-gray4` or `waveshare970-mono` (Linux), `sdl` or `drm` (Linux), ignored without the library |
 
 ```sh
-make PICO_BOARD=pimoroni_picolipo_16mb BUILD_DIR=build-picolipo PICO_DISPLAY=picodisplay280 test
+make PICO_BOARD=pimoroni_picolipo_16mb PICO_DISPLAY=picodisplay280 test
 make PICO_DISPLAY=sdl test
 ```
 

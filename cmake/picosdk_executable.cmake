@@ -205,10 +205,11 @@ function(picofuse_test NAME)
         # separate host build tree (see README/build docs), not by this
         # PICO_BOARD-configured one, so its path is taken from a cache
         # variable rather than a target this build knows how to produce.
-        # The default from before it moved from src/test, which an old host build
-        # may still have, is replaced, as is a cached path which doesn't exist. A
-        # path of your own which exists is kept.
-        set(_testrunner_default "${CMAKE_SOURCE_DIR}/build/src/testrunner/testrunner")
+        # The default is the host build in build/host. One from before it moved
+        # from src/test, which an old host build may still have, is replaced, as
+        # is a cached path which doesn't exist. A path of your own which exists
+        # is kept.
+        set(_testrunner_default "${CMAKE_SOURCE_DIR}/build/host/src/testrunner/testrunner")
         set(_testrunner_old "${CMAKE_SOURCE_DIR}/build/src/test/testrunner")
         if(NOT PICOFUSE_TESTRUNNER OR NOT EXISTS "${PICOFUSE_TESTRUNNER}" OR
            PICOFUSE_TESTRUNNER STREQUAL _testrunner_old)

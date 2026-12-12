@@ -1,5 +1,5 @@
-# Installation prefix and build directory
-BUILD_DIR ?= build
+# Installation prefix, and the build directory: build/<board>, or build/host
+BUILD_DIR ?= build/$(or ${PICO_BOARD},host)
 PREFIX ?= /opt/picofuse
 CMAKE_BUILD_TYPE ?= Release
 
