@@ -4,7 +4,8 @@
  * @defgroup SoundControl Control
  * @ingroup Sound
  *
- * Changes a voice while it plays: its frequency, gain, pan and envelope,
+ * Changes a voice while it plays: its frequency, gain, pan and envelope, and
+ * a square's duty,
  * from the mixer's next block. A change of gain or pan ramps over
  * SND_MIXER_FADE_MS, so that it doesn't click; a change of frequency keeps the
  * wave's phase. Values set while a voice is stopped are what it starts with.
@@ -62,8 +63,8 @@ typedef struct {
  * @brief Change a voice's frequency, from the mixer's next block.
  * @ingroup SoundControl
  * @param voice The voice.
- * @param frequency Its frequency in Hz: for a sine, above 0 and below half the
- * rate; for a sample, the frequency it plays as if its root frequency were
+ * @param frequency Its frequency in Hz: for a wave, above 0 and below half the
+ * rate, or for noise below the rate; for a sample, the frequency it plays as if its root frequency were
  * this, so at most 65535 times faster than recorded.
  * @return Whether it's changed: false if the voice is NULL or deinitialized,
  * the frequency's out of range, or it's a sample without a root frequency.
@@ -106,3 +107,15 @@ bool snd_voice_set_pan(snd_voice_t *voice, float pan);
  * that's being held is ramped to.
  */
 bool snd_voice_set_envelope(snd_voice_t *voice, const snd_envelope_t *envelope);
+
+/**
+ * @brief Change a square's duty, from the mixer's next block.
+ * @ingroup SoundControl
+ * @param voice The voice, a square.
+ * @param duty The part of each turn it's high for, above 0 and below 1. At
+ * 0.5 it's square; nearer 0 or 1, a narrow pulse, thinner and more nasal.
+ * Swept while it plays, it shimmers.
+ * @return Whether it's changed: false if the voice is NULL or deinitialized,
+ * isn't a square, or the duty's out of range.
+ */
+bool snd_voice_set_duty(snd_voice_t *voice, float duty);
