@@ -8,7 +8,8 @@
 // from its start each time it's started; at half its rate, interpolated
 // between its frames; at another frequency from its root, faster or slower,
 // and refused a frequency without one; looped from loop_start until it's
-// stopped; and converted from another rate.
+// stopped, and wrapped at once, however fast; and converted from another
+// rate. One that plays through on a block's last frame stops then.
 
 #define RATE 48000
 #define BLOCK 480
@@ -125,6 +126,34 @@ test_main_sys(0) {
   test_assert(_samples[3] == (_sample[1] + _sample[2]) / 2);
   test_assert(_silent_from(LENGTH * 2));
   snd_voice_deinit(voice);
+
+  // Played through on the block's last frame: stopped then, so it starts
+  // again at once
+  sample.root = 0.0f;
+  voice = _voice(mixer, &sample);
+  snd_voice_start(voice);
+  snd_mixer_fill(NULL, _samples, LENGTH, mixer);
+  test_assert(_samples[LENGTH - 1] == _sample[LENGTH - 1]);
+  test_assert(!snd_voice_playing(voice));
+  snd_voice_start(voice);
+  _fill(mixer);
+  test_assert(_samples[0] == _sample[0] && _samples[1] == _sample[1]);
+  snd_voice_deinit(voice);
+
+  // A loop of one frame, at the fastest: its frame from the second on
+  sample.root = 1.0f;
+  sample.loop = true;
+  sample.loop_start = LENGTH - 1;
+  voice = _voice(mixer, &sample);
+  test_assert(snd_voice_set_frequency(voice, 65535.0f));
+  snd_voice_start(voice);
+  _fill(mixer);
+  test_assert(_samples[0] == _sample[0]);
+  for (size_t i = 1; i < BLOCK; i++) {
+    test_assert(_samples[i] == _sample[LENGTH - 1]);
+  }
+  snd_voice_deinit(voice);
+  _fill(mixer);
 
   // Looped from frame 50, interpolated across the join, until it's stopped
   sample.root = 0.0f;
