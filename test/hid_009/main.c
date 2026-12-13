@@ -56,6 +56,21 @@ test_main_hw(0) {
   test_assert(hid_device_userdata(device) == &userdata_sentinel);
   test_assert(hid_device_handle(device) == uart);
 
+  // The first poll's event is registration's, for whatever arrived before:
+  // taken first, so the one below must be the UART's callback's
+  bool got_initial = false;
+  uint64_t initial_start = sys_timestamp_ms();
+  while (!got_initial && sys_timestamp_ms() - initial_start < 1000) {
+    hid_poll(instance);
+    hid_event_t *event = (hid_event_t *)sys_event_queue_try_pop(queue);
+    if (event != NULL) {
+      test_assert(event->type == hid_event_type_iostream && event->device == device);
+      got_initial = true;
+      hid_event_free(event);
+    }
+  }
+  test_assert(got_initial);
+
   // Write a burst - it loops back to RX in hardware, so a real
   // read-readiness event must fire.
   test_assert(sys_iostream_write(uart, "ping", 4) == 4);
