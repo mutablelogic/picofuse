@@ -6,8 +6,9 @@
 // and a UDP one which deinitialize themselves from their accept callback, and a
 // connection which closes itself from its read callback while the peer's still
 // connected. Each would wait on its own thread. Once each is done, the port can
-// be listened on again, so the socket's closed. Skips where there's no real net
-// backend.
+// be listened on again, so the socket's closed; and the connection's closed when
+// its close callback's called, as the peer sees its end then. Skips where
+// there's no real net backend.
 
 #define NET_032_PORT 17832
 #define NET_032_WAIT_MS (5 * 1000)
@@ -21,6 +22,11 @@ static sys_atomic_t g_ready; // a connection's read callback is set
 // connection at a time, so it's reset before each.
 static char g_buf[4];
 static size_t g_got;
+
+// The peer of the connection which closes itself, and whether it had seen the
+// connection's end when its close callback was called
+static sys_iostream_t *g_client;
+static sys_atomic_t g_peer_ended;
 
 // Waits for a flag to be set, and clears it
 static bool _wait(sys_atomic_t *flag) {
@@ -99,12 +105,23 @@ static void _listener_once(net_proto_t proto, const net_addr_t *loopback) {
 ///////////////////////////////////////////////////////////////////////////////
 // A CONNECTION WHICH CLOSES ITSELF
 
+// The connection's closed, so its peer sees its end, within a while
+static void _on_close(void *user) {
+  (void)user;
+  uint64_t start = sys_timestamp_ms();
+  while (!sys_iostream_eof(g_client) && sys_timestamp_ms() - start < 2000) {
+    sys_sleep_ms(NET_032_POLL_MS);
+  }
+  sys_atomic_set(&g_peer_ended, sys_iostream_eof(g_client) ? 1 : 0);
+}
+
 static void _on_read(sys_iostream_t *conn, sys_iostream_mode_t event, void *userdata) {
   (void)event;
   (void)userdata;
   g_got += sys_iostream_read(conn, g_buf + g_got, sizeof(g_buf) - g_got);
   if (g_got == sizeof(g_buf) && memcmp(g_buf, "ping", 4) == 0) {
     sys_iostream_write(conn, "pong", 4);
+    test_assert(sys_iostream_set_close_callback(conn, _on_close, NULL));
     sys_iostream_close(conn); // from its own thread, mid-loop
     sys_atomic_set(&g_done, 1);
   }
@@ -148,12 +165,15 @@ test_main_sys(0) {
     g_got = 0;
     sys_iostream_t *client = _connect(net_proto_tcp, &loopback);
     test_assert(client != NULL);
+    g_client = client;
+    sys_atomic_set(&g_peer_ended, 0);
     test_assert(_wait(&g_ready)); // so the ping isn't before the callback
     test_assert(sys_iostream_write(client, "ping", 4) == 4);
     char buf[4];
     test_assert(_read(client, buf, sizeof(buf)) == sizeof(buf));
     test_assert(memcmp(buf, "pong", 4) == 0);
     test_assert(_wait(&g_done));
+    test_assert(sys_atomic_get(&g_peer_ended) == 1);
     sys_iostream_close(client);
   }
   net_listener_deinit(listener);

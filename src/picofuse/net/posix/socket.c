@@ -439,12 +439,14 @@ static void _net_conn_ctx_free(_net_conn_ctx_t *ctx) {
 }
 
 // Wakes the thread, rather than waiting for its poll() to time out. From the
-// thread's own callback, the thread frees it instead, once that returns.
+// thread's own callback, the connection's shut down now, as the peer sees it
+// closed, and the thread frees the rest once that returns.
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
   sys_atomic_set(&ctx->running, 0);
   if (_net_conn_calling == ctx) {
-    ctx->released = true; // its thread frees it, once its callback returns
+    shutdown(ctx->fd, SHUT_RDWR); // the descriptor's the thread's until then
+    ctx->released = true;         // its thread frees it, once its callback returns
     return;
   }
   char c = 1;

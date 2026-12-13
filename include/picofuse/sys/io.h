@@ -267,7 +267,8 @@ typedef void (*sys_iostream_close_t)(void *user);
  * @return true, or false if stream is NULL.
  *
  * There's one, which replaces any set before. It's set while nothing else is
- * closing the stream.
+ * closing the stream. It shouldn't wait long, as a stream can be closed from
+ * its own readiness callback, or from inside a network stack.
  */
 extern bool sys_iostream_set_close_callback(sys_iostream_t *stream,
                                             sys_iostream_close_t callback,
