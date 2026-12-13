@@ -10,6 +10,7 @@ picofuse_library(
     LIBRARIES picosdk
     SOURCES
         ../addr/addr.c
+        ../url/url.c
         ../lock.c
         ../hid.c
         ../ntp/ntp.c

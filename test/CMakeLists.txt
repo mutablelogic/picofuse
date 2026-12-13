@@ -2077,3 +2077,10 @@ target_compile_definitions(net_034 PRIVATE
 	WIFI_SSID="$ENV{WIFI_SSID}"
 	WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
 )
+
+# net_url_t: parsing, writing, escaping, and resolving RFC 3986's examples -
+# pure logic, so it runs on every platform - see net_035/main.c
+picofuse_test(net_035
+	net_035/main.c
+	LIBRARIES picofuse-net
+)
