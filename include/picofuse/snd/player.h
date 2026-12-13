@@ -147,8 +147,9 @@ void snd_player_deinit(snd_player_t *player);
  * @param player The player.
  * @param source Its bytes, which the player has from here, and closes once
  * it's done with them.
- * @return Whether it's going to: false if an argument's NULL, when the
- * source is closed.
+ * @return Whether it's going to: false, with the source closed, if an
+ * argument's NULL, or the player's queue is full and there's nothing
+ * playing to try again.
  *
  * The source is read to its end. One that calls back when it's readable
  * (see sys_iostream_set_callback()), such as a socket, is waited for when
@@ -228,6 +229,7 @@ bool snd_player_event_owned(sys_event_t event);
  * @ingroup SoundPlayer
  * @param event An event for which snd_player_event_owned() is true.
  * @return Whether it was handled: false if it's not a player's, or the
- * player's been freed since, or another worker's handling one of its events.
+ * player's been freed since. If another worker's handling one of its
+ * events, it waits for that to finish.
  */
 bool snd_player_pump(sys_event_t event);

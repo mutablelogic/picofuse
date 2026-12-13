@@ -83,6 +83,7 @@ struct snd_mp3_t {
   int16_t out[_SND_MP3_SAMPLES * 2];
   uint64_t position; // the next to call back with
   bool finished;     // called back with its end
+  bool done;         // flushed to its end: what's written next is a new MP3
 
   // Where packets start: every so many, from the first
   uint32_t index[_SND_MP3_INDEX];
@@ -447,6 +448,10 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
   if (mp3 == NULL) {
     return 0;
   }
+  // A new MP3 after one that's done: reset only now, so it can still seek
+  if (data != NULL && mp3->done) {
+    _snd_mp3_reset(mp3);
+  }
   // What's held first
   mp3->flushing = data == NULL;
   bool called = _snd_mp3_take(mp3);
@@ -455,7 +460,7 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
     // Once there's nothing more, or it's called back with its end
     if (!called || mp3->finished) {
       _snd_mp3_finish(mp3);
-      _snd_mp3_reset(mp3);
+      mp3->done = true;
     }
     return 0;
   }
@@ -528,5 +533,6 @@ int64_t snd_mp3_seek(snd_mp3_t *mp3, uint64_t frame) {
   mp3->target = raw;
   mp3->position = frame;
   mp3->finished = false;
+  mp3->done = false;
   return (int64_t)mp3->offset;
 }

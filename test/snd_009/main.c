@@ -15,8 +15,11 @@
 // ended; another, at another rate and channels, then sought in, paused where
 // it is and resumed, sought past its end, playing on, and played to its end.
 // Stopped, and silent. What isn't an MP3 fails. Played instead of what's
-// playing: ended once, for that. Its gain to 0, silent. Freed, once its
-// mixer's let go of it, it's made again.
+// playing: ended once, for that. Sought back once it's all been decoded,
+// it plays from there. Played while a stop waits for it to fade out, it
+// plays. Its gain to 0, silent. Freed, once its
+// mixer's let go of it, it's made again; played with its queue full and
+// nothing playing, it's refused, and stopped.
 
 #define RATE 48000
 #define BLOCK 256
@@ -224,6 +227,36 @@ test_main_sys(0) {
   test_assert(snd_player_state(player).duration_ms == 2000);
   test_assert(_position(player) >= 1990);
 
+  // Sought back once it's all been decoded, near its end: from there
+  test_assert(snd_player_play(player, _source(1, _low_mp3, _low_mp3_len)));
+  _until_position(player, 1900); // its last 170 ms held
+  test_assert(snd_player_seek(player, 200));
+  _blocks(20);
+  at = _position(player);
+  sys_printf("low: sought back to 200, at %u ms after 20 blocks\n",
+             (unsigned)at);
+  test_assert(at >= 200 && at < 200 + 20 * BLOCK * 1000 / RATE);
+  _until_called(5);
+  test_assert(_ended == 4 && _failed == 1);
+  _WAS_TOLD(snd_player_playing, snd_player_ended);
+
+  // Played while a stop's waiting for it to fade out: played
+  test_assert(snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
+  _blocks(30);
+  snd_player_stop(player);
+  sys_event_t event;
+  while ((event = sys_event_queue_try_pop(_queue)) != NULL) {
+    test_assert(snd_player_pump(event));
+  }
+  test_assert(snd_player_play(player, _source(1, _low_mp3, _low_mp3_len)));
+  test_assert(_event(player) == snd_player_playing);
+  _until_called(6);
+  test_assert(_ended == 5 && _failed == 1);
+  test_assert(_event(player) == snd_player_ended);
+  test_assert(_position(player) >= 1990);
+  _WAS_TOLD(snd_player_playing, snd_player_stopped, snd_player_playing,
+            snd_player_ended);
+
   // Its gain to 0: silent, once it's ramped there
   test_assert(snd_player_play(player, _source(2, _low_mp3, _low_mp3_len)));
   _until_position(player, 200);
@@ -239,6 +272,20 @@ test_main_sys(0) {
   test_assert(_mixer != NULL);
   player = snd_player_init_mp3(_queue, _mixer, _callback, NULL);
   test_assert(player != NULL);
+
+  // Played with its queue full, and nothing playing: refused, and stopped
+  size_t full = 0;
+  while (sys_event_queue_try_push(_queue, (sys_event_t)_buffers)) {
+    full++;
+  }
+  test_assert(full > 0);
+  test_assert(!snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
+  test_assert(_event(player) == snd_player_stopped);
+  while (sys_event_queue_try_pop(_queue) != NULL) {
+  }
+  test_assert(snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
+  _until_called(7);
+  test_assert(_event(player) == snd_player_ended);
   snd_mixer_deinit(_mixer);
   snd_player_deinit(player);
   sys_event_queue_deinit(_queue);

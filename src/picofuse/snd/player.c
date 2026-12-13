@@ -146,15 +146,17 @@ static inline bool _snd_player_halted(uint32_t event) {
   return event != snd_player_playing && event != snd_player_paused;
 }
 
-// Posts its event, unless one's posted already
-static void _snd_player_post(snd_player_t *player) {
+// Posts its event, unless one's posted already. False if the queue's full
+static bool _snd_player_post(snd_player_t *player) {
   uint32_t expected = 0;
   if (!sys_atomic_compare_swap(&player->posted, &expected, 1)) {
-    return;
+    return true;
   }
   if (!sys_event_queue_try_push(player->queue, (sys_event_t)player)) {
-    sys_atomic_set(&player->posted, 0); // the mixer tries again
+    sys_atomic_set(&player->posted, 0); // the mixer tries again, if playing
+    return false;
   }
+  return true;
 }
 
 // Whether there's something for an event to do, with room, or not, in its
@@ -323,6 +325,18 @@ static void _snd_player_close(sys_iostream_t **source) {
   }
 }
 
+// What an action leaves it as, unless it's been asked to move since, which
+// set what it's to be already. True if it was set
+static bool _snd_player_settle(snd_player_t *player, uint32_t event) {
+  _SND_PLAYER_LOCK();
+  bool settled = player->asked == player->taken;
+  if (settled) {
+    sys_atomic_set(&player->state, event);
+  }
+  _SND_PLAYER_UNLOCK();
+  return settled;
+}
+
 // Plays from scratch: the decoder and the stream
 static void _snd_player_restart(snd_player_t *player, uint32_t frame) {
   player->read = player->decoded = player->waiting = player->broken = false;
@@ -337,7 +351,7 @@ static void _snd_player_act(snd_player_t *player) {
     _snd_player_close_source(player);
     snd_mp3_reset(player->mp3);
     _snd_player_restart(player, 0);
-    sys_atomic_set(&player->state, snd_player_stopped);
+    _snd_player_settle(player, snd_player_stopped);
     break;
   case _snd_player_play:
     _snd_player_open_source(player, player->action_source);
@@ -361,7 +375,7 @@ static void _snd_player_act(snd_player_t *player) {
         // The decoder's moved, but the source can't: it's lost its place
         _snd_player_close_source(player);
         _snd_player_restart(player, 0);
-        sys_atomic_set(&player->state, snd_player_failed);
+        _snd_player_settle(player, snd_player_failed);
       }
     } else if (sys_atomic_get(&player->state) == snd_player_playing) {
       snd_voice_start(player->voice); // on where it was
@@ -428,7 +442,9 @@ static void _snd_player_take(snd_player_t *player) {
 // What an event does
 static void _snd_player_step(snd_player_t *player) {
   _snd_player_take(player);
-  if (player->waiting && sys_atomic_get(&player->readable) != 0) {
+  // Readiness, taken even if there's no room to read yet, or it'd post again
+  if (sys_atomic_get(&player->readable) != 0) {
+    sys_atomic_set(&player->readable, 0);
     player->waiting = false;
   }
 
@@ -450,8 +466,9 @@ static void _snd_player_step(snd_player_t *player) {
         !_snd_player_halted(state) && stream != NULL &&
         sys_atomic_get(&stream->head) == sys_atomic_get(&stream->tail)) {
       _snd_player_close_source(player);
-      sys_atomic_set(&player->state, snd_player_ended);
-      state = snd_player_ended;
+      if (_snd_player_settle(player, snd_player_ended)) {
+        state = snd_player_ended;
+      }
     }
   }
   // An MP3 frame at most, from its source
@@ -461,8 +478,6 @@ static void _snd_player_step(snd_player_t *player) {
       (stream == NULL || snd_stream_room(stream) >= _SND_PLAYER_MOST)) {
     if (player->data_pos == player->data_len && !player->read &&
         !player->waiting) {
-      // Called back after this reads nothing: read again
-      sys_atomic_set(&player->readable, 0);
       player->data_pos = 0;
       player->data_len = sys_iostream_read(player->source,
                                            (char *)player->data,
@@ -489,7 +504,7 @@ static void _snd_player_step(snd_player_t *player) {
   if (((player->decoded && !player->known) || player->broken) &&
       !_snd_player_halted(state)) {
     _snd_player_close_source(player);
-    sys_atomic_set(&player->state, snd_player_failed);
+    _snd_player_settle(player, snd_player_failed);
   }
 
   // Its voice started, once there's enough of this MP3 to play: written
@@ -649,8 +664,25 @@ bool snd_player_play(snd_player_t *player, sys_iostream_t *source) {
   if (superseded != NULL) {
     sys_iostream_close(superseded);
   }
-  _snd_player_post(player);
-  return true;
+  if (_snd_player_post(player)) {
+    return true;
+  }
+  // The queue's full. With a voice, the mixer posts again; without one,
+  // nothing would, so it's undone, unless an event's taken it already
+  bool undone = false;
+  _SND_PLAYER_LOCK();
+  if (player->stream == NULL && player->next == source) {
+    player->next = NULL;
+    player->request &= ~_SND_PLAYER_PLAY;
+    sys_atomic_set(&player->state, snd_player_stopped);
+    sys_atomic_set(&player->moving_ms, _SND_PLAYER_NOWHERE);
+    undone = true;
+  }
+  _SND_PLAYER_UNLOCK();
+  if (undone) {
+    sys_iostream_close(source);
+  }
+  return !undone;
 }
 
 void snd_player_pause(snd_player_t *player) {
@@ -772,9 +804,15 @@ bool snd_player_pump(sys_event_t event) {
     return false;
   }
   snd_player_t *player = (snd_player_t *)event;
+  // Another thread may be just finishing the last event, which posted this
+  // one: it's waited for, rather than the event dropped
   uint32_t expected = 0;
-  if (!sys_atomic_compare_swap(&player->pumping, &expected, 1)) {
-    return false;
+  while (!sys_atomic_compare_swap(&player->pumping, &expected, 1)) {
+    if (sys_atomic_get(&player->used) != _SND_PLAYER_USED) {
+      return false;
+    }
+    expected = 0;
+    sys_sleep_ms(1);
   }
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   if (sys_atomic_get(&player->used) != _SND_PLAYER_USED) {
@@ -783,12 +821,14 @@ bool snd_player_pump(sys_event_t event) {
   }
   _snd_player_step(player);
 
-  // Then another, if there's more to do
-  sys_atomic_set(&player->pumping, 0);
+  // Then another, if there's more to do: before it lets go, as deinit waits
+  // for that, and may free its stream
+  bool room = _snd_player_room(player);
   sys_atomic_set(&player->posted, 0);
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
-  if (_snd_player_work(player, _snd_player_room(player))) {
+  if (_snd_player_work(player, room)) {
     _snd_player_post(player);
   }
+  sys_atomic_set(&player->pumping, 0);
   return true;
 }

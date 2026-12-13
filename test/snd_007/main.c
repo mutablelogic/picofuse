@@ -32,8 +32,9 @@
 // at its end, with the end; what's written after that is taken. An Info
 // header without its table of contents still has its LAME tag read. Without
 // an Info header, its length isn't known: written to the end, it calls back
-// with the rest, and the end; and then decodes another MP3 from its start,
-// as it does after flushing one whose length is known. A packet alone, with
+// with the rest, and the end; it can still be sought, and then decodes
+// another MP3 from its start, as it does after flushing one whose length is
+// known. A packet alone, with
 // nothing after it, is decoded when flushed.
 
 #define CBR_FRAMES 88200
@@ -315,6 +316,16 @@ test_main_sys(0) {
   sys_printf("without its header: %u frames\n", (unsigned)unknown.frames);
   test_assert(unknown.frames > CBR_FRAMES && unknown.frames % 1152 == 0);
   test_assert(unknown.end == unknown.frames);
+  // Still sought, after its end, until something new's written; and its end
+  // again, flushed
+  int64_t back = snd_mp3_seek(mp3, 0);
+  test_assert(back >= 0 && back < 4096);
+  _sink_t replay = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, audio + (size_t)back, 512, &replay,
+          4608);
+  test_assert(replay.calls > 0 && replay.first == 0 && replay.frames >= 4608);
+  _flush(mp3, &replay);
+  test_assert(replay.ended);
   _sink_t again = {.channels = 2};
   _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &again, UINT64_MAX);
   test_assert(again.first == 0 && again.info.frames == CBR_FRAMES);

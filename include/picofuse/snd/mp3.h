@@ -137,7 +137,8 @@ void snd_mp3_deinit(snd_mp3_t *mp3);
  * it's holding, a frame's worth a call, including a last frame with nothing
  * after it, and then with the end, if it hasn't already. After the call which
  * calls back with the end, or has nothing to call back with, what's written's
- * a new MP3.
+ * a new MP3, unless snd_mp3_seek() is called first: the MP3 can still be
+ * sought until then.
  */
 size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n);
 

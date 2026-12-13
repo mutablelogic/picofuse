@@ -306,8 +306,14 @@ static void _snd_voice_skip(snd_voice_t *voice) {
   uint32_t skips = sys_atomic_get(&stream->skips);
   if (skips != stream->skipped) {
     stream->skipped = skips;
-    sys_atomic_set(&stream->tail, sys_atomic_get(&stream->skip_to));
-    voice->position = 0;
+    // Only on: a clear during the last block may be behind where it took
+    // the tail, and a later clear's target may have been read already
+    uint32_t to = sys_atomic_get(&stream->skip_to);
+    uint32_t tail = sys_atomic_get(&stream->tail);
+    if ((int32_t)(to - tail) > 0) {
+      sys_atomic_set(&stream->tail, to);
+      voice->position = 0;
+    }
   }
 }
 
