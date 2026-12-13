@@ -1,0 +1,68 @@
+# Builds and tests picofuse on each pull request and push to main: it's built for
+# the host and tested there, and built for one board, to catch what only breaks on
+# a Pico.
+name: Test
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+# A new push to a pull request cancels its earlier run
+concurrency:
+    group: test-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    BOARD: pico2_w
+
+jobs:
+    test:
+        name: ${{ matrix.host }}
+        runs-on: ${{ matrix.runner }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - host: linux-amd64
+                      runner: ubuntu-26.04
+                    - host: darwin-arm64
+                      runner: macos-15
+        steps:
+            - name: Check out picofuse
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            - name: Install packages (Linux)
+              if: runner.os == 'Linux'
+              # Ubuntu's mirrors for x86 runners often refuse a package for a while, so
+              # it's tried again after a pause
+              run: |
+                  for attempt in 1 2 3 4 5; do
+                      sudo apt-get -o Acquire::Retries=5 update -qq &&
+                      sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
+                          build-essential cmake pkgconf python3 libssl-dev libusb-1.0-0-dev \
+                          libsdl3-dev linux-libc-dev libsystemd-dev \
+                          gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib &&
+                      exit 0
+                      echo "Attempt $attempt failed, trying again in a minute"
+                      sleep 60
+                  done
+                  exit 1
+
+            - name: Install packages (Mac)
+              if: runner.os == 'macOS'
+              run: |
+                  brew install openssl@3 libusb pkgconf sdl3
+                  brew install --cask gcc-arm-embedded
+
+            - name: Build for the host
+              run: make
+
+            - name: Test
+              working-directory: build/host
+              run: ctest --timeout 120 --output-on-failure
+
+            - name: Build for ${{ env.BOARD }}
+              run: make PICO_BOARD="$BOARD"
