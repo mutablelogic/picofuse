@@ -439,8 +439,8 @@ bool _net_listener_poll(hid_device_t *device) {
       if (!any) {
         break;
       }
-      if (!_net_hid_queue_accept(device, listener, stream, &remote,
-                                 remote_port)) {
+      if (!_net_hid_queue_accept(device, listener, listener->userdata, stream,
+                                 &remote, remote_port)) {
         return queued; // dropped, as there's no room
       }
       queued = true;
