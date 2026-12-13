@@ -65,6 +65,7 @@ test_main_hw(0) {
   uint64_t start = sys_timestamp_ms();
   while (!got_read_ready && sys_timestamp_ms() - start < 5000) {
     hw_poll();
+    hid_poll(instance); // which queues what's ready
     hid_event_t *event = (hid_event_t *)sys_event_queue_try_pop(queue);
     if (event != NULL) {
       test_assert(event->type == hid_event_type_iostream);
