@@ -1,4 +1,5 @@
 #include <picofuse/hid.h>
+#include <picofuse/hw.h>
 #include <picofuse/net.h>
 #include <picofuse/sys.h>
 #include <string.h>
@@ -8,7 +9,8 @@
 // loopback: a connection made and one accepted, whose streams are taken and
 // watched with hid_register_iostream(), a ping and its pong, the peer's end, a port nothing listens on, a
 // connection cancelled, an accepted one whose event's freed with its stream,
-// UDP, and the device only once. No hid_poll() waits. Skips where there's no
+// UDP, and the device only once. No hid_poll() waits. On a Pico, it's lwIP's
+// loopback interface, which needs no network joined. Skips where there's no
 // real net backend.
 
 #define NET_033_PORT 17833
@@ -135,7 +137,7 @@ static void _probe(net_listener_t *listener, sys_iostream_t *conn,
   sys_iostream_close(conn);
 }
 
-test_main_sys(0) {
+test_main_hw(0) {
   net_addr_t loopback = net_addr_v4(127, 0, 0, 1);
 
   // Whether there's a backend at all
