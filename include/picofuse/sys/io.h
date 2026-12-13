@@ -134,8 +134,9 @@ typedef void (*sys_iostream_callback_t)(sys_iostream_t *stream,
  * @return The stream, or NULL if it can't be opened, the mode's not one of
  * these, there's no stream left, or it isn't a Mac or Linux.
  *
- * Reads and writes don't block: a read returns 0 when nothing's waiting. A
- * stream opened for reading supports sys_iostream_set_callback(), so it can
+ * Reads and writes don't block: a read returns 0 when nothing's waiting, and
+ * sys_iostream_eof() is true once one has found its end, until it's sought.
+ * A stream opened for reading supports sys_iostream_set_callback(), so it can
  * be read when it's ready, rather than polled. sys_iostream_close() closes the
  * file.
  */

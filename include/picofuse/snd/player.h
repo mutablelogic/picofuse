@@ -135,8 +135,10 @@ void snd_player_deinit(snd_player_t *player);
  * @return Whether it's going to: false if an argument's NULL, when the
  * source is closed.
  *
- * The source is read to its end: a file, or another stream whose reads only
- * come back empty at its end.
+ * The source is read to its end. One that calls back when it's readable
+ * (see sys_iostream_set_callback()), such as a socket, is waited for when
+ * it's read nothing, until sys_iostream_eof() says it's ended; for one that
+ * doesn't, such as a file or a string, reading nothing is its end.
  */
 bool snd_player_play(snd_player_t *player, sys_iostream_t *source);
 
@@ -166,9 +168,9 @@ void snd_player_stop(snd_player_t *player);
  * @ingroup SoundPlayer
  * @param player The player.
  * @param ms Where, in milliseconds from its start.
- * @return Whether it's going to: false if the player's NULL or stopped. It
- * plays on where it was if it can't: before its first frame's been decoded,
- * past its end, or if the source can't seek.
+ * @return Whether it's going to: false if the player's NULL or stopped, its
+ * source can't seek, such as a socket, or its first frames haven't been
+ * decoded yet. It plays on where it was if it's past its end.
  */
 bool snd_player_seek(snd_player_t *player, uint32_t ms);
 
@@ -214,7 +216,8 @@ uint32_t snd_player_duration_ms(const snd_player_t *player);
  * @ingroup SoundPlayer
  * @param player The player.
  * @return How many of the mixer's blocks have had silence for want of
- * frames, since it was made; 0 if it's NULL.
+ * frames, since it was made; 0 if it's NULL. A source that's slow to be
+ * read, such as a socket, counts too.
  */
 uint32_t snd_player_underruns(const snd_player_t *player);
 
