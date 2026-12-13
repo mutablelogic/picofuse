@@ -38,9 +38,20 @@ static hid_event_t *_next(void) {
   return NULL;
 }
 
+// The next of the net device's events: a watched stream's readable events are
+// skipped, as one can still be queued once the stream's been read to its end
+static hid_event_t *_next_net(void) {
+  hid_event_t *event = _next();
+  while (event != NULL && event->type == hid_event_type_iostream) {
+    hid_event_free(event);
+    event = _next();
+  }
+  return event;
+}
+
 // How the connection with an id ended: its stream, or NULL if it failed
 static sys_iostream_t *_connected(uint32_t id) {
-  hid_event_t *event = _next();
+  hid_event_t *event = _next_net();
   net_connection_t connection;
   test_assert(event != NULL && net_event_connection(event, &connection));
   test_assert(connection.id == id);
@@ -51,14 +62,9 @@ static sys_iostream_t *_connected(uint32_t id) {
   return stream;
 }
 
-// A connection a listener accepted, taken, or left with its event. A watched
-// stream's readable events may come first, as one's queued once it's watched.
+// A connection a listener accepted, taken, or left with its event
 static sys_iostream_t *_accepted(net_listener_t *listener, bool take) {
-  hid_event_t *event = _next();
-  while (event != NULL && event->type == hid_event_type_iostream) {
-    hid_event_free(event);
-    event = _next();
-  }
+  hid_event_t *event = _next_net();
   net_accept_t accept;
   test_assert(event != NULL && net_event_accept(event, &accept));
   test_assert(accept.listener == listener && accept.remote_port != 0);
