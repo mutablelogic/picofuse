@@ -8,7 +8,7 @@ Copyright the picofuse contributors
 This product is licensed under the Apache License, Version 2.0 (see
 [LICENSE](LICENSE)). It builds against, and for Pico targets statically
 links, third-party components pulled in via the `third_party/pico-sdk`
-and `third_party/littlefs` submodules, and FatFs and TJpgDec, vendored in `third_party/fatfs` and `third_party/tjpgd`. Their licenses are reproduced in full alongside their source,
+and `third_party/littlefs` submodules, and FatFs, TJpgDec and the Android MP3 decoder, vendored in `third_party/fatfs`, `third_party/tjpgd` and `third_party/pvmp3`. Their licenses are reproduced in full alongside their source,
 and summarized here:
 
 ## Raspberry Pi Pico SDK
@@ -75,6 +75,31 @@ and summarized here:
 - License: TJpgDec license, a 1-clause BSD-style license, in the header of
   `third_party/tjpgd/tjpgd.c`
 
+## Android MP3 decoder (PacketVideo)
+
+- Path: `third_party/pvmp3`, from the Android Open Source Project
+  (<https://android.googlesource.com/platform/frameworks/av>,
+  `media/module/codecs/mp3dec`, commit
+  `e2f098935447ca4945946de5cb69db843fe3f003`): `src` and `include`, without
+  the ARM-mode assembly, which the RP2040's Cortex-M0+ can't run
+- Copyright: Copyright (C) 1998-2009 PacketVideo; Copyright (c) 2005-2008,
+  The Android Open Source Project
+- License: Apache-2.0 (see `third_party/pvmp3/NOTICE`), with Google's
+  disclaimer of patent rights in `third_party/pvmp3/patent_disclaimer.txt`
+- Changed for picofuse, each change marked "Changed for picofuse":
+  - `src/pv_mp3dec_fxd_op_c_equivalent.h`: 32-bit multiplies use 16-bit
+    products, as its header describes
+  - `src/pvmp3_huffman_parsing.cpp`: region ends kept within their table,
+    and no writes past a granule's 576 lines
+  - `src/pvmp3_dequantize_sample.cpp`, `src/pvmp3_mpeg2_stereo_proc.cpp`
+    and `src/pvmp3_reorder.cpp`: mixed blocks' long blocks end at line 72
+    for MPEG-2.5 at 8 kHz, not 36
+  - `src/pvmp3_dec_defs.h`: a 2 KB main data buffer, not 8 KB
+  - `src/pvmp3_dequantize_sample.cpp`, `src/pvmp3_stereo_proc.cpp` and
+    `src/pvmp3_mpeg2_stereo_proc.cpp`: mixed blocks' first long band has
+    its scale factor, and their intensity stereo starts after the band with
+    the last line, and covers short band 12 alone
+
 ## Pimoroni Presto ST7701 driver
 
 - Path: `src/picofuse/dev/st7701`, adapted from <https://github.com/pimoroni/presto>
@@ -121,4 +146,5 @@ Not all of the above are linked into every build:
 - the ST7701 driver: `pimoroni_presto`
 - the pico-extras I2S program: every board
 - TJpgDec: programs which decode JPEGs (`pix/jpeg.h`)
+- the Android MP3 decoder: programs which decode MP3s (`snd/mp3.h`)
 - BTstack and LittleFS: not yet linked, vendored for planned use
