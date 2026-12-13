@@ -903,6 +903,13 @@ picofuse_test(snd_009
 	LIBRARIES picofuse-snd
 )
 
+# snd_voice_deinit_wait(): returns once the voice is freed, at once if it's never
+# sounded, or after its release while another thread mixes - see snd_010/main.c
+picofuse_test(snd_010
+	snd_010/main.c
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

@@ -90,6 +90,7 @@ typedef struct {
 
 struct snd_voice_t {
   sys_atomic_t state;
+  sys_atomic_t *freed; // set once it's freed, for snd_voice_deinit_wait(), or NULL
   snd_mixer_t *mixer;
   uint8_t kind;
   snd_sample_t sample;  // for a sample, or a stream's rate
@@ -497,7 +498,13 @@ static void _snd_voice_reclaim(snd_voice_t *voice) {
   if (voice->kind == _snd_voice_stream) {
     sys_atomic_set(&voice->stream->voice, 0);
   }
+  // Told once it's free, as its slot's someone else's from then
+  sys_atomic_t *freed = voice->freed;
+  voice->freed = NULL;
   sys_atomic_set(&voice->state, _snd_voice_free);
+  if (freed != NULL) {
+    sys_atomic_set(freed, 1);
+  }
 }
 
 // Whether a gain and pan are in range: written so that NaN's refused too
@@ -788,6 +795,7 @@ static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
 
     // Not mixed while it's claimed: what's pending's taken from its first
     // block
+    voice->freed = NULL;
     voice->mixer = mixer;
     voice->kind = kind;
     if (sample != NULL) {
@@ -865,15 +873,13 @@ snd_voice_t *snd_voice_init_stream(snd_mixer_t *mixer, snd_stream_t *stream,
   return voice;
 }
 
-void snd_voice_deinit(snd_voice_t *voice) {
-  if (voice == NULL) {
-    return;
-  }
+// Releases a voice, to be freed once it's silent: false if it's been already
+static bool _snd_voice_release(snd_voice_t *voice) {
   uint32_t word = sys_atomic_get(&voice->state);
   do {
     uint32_t state = _SND_VOICE_STATE(word);
     if (state != _snd_voice_playing && state != _snd_voice_stopped) {
-      return;
+      return false;
     }
   } while (!sys_atomic_compare_swap(&voice->state, &word,
                                     _SND_VOICE_WITH(word, _snd_voice_releasing)));
@@ -885,6 +891,31 @@ void snd_voice_deinit(snd_voice_t *voice) {
   if (sys_atomic_get(&voice->mixer->filling) == 0 &&
       sys_atomic_get(&voice->level) == 0) {
     _snd_voice_reclaim(voice);
+  }
+  return true;
+}
+
+void snd_voice_deinit(snd_voice_t *voice) {
+  if (voice != NULL) {
+    _snd_voice_release(voice);
+  }
+}
+
+void snd_voice_deinit_wait(snd_voice_t *voice) {
+  if (voice == NULL) {
+    return;
+  }
+  // Set before it's released, as it can be freed at once
+  sys_atomic_t freed;
+  sys_atomic_init(&freed, 0);
+  voice->freed = &freed;
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if (!_snd_voice_release(voice)) {
+    voice->freed = NULL;
+    return;
+  }
+  while (sys_atomic_get(&freed) == 0) {
+    sys_sleep_ms(1);
   }
 }
 
