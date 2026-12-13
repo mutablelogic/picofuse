@@ -1,4 +1,4 @@
-#include <picofuse/net/url.h>
+#include <picofuse/net.h>
 #include <string.h>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -97,6 +97,17 @@ static void _put_escaped(_builder_t *b, const char *s, size_t n,
   }
 }
 
+// Write a part held as written: only what can't appear in it is escaped
+static void _put_raw(_builder_t *b, const char *s, net_url_part_t part) {
+  for (; *s != '\0'; s++) {
+    if (*s == '%') {
+      _put(b, '%');
+    } else {
+      _put_escaped(b, s, 1, part);
+    }
+  }
+}
+
 static void _put_port(_builder_t *b, uint16_t port) {
   char digits[5];
   int n = 0;
@@ -110,8 +121,19 @@ static void _put_port(_builder_t *b, uint16_t port) {
 }
 
 // The host, in brackets if it's an IPv6 address, and the port if there's one
+static bool _is_ipv6(const char *s, size_t n) {
+  char str[48];
+  net_addr_t addr;
+  if (n >= sizeof(str)) {
+    return false;
+  }
+  memcpy(str, s, n);
+  str[n] = '\0';
+  return net_addr_parse(str, &addr) && addr.family == net_addr_family_v6;
+}
+
 static void _put_host(_builder_t *b, const net_url_t *url) {
-  if (strchr(url->host, ':') != NULL) {
+  if (_is_ipv6(url->host, strlen(url->host))) {
     _put(b, '[');
     _puts(b, url->host);
     _put(b, ']');
@@ -221,10 +243,11 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
   bool host_raw = false;
   uint32_t port = 0;
 
-  // Every character is printable, and every escape is whole
+  // Only what a URI may contain, and every escape whole
   for (size_t i = 0; i < len; i++) {
-    unsigned char c = (unsigned char)str[i];
-    if (c <= 0x20 || c == 0x7F) {
+    char c = str[i];
+    if (!_keep(c, net_url_part_fragment) && c != '%' && c != '#' && c != '[' &&
+        c != ']') {
       return false;
     }
     if (c == '%' && (i + 2 >= len || _hex(str[i + 1]) < 0 || _hex(str[i + 2]) < 0)) {
@@ -261,6 +284,9 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
     }
     if (at != NULL) {
       const char *colon = _find(p, at, ":");
+      if (_find(p, at, "[]") != at) {
+        return false;
+      }
       user = _slice(p, colon);
       if (colon < at) {
         password = _slice(colon + 1, at);
@@ -272,13 +298,8 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
     const char *q;
     if (p < auth_end && *p == '[') {
       const char *close = _find(p, auth_end, "]");
-      if (close == auth_end || _find(p + 1, close, ":") == close) {
+      if (close == auth_end || !_is_ipv6(p + 1, (size_t)(close - p - 1))) {
         return false;
-      }
-      for (const char *s = p + 1; s < close; s++) {
-        if (_hex(*s) < 0 && *s != ':' && *s != '.') {
-          return false;
-        }
       }
       host = _slice(p + 1, close);
       host_raw = true;
@@ -301,12 +322,26 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
           return false;
         }
       }
+      // Not to be mistaken for no port
+      if (port == 0 && q + 1 < auth_end) {
+        return false;
+      }
     }
     p = auth_end;
   }
 
   // Path, absent when empty
   const char *path_end = _find(p, end, "?#");
+  if (scheme.p == NULL && host.p == NULL) {
+    // A relative path's first segment can't have a ':', or it'd be a scheme
+    const char *segment_end = _find(p, path_end, "/");
+    if (_find(p, segment_end, ":") != segment_end) {
+      return false;
+    }
+  }
+  if (_find(p, end, "[]") != end) {
+    return false;
+  }
   if (path_end > p) {
     path = _slice(p, path_end);
   }
@@ -341,13 +376,32 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
   if (!_write_part(w, user, net_url_part_userinfo, false, &u.user) ||
       !_write_part(w, password, net_url_part_userinfo, false, &u.password) ||
       !_write_part(w, host, net_url_part_host, host_raw, &u.host) ||
-      !_write_part(w, path, net_url_part_path, false, &u.path) ||
+      !_write_part(w, path, net_url_part_path, true, &u.path) ||
       !_write_part(w, query, net_url_part_query, true, &u.query) ||
       !_write_part(w, fragment, net_url_part_fragment, false, &u.fragment)) {
     return false;
   }
   *url = u;
   return true;
+}
+
+// Decode escaped letters, digits and "-._~" in place, which mean the same
+// either way (RFC 3986, section 6.2.2.2), so "%2E%2E" is removed as ".."
+static void _decode_unreserved(char *p) {
+  size_t o = 0;
+  for (size_t i = 0; p[i] != '\0'; i++) {
+    char c = p[i];
+    if (c == '%' && _hex(p[i + 1]) >= 0 && _hex(p[i + 2]) >= 0) {
+      char d = (char)((_hex(p[i + 1]) << 4) | _hex(p[i + 2]));
+      if (_is_alpha(d) || _is_digit(d) || d == '-' || d == '.' || d == '_' ||
+          d == '~') {
+        c = d;
+        i += 2;
+      }
+    }
+    p[o++] = c;
+  }
+  p[o] = '\0';
 }
 
 // Remove "." and ".." segments from a NUL-terminated path, in place: what's
@@ -442,10 +496,10 @@ size_t net_url_to_string(const net_url_t *url, char *buf, size_t cap) {
       _puts(&b, "./");
     }
   }
-  _put_escaped(&b, path, strlen(path), net_url_part_path);
+  _put_raw(&b, path, net_url_part_path);
   if (url->query != NULL) {
     _put(&b, '?');
-    _puts(&b, url->query);
+    _put_raw(&b, url->query, net_url_part_fragment);
   }
   if (url->fragment != NULL) {
     _put(&b, '#');
@@ -468,10 +522,10 @@ size_t net_url_to_request(const net_url_t *url, char *buf, size_t cap) {
   if (path[0] != '/') {
     _put(&b, '/');
   }
-  _put_escaped(&b, path, strlen(path), net_url_part_path);
+  _put_raw(&b, path, net_url_part_path);
   if (url != NULL && url->query != NULL) {
     _put(&b, '?');
-    _puts(&b, url->query);
+    _put_raw(&b, url->query, net_url_part_fragment);
   }
   return _end(&b);
 }
@@ -595,6 +649,7 @@ bool net_url_resolve(const net_url_t *base, const char *ref, size_t len,
   }
 
   if (path != NULL) {
+    _decode_unreserved(path);
     _remove_dots(path);
     if (path[0] == '\0') {
       t.path = NULL;

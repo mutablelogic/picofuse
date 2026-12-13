@@ -6,13 +6,14 @@
  *
  * A net_url_t is a URL in parts (RFC 3986), each a C string, or NULL when
  * the URL hasn't one. It's transparent: set its fields to build one, and
- * read them after net_url_parse(), which decodes each part into a buffer
+ * read them after net_url_parse(), which writes each part into a buffer
  * the fields then point into. Nothing is allocated.
  *
- * Every part but the query is held decoded, and is escaped again by its own
- * rules when written. The query is held as written, since how it's divided
- * into keys and values is up to whoever reads it: escape each key and value
- * with @ref net_url_part_query when building one.
+ * The path and query are held as written, still escaped, so that an escaped
+ * '/', '?' or '&' stays part of a segment, key or value rather than becoming
+ * a delimiter. Decode a segment, key or value with net_url_parse_escaped()
+ * when reading one, and escape it with net_url_escape() when building one.
+ * The other parts are held decoded, and escaped again when written.
  *
  * The conventions are those of sys/string.h. A parser takes a string and
  * its length, 0 for up to its terminator, and fails on anything but exactly
@@ -23,7 +24,7 @@
  * char out[128];
  * net_url_t url;
  * if (net_url_parse("http://example.com/a%20b?x=1", 0, &url, out, sizeof(out))) {
- *   // url.host "example.com", url.path "/a b", url.query "x=1"
+ *   // url.host "example.com", url.path "/a%20b", url.query "x=1"
  *   char req[128];
  *   net_url_to_request(&url, req, sizeof(req)); // "/a%20b?x=1"
  *   uint16_t port = net_url_port(&url);         // 80
@@ -58,7 +59,7 @@ typedef struct {
   const char *host;     ///< Decoded; an IPv6 address without its brackets.
                         ///< Not NULL whenever there's an authority ("//")
   uint16_t port;        ///< As written, or 0 for none
-  const char *path;     ///< Decoded
+  const char *path;     ///< As written, still escaped
   const char *query;    ///< As written, still escaped, without the '?'
   const char *fragment; ///< Decoded, without the '#'
 } net_url_t;
@@ -88,8 +89,9 @@ typedef enum {
  * @ingroup NetworkURL
  * @param str The URL. Always NUL-terminated if len is 0.
  * @param len Its length, or 0 for up to its NUL terminator. Either way, str
- * must be exactly one URL and nothing else: no spaces or control characters,
- * and every '%' followed by two hex digits.
+ * must be exactly one URL and nothing else: only what RFC 3986 allows - no
+ * spaces, control characters or bytes over 0x7F - brackets only around an
+ * IPv6 address, and every '%' followed by two hex digits.
  * @param url Where to put the parts, which point into out. Left unchanged
  * unless it's parsed.
  * @param out Where the parts are written, each NUL-terminated. It may be str
@@ -97,8 +99,9 @@ typedef enum {
  * in, say - since no part is written later in out than it's found in str. The
  * byte after str's length may then be overwritten.
  * @param cap Capacity of out. One more than str's length always fits.
- * @return true if it's parsed, false if it isn't a URL, a part decodes to a
- * NUL, the port is more than 65535, or out is too small. On false, out may
+ * @return true if it's parsed, false if it isn't a URL, a decoded part has
+ * a NUL, the port is 0 or more than 65535, a relative path's first segment
+ * has a ':', or out is too small. On false, out may
  * have been written to.
  */
 extern bool net_url_parse(const char *str, size_t len, net_url_t *url,
@@ -107,7 +110,9 @@ extern bool net_url_parse(const char *str, size_t len, net_url_t *url,
 /**
  * @brief Write a URL.
  * @ingroup NetworkURL
- * @param url The URL, each part but its query escaped as it's written.
+ * @param url The URL. Its path and query are written as they are, but for
+ * any character which can't appear in them, which is escaped; the other parts
+ * are escaped as they're written.
  * @param buf Destination buffer, or NULL to just get the length.
  * @param cap Capacity of buf, including the NUL terminator, which is always
  * written if cap is more than 0.
@@ -138,8 +143,8 @@ extern size_t net_url_to_host(const net_url_t *url, char *buf, size_t cap);
  * @param buf Destination buffer, or NULL to just get the length.
  * @param cap Capacity of buf, including the NUL terminator, which is always
  * written if cap is more than 0.
- * @return The length, as net_url_to_string(). The path is escaped, and is "/"
- * when there's none; the fragment is never written.
+ * @return The length, as net_url_to_string(). The path and query are written as
+ * by net_url_to_string(), and the path is "/" when there's none; the fragment is never written.
  */
 extern size_t net_url_to_request(const net_url_t *url, char *buf, size_t cap);
 
@@ -198,8 +203,10 @@ extern ptrdiff_t net_url_parse_escaped(const char *str, size_t len,
  * @param cap Capacity of out. Room for ref, base written by
  * net_url_to_string(), and 8 bytes more, always fits.
  * @return true if it's resolved, false if ref isn't a reference, as for
- * net_url_parse(), or out is too small. The path has its "." and ".."
- * segments removed (RFC 3986, section 5.2).
+ * net_url_parse(), or out is too small. The path has its escaped letters,
+ * digits and "-._~" decoded, then its "." and ".." segments removed (RFC
+ * 3986, sections 6.2.2.2 and 5.2), so it's the way for a server to normalize
+ * a request's target: resolve it against a base whose path is "/".
  */
 extern bool net_url_resolve(const net_url_t *base, const char *ref, size_t len,
                             net_url_t *url, char *out, size_t cap);

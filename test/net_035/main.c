@@ -45,7 +45,7 @@ test_main_sys(0) {
   test_assert_strequal(url.password, "p:ss");
   test_assert_strequal(url.host, "Example.com");
   test_assert(url.port == 8080);
-  test_assert_strequal(url.path, "/a b/c");
+  test_assert_strequal(url.path, "/a%20b/c");
   test_assert_strequal(url.query, "x=1&y=%41");
   test_assert_strequal(url.fragment, "f g");
   test_assert(net_url_port(&url) == 8080);
@@ -68,12 +68,26 @@ test_main_sys(0) {
   url = _parse("https://[::1]:443/", "https://[::1]:443/", out, sizeof(out));
   test_assert_strequal(url.host, "::1");
   test_assert(net_url_port(&url) == 443);
+  url = _parse("http://[2001:db8::192.0.2.1]", "http://[2001:db8::192.0.2.1]", out,
+               sizeof(out));
+
+  // A host with a ':' which isn't an IPv6 address
+  url = _parse("custom://example%3Aname/", "custom://example%3Aname/", out,
+               sizeof(out));
+  test_assert_strequal(url.host, "example:name");
+
+  // An escaped '/' stays in its segment
+  url = _parse("http://h/a%2Fb/c", "http://h/a%2Fb/c", out, sizeof(out));
+  net_url_to_request(&url, buf, sizeof(buf));
+  test_assert_strequal(buf, "/a%2Fb/c");
 
   // References, and paths which mustn't be read as something else
   url = _parse("a/b?q", "a/b?q", out, sizeof(out));
   test_assert(url.scheme == NULL && url.host == NULL);
   url = _parse("mailto:x@y", "mailto:x@y", out, sizeof(out));
   test_assert_strequal(url.path, "x@y");
+  url = _parse("./1:foo", "./1:foo", out, sizeof(out));
+  url = _parse("a/b:c", "a/b:c", out, sizeof(out));
   url = _parse("./a:b", "./a:b", out, sizeof(out));
   test_assert_strequal(url.path, "./a:b");
   url.path = "a:b";
@@ -84,10 +98,13 @@ test_main_sys(0) {
   test_assert_strequal(buf, "/.//x");
 
   // Not URLs, and url unchanged
-  const char *bad[] = {"http://h/a b", "http://h/%4",     "http://h/%zz",
-                       "http://h:65536", "http://h:8x",    "http://[::1",
-                       "http://[h]",     "http://[::1]x",  "http://h/%00",
-                       "http://h]/"};
+  const char *bad[] = {
+      "http://h/a b",    "http://h/%4",     "http://h/%zz",   "http://h:65536",
+      "http://h:8x",     "http://[::1",     "http://[h]",     "http://[::1]x",
+      "http://h#%00",    "http://u%00@h",   "http://h]/",     "http://h/a[b",
+      "http://h:0/",     "http://h:00",     "http://h/?q=<x>", "http://h/a\\b",
+      "http://h/\xc3\xa9", "http://[1:2]/", "http://[:::]/",  "1:foo",
+      ":foo",            "http://u[@h/"};
   url.scheme = "unchanged";
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     test_assert(!net_url_parse(bad[i], 0, &url, out, sizeof(out)));
@@ -110,7 +127,7 @@ test_main_sys(0) {
   test_assert(net_url_parse(line, 0, &url, line, sizeof(line)));
   test_assert(_equal(url.scheme, "http") && _equal(url.user, "uA"));
   test_assert(_equal(url.password, "p") && _equal(url.host, "::1"));
-  test_assert(url.port == 8080 && _equal(url.path, "/a b/c"));
+  test_assert(url.port == 8080 && _equal(url.path, "/a%20b/c"));
   test_assert(_equal(url.query, "x=%41") && _equal(url.fragment, "f g"));
   net_url_to_string(&url, buf, sizeof(buf));
   test_assert_strequal(buf, "http://uA:p@[::1]:8080/a%20b/c?x=%41#f%20g");
@@ -119,24 +136,36 @@ test_main_sys(0) {
   size_t target_len = strlen("/a%2Fb/../c?k=v");
   test_assert(net_url_parse(target, target_len, &url, target,
                             sizeof(request) - 4));
-  test_assert(_equal(url.path, "/a/b/../c") && _equal(url.query, "k=v"));
+  test_assert(_equal(url.path, "/a%2Fb/../c") && _equal(url.query, "k=v"));
   test_assert(url.scheme == NULL && url.host == NULL);
   test_assert(strcmp(target + target_len + 1, "HTTP/1.1\r\n") == 0);
 
+  // Normalized, as a server would, against a root
+  net_url_t root = {.path = "/"};
+  char normal[64];
+  test_assert(net_url_resolve(&root, "/a%2Fb/%2E%2E/c/./%7Ed?k", 0, &url, normal,
+                              sizeof(normal)));
+  test_assert(_equal(url.path, "/c/~d") && _equal(url.query, "k"));
+  test_assert(net_url_resolve(&root, "/../../etc", 0, &url, normal, sizeof(normal)));
+  test_assert_strequal(url.path, "/etc");
+
   // Building one, and the request
   net_url_t built = {.scheme = "http", .host = "example.com",
-                     .path = "dir/a b?#%", .query = "k=v", .fragment = "x"};
+                     .path = "dir/a b?#%2F", .query = "k=a b", .fragment = "x"};
   test_assert(net_url_to_string(&built, buf, sizeof(buf)) ==
-              strlen("http://example.com/dir/a%20b%3F%23%25?k=v#x"));
-  test_assert_strequal(buf, "http://example.com/dir/a%20b%3F%23%25?k=v#x");
+              strlen("http://example.com/dir/a%20b%3F%23%2F?k=a%20b#x"));
+  test_assert_strequal(buf, "http://example.com/dir/a%20b%3F%23%2F?k=a%20b#x");
   net_url_to_request(&built, buf, sizeof(buf));
-  test_assert_strequal(buf, "/dir/a%20b%3F%23%25?k=v");
+  test_assert_strequal(buf, "/dir/a%20b%3F%23%2F?k=a%20b");
   test_assert(net_url_to_host(&built, buf, sizeof(buf)) == strlen("example.com"));
   test_assert_strequal(buf, "example.com");
   built.path = NULL;
   built.query = NULL;
   test_assert(net_url_to_request(&built, buf, sizeof(buf)) == 1);
   test_assert_strequal(buf, "/");
+  built.host = "example:name";
+  net_url_to_host(&built, buf, sizeof(buf));
+  test_assert_strequal(buf, "example%3Aname");
   built.host = "fe80::1";
   built.port = 80;
   net_url_to_string(&built, buf, sizeof(buf));
