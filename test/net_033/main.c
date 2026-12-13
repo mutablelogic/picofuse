@@ -51,9 +51,14 @@ static sys_iostream_t *_connected(uint32_t id) {
   return stream;
 }
 
-// A connection a listener accepted, taken, or left with its event
+// A connection a listener accepted, taken, or left with its event. A watched
+// stream's readable events may come first, as one's queued once it's watched.
 static sys_iostream_t *_accepted(net_listener_t *listener, bool take) {
   hid_event_t *event = _next();
+  while (event != NULL && net_event_ready(event) != NULL) {
+    hid_event_free(event);
+    event = _next();
+  }
   net_accept_t accept;
   test_assert(event != NULL && net_event_accept(event, &accept));
   test_assert(accept.listener == listener && accept.remote_port != 0);
