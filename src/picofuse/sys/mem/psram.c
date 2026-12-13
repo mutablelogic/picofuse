@@ -41,7 +41,8 @@
 // first, so it's left pulled down, selecting the PSRAM while the core runs from
 // flash. After a reset without a power cycle, such as a debug probe's, the
 // PSRAM's still in quad mode, and drives the bus, corrupting the next fetch
-// from flash, which faults. The QMI holds it deselected.
+// from flash, which faults. The QMI holds it deselected. Until the SDK does
+// this itself: https://github.com/raspberrypi/pico-sdk/issues/3335
 #if defined(_SYS_MEM_PSRAM_REAL) && defined(PICO_PSRAM_CS_PIN) &&              \
     !PICO_AUTO_DETECT_PSRAM_SIZE && !PICO_RUNTIME_SKIP_INIT_PSRAM
 static void _sys_mem_psram_cs(void) {
