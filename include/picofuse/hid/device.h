@@ -396,12 +396,17 @@ hid_device_t *hid_register_wifi(hid_t *instance, hw_wifi_t *wifi,
  * example, if @p stream is NULL or its backend doesn't support readiness
  * notifications - see sys_iostream_set_callback()).
  *
- * Attaches a callback to @p stream via sys_iostream_set_callback() and
- * emits a hid_event_type_iostream event whenever it becomes ready for
- * reading and/or writing (see sys_iostream_mode_t) - most usefully, when
- * there is data available to read without blocking. Like
- * hid_register_wifi(), sys_iostream_set_callback() replaces whatever
- * callback @p stream already had attached, if any.
+ * Attaches a callback to @p stream via sys_iostream_set_callback(), and
+ * queues a hid_event_type_iostream event on a poll when it's become ready
+ * for reading and/or writing (see sys_iostream_mode_t) since the last -
+ * most usefully, when there is data available to read without blocking, or
+ * it's ended. However often it's ready between polls, that's one event, with
+ * every readiness since; and if there's no room for it, it's queued on a
+ * later poll, so none is lost. The first poll queues a read event, for
+ * whatever arrived before it was registered. The callback only notes what's
+ * ready, so it's safe where a stream calls it from its own thread, or from
+ * interrupt context. Like hid_register_wifi(), sys_iostream_set_callback()
+ * replaces whatever callback @p stream already had attached, if any.
  *
  * This registers an observer only; it does not read or write @p stream
  * itself. Retrieve it via `hid_device_handle()` on the returned device and

@@ -1698,6 +1698,14 @@ picofuse_test(hid_017
 	LIBRARIES picofuse-hw picofuse-hid
 )
 
+# hid_register_iostream() over a loopback TCP connection: what arrived before
+# it's registered, many arrivals as one event, and none lost while the queue's
+# full - see hid_018/main.c
+picofuse_test(hid_018
+	hid_018/main.c
+	LIBRARIES picofuse-net picofuse-hid
+)
+
 # net_addr_v4()/_v4_any()/_v6()/_v6_any()/_to_string() - pure logic, no
 # sockets, so this runs (and is expected to fully pass) on every platform.
 picofuse_test(net_001
