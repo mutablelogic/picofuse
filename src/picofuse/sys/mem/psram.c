@@ -7,9 +7,11 @@
 #if defined(SYSTEM_NAME_PICO)
 #include <pico.h>
 #if PICO_RP2350
+#include <hardware/gpio.h>
 #include <hardware/psram.h>
 #include <hardware/structs/qmi.h>
 #include <hardware/sync.h>
+#include <pico/runtime_init.h>
 #define _SYS_MEM_PSRAM_REAL 1
 #endif
 #endif
@@ -29,6 +31,24 @@
 
 // Less than an arena's own header and alignment, which come out of its region
 #define _SYS_MEM_PSRAM_OVERHEAD 128u
+
+///////////////////////////////////////////////////////////////////////////////
+// STARTUP
+
+// The PSRAM's chip select, given to the QMI before the SDK sets the PSRAM up
+// (PICO_RUNTIME_INIT_PSRAM is "11080"), which then clears the pin's isolation.
+// With its pin and size fixed by the board, the SDK doesn't select its function
+// first, so it's left pulled down, selecting the PSRAM while the core runs from
+// flash. After a reset without a power cycle, such as a debug probe's, the
+// PSRAM's still in quad mode, and drives the bus, corrupting the next fetch
+// from flash, which faults. The QMI holds it deselected.
+#if defined(_SYS_MEM_PSRAM_REAL) && defined(PICO_PSRAM_CS_PIN) &&              \
+    !PICO_AUTO_DETECT_PSRAM_SIZE && !PICO_RUNTIME_SKIP_INIT_PSRAM
+static void _sys_mem_psram_cs(void) {
+  gpio_set_function(PICO_PSRAM_CS_PIN, GPIO_FUNC_XIP_CS1);
+}
+PICO_RUNTIME_INIT_FUNC_RUNTIME(_sys_mem_psram_cs, "11079");
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
