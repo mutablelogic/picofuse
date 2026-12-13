@@ -116,6 +116,17 @@ static struct hw_wifi_t _hw_wifi = {
 ///////////////////////////////////////////////////////////////////////////////
 // D-BUS
 
+// A copy from sys_malloc(), freed with sys_free(), so it's in the default arena
+// when there is one; strings from sd-bus are its own, and freed with free()
+static char *_nm_strdup(const char *s) {
+  size_t n = strlen(s) + 1;
+  char *copy = sys_malloc(n);
+  if (copy != NULL) {
+    memcpy(copy, s, n);
+  }
+  return copy;
+}
+
 static bool _nm_get_u32(sd_bus *bus, const char *path, const char *iface, const char *name,
                         uint32_t *value) {
   sd_bus_error error = SD_BUS_ERROR_NULL;
@@ -143,7 +154,7 @@ static bool _nm_get_path(sd_bus *bus, const char *path, const char *iface, const
     r = sd_bus_message_read(reply, "o", &p);
   }
   if (r >= 0) {
-    *value = strdup(p);
+    *value = _nm_strdup(p);
   }
   sd_bus_message_unref(reply);
   sd_bus_error_free(&error);
@@ -226,7 +237,7 @@ static bool _nm_access_point(sd_bus *bus, const char *path, hw_wifi_network_t *n
         network->bssid[i] = (uint8_t)b[i];
       }
     }
-    free(hw);
+    free(hw); // sd-bus allocated it
   }
   uint32_t mhz = 0, flags = 0, wpa = 0, rsn = 0;
   uint8_t strength = 0;
@@ -260,10 +271,10 @@ static bool _nm_find_device(hw_wifi_t *wifi, const char *ifname) {
         type == NM_DEVICE_TYPE_WIFI &&
         _nm_get_string(wifi->bus, path, NM_DEVICE, "Interface", &name) &&
         (ifname == NULL || strcmp(name, ifname) == 0)) {
-      wifi->device = strdup(path);
+      wifi->device = _nm_strdup(path);
       snprintf(wifi->ifname, sizeof(wifi->ifname), "%s", name);
     }
-    free(name);
+    free(name); // sd-bus allocated it
   }
   sd_bus_message_unref(reply);
   sd_bus_error_free(&error);
@@ -517,7 +528,7 @@ static void _nm_start_connect(hw_wifi_t *wifi) {
   }
   if (password != NULL) {
     memset(password, 0, strlen(password));
-    free(password);
+    sys_free(password);
   }
   // The connection, and the active connection which follows it while it joins
   const char *connection = NULL, *active = NULL;
@@ -525,8 +536,8 @@ static void _nm_start_connect(hw_wifi_t *wifi) {
     r = sd_bus_message_read(reply, "oo", &connection, &active);
   }
   if (r >= 0) {
-    free(wifi->joining);
-    wifi->joining = strdup(active);
+    sys_free(wifi->joining);
+    wifi->joining = _nm_strdup(active);
     r = wifi->joining == NULL ? -ENOMEM : r;
   }
   sd_bus_message_unref(m);
@@ -554,7 +565,7 @@ static void _nm_active_network(hw_wifi_t *wifi) {
     if (strcmp(ap, "/") != 0) {
       _nm_access_point(wifi->bus, ap, &wifi->network);
     }
-    free(ap);
+    sys_free(ap);
   }
 }
 
@@ -569,7 +580,7 @@ static void _nm_check_join(hw_wifi_t *wifi) {
   if (exists && state != NM_ACTIVE_ACTIVATED && state != NM_ACTIVE_DEACTIVATED) {
     return;
   }
-  free(wifi->joining);
+  sys_free(wifi->joining);
   wifi->joining = NULL;
 
   if (exists && state == NM_ACTIVE_ACTIVATED) {
@@ -715,9 +726,9 @@ static void _nm_wake(hw_wifi_t *wifi) {
 static void _nm_close(hw_wifi_t *wifi) {
   sd_bus_flush_close_unref(wifi->bus);
   wifi->bus = NULL;
-  free(wifi->device);
+  sys_free(wifi->device);
   wifi->device = NULL;
-  free(wifi->joining);
+  sys_free(wifi->joining);
   wifi->joining = NULL;
   for (int i = 0; i < 2; i++) {
     if (wifi->wake[i] >= 0) {
@@ -808,7 +819,7 @@ static void _nm_release(hw_wifi_t *wifi) {
   pthread_mutex_lock(&wifi->lock);
   if (wifi->password != NULL) {
     memset(wifi->password, 0, strlen(wifi->password));
-    free(wifi->password);
+    sys_free(wifi->password);
     wifi->password = NULL;
   }
   wifi->started = false;
@@ -872,7 +883,7 @@ bool hw_wifi_connect(hw_wifi_t *wifi, const hw_wifi_network_t *network, const ch
   if (network->auth != 0 && !(network->auth & supported)) {
     return false;
   }
-  char *copy = password == NULL ? NULL : strdup(password);
+  char *copy = password == NULL ? NULL : _nm_strdup(password);
   if (password != NULL && copy == NULL) {
     return false;
   }
@@ -889,7 +900,7 @@ bool hw_wifi_connect(hw_wifi_t *wifi, const hw_wifi_network_t *network, const ch
   if (ok) {
     _nm_wake(wifi);
   } else {
-    free(copy);
+    sys_free(copy);
   }
   return ok;
 }
