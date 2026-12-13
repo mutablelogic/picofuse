@@ -2,6 +2,7 @@ picofuse_library(
     NAME picofuse-net
     SOURCES
         ../addr/addr.c
+        ../url/url.c
         ../lock.c
         ../hid.c
         ../ntp/ntp.c
