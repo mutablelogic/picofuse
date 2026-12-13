@@ -7,7 +7,8 @@
 // callback here: silence with nothing playing; a sine at its frequency and
 // gain, in both channels for stereo; two voices added, and bent towards full
 // scale when too loud, not clipped; more frames than a block at once. The
-// mixer's gain, refused out of range, scales every voice, ramped to. Voices fade in when they're
+// mixer's gain, refused out of range, scales every voice, ramped to, read
+// each block; at twice, a wave's peak doesn't overflow. Voices fade in when they're
 // started, and out when they're stopped or deinitialized, without a jump: a
 // deinitialized voice's slot is free once it has.
 
@@ -53,6 +54,13 @@ static bool _smooth(int16_t previous) {
     }
   }
   return true;
+}
+
+// A stream's callback, after each block: the mixer's gain to 0
+static void _silence_mixer(snd_stream_t *stream, bool ended, void *mixer) {
+  (void)stream;
+  (void)ended;
+  snd_mixer_set_gain(mixer, 0.0f);
 }
 
 static bool _silent(uint8_t channels) {
@@ -239,6 +247,50 @@ test_main_sys(0) {
   test_assert(m.rises >= 9 && m.rises <= 10);
   snd_mixer_deinit(mixer);
   test_assert(!snd_mixer_set_gain(mixer, 1.0f));
+
+  // At twice its gain, a wave's peak, which can be 32768, doesn't overflow:
+  // a triangle this slow reaches it, and its top half stays above 0
+  mixer = snd_mixer_init(&config);
+  test_assert(mixer != NULL);
+  test_assert(snd_mixer_set_gain(mixer, 2.0f));
+  a = snd_voice_init_wave(mixer, snd_wave_triangle, 0.732421875f, 1.0f);
+  test_assert(a != NULL);
+  test_assert(snd_voice_set_envelope(a, &(snd_envelope_t){.sustain = 1.0f}));
+  snd_voice_start(a);
+  int32_t peak = 0;
+  for (size_t f = 0; f < 49152; f += BLOCK) { // three quarters of a turn
+    _fill(mixer);
+    for (size_t i = 0; i < BLOCK; i++) {
+      if (f + i >= 24576 && f + i < 40960) { // either side of its peak
+        test_assert(_samples[i] > 0);
+      }
+      peak = _samples[i] > peak ? _samples[i] : peak;
+    }
+  }
+  test_assert(peak > 30600 && peak < INT16_MAX);
+  snd_mixer_deinit(mixer);
+
+  // Its gain's read each block: changed after a fill's first block, by a
+  // stream's callback, it's ramped to within the same fill
+  mixer = snd_mixer_init(&config);
+  test_assert(mixer != NULL);
+  snd_stream_t *stream = snd_stream_init(RATE, 1, 1024);
+  test_assert(stream != NULL);
+  snd_stream_set_callback(stream, _silence_mixer, mixer);
+  a = snd_voice_init_stream(mixer, stream, 1.0f);
+  test_assert(a != NULL);
+  test_assert(snd_voice_set_envelope(a, &(snd_envelope_t){.sustain = 1.0f}));
+  int16_t level[BLOCK];
+  for (size_t i = 0; i < BLOCK; i++) {
+    level[i] = 16000;
+  }
+  test_assert(snd_stream_write(stream, level, BLOCK) == BLOCK);
+  snd_voice_start(a);
+  _fill(mixer);
+  test_assert(_samples[0] == 16000 && _samples[FRAMES - 1] == 16000);
+  test_assert(_samples[BLOCK - 1] == 0);
+  snd_mixer_deinit(mixer);
+  test_assert(snd_stream_deinit(stream));
 
   // Mixers: as many as there are, and no more
   snd_mixer_t *mixers[SND_MIXER_CAPACITY];

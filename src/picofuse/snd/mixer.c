@@ -351,11 +351,12 @@ static void _snd_voice_skip(snd_voice_t *voice) {
 static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
                               uint8_t channels, bool playing, uint32_t starts,
                               int32_t fade_step, uint32_t gain) {
-  // Its levels, with the mixer's gain: at most 65536, so that a sample
-  // times one fits in 32 bits
+  // Its levels, with the mixer's gain: at most 65535, so that a sample,
+  // which can be -32768 or 32768 at a wave's peak, times one fits in 32 bits
   int32_t targets[2];
   for (uint8_t c = 0; c < 2; c++) {
-    targets[c] = (int32_t)(((uint32_t)voice->target[c] * gain) >> 15);
+    uint32_t t = ((uint32_t)voice->target[c] * gain) >> 15;
+    targets[c] = (int32_t)(t < 65535u ? t : 65535u);
   }
   // Silent, its levels are already where they're going
   if (voice->stage == _snd_envelope_idle) {
@@ -701,8 +702,6 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
     return;
   }
 
-  uint32_t gain = sys_atomic_get(&mixer->gain);
-
   // Before any voice's state is read: see snd_voice_deinit()
   sys_atomic_set(&mixer->filling, 1);
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -710,6 +709,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
   // A block at a time, if the output asks for more
   while (frames > 0) {
     size_t n = frames < mixer->frames ? frames : mixer->frames;
+    uint32_t gain = sys_atomic_get(&mixer->gain); // a block's
+
     memset(mixer->block, 0, n * channels * sizeof(int32_t));
     for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
       snd_voice_t *voice = &mixer->voices[i];
