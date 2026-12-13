@@ -1,7 +1,5 @@
 #include <picofuse/hw.h>
-#if !defined(SYSTEM_NAME_PICO)
 #include <picofuse/net.h>
-#endif
 #include <picofuse/snd.h>
 #include <picofuse/sys.h>
 #include <stdio.h>
@@ -15,7 +13,9 @@
 // as it's ready; from a TCP connection, named as tcp:address:port, such as
 // one from `nc -l 8000 < some.mp3` (then tcp:127.0.0.1:8000); from an
 // http:// URL, such as an internet radio station's, which plays until it's
-// stopped with ctrl-C; or else, as on
+// stopped with ctrl-C. On a Pico with Wi-Fi, built with WIFI_SSID,
+// WIFI_PASSWORD and PLAYER_URL in the environment, it joins the network and
+// plays that URL. Or else, as on
 // a Pico, the 8-second clip from examples/mp3, over and over, from a stream
 // of its bytes. On a Pico through a Pico Audio Pack (data on GP9, BCLK on
 // GP10, LRCLK on GP11), elsewhere through the default playback device.
@@ -25,6 +25,14 @@
 
 #define RATE 44100
 #define WORKERS 2
+
+// Connections and URLs: on a Mac or Linux, and a Pico with Wi-Fi
+#if !defined(SYSTEM_NAME_PICO) || defined(PICOFUSE_WIFI)
+#define _PLAYER_NET 1
+#endif
+#if defined(SYSTEM_NAME_PICO) && defined(PICOFUSE_WIFI) && defined(PLAYER_URL)
+#define _PLAYER_WIFI 1
+#endif
 
 static snd_player_t *_player;
 static const char *_path; // or NULL, for the clip
@@ -48,7 +56,7 @@ static sys_iostream_t *_clip(void) {
   return source;
 }
 
-#if !defined(SYSTEM_NAME_PICO)
+#if defined(_PLAYER_NET)
 // A connection, from tcp:address:port
 static sys_iostream_t *_connect(const char *name) {
   char address[64];
@@ -68,7 +76,7 @@ static sys_iostream_t *_connect(const char *name) {
 }
 #endif
 
-#if !defined(SYSTEM_NAME_PICO)
+#if defined(_PLAYER_NET)
 // Waits for a byte from a connection, for a second at most
 static bool _byte(sys_iostream_t *conn, char *c) {
   for (int i = 0; i < 200; i++) {
@@ -158,14 +166,69 @@ static sys_iostream_t *_http(const char *url) {
 }
 #endif
 
+#if defined(_PLAYER_WIFI)
+static volatile hw_wifi_event_t _joined;
+static hw_wifi_network_t _network;
+static volatile bool _found, _scanned;
+
+static void _wifi(hw_wifi_t *wifi, hw_wifi_event_t event,
+                  const hw_wifi_network_t *network, void *user) {
+  (void)wifi;
+  (void)user;
+  if (event == hw_wifi_event_scan) {
+    if (network == NULL) {
+      _scanned = true;
+    } else if (strcmp(network->ssid, WIFI_SSID) == 0) {
+      _network = *network;
+      _found = true;
+    }
+  } else if (event & (hw_wifi_event_connected | hw_wifi_event_disconnected |
+                      hw_wifi_event_badauth | hw_wifi_event_notfound |
+                      hw_wifi_event_error)) {
+    _joined = event;
+  }
+}
+
+// Joins WIFI_SSID, within half a minute
+static hw_wifi_t *_join(void) {
+  hw_wifi_t *wifi = hw_wifi_init_client(NULL);
+  if (wifi == NULL) {
+    return NULL;
+  }
+  hw_wifi_set_callback(wifi, _wifi, NULL);
+  sys_printf("Looking for %s\n", WIFI_SSID);
+  uint64_t start = sys_timestamp_ms();
+  if (hw_wifi_scan(wifi)) {
+    while (!_scanned && sys_timestamp_ms() - start < 30000) {
+      hw_poll();
+      sys_sleep_ms(100);
+    }
+  }
+  if (_found && hw_wifi_connect(wifi, &_network, WIFI_PASSWORD)) {
+    while (_joined == 0 && sys_timestamp_ms() - start < 30000) {
+      hw_poll();
+      sys_sleep_ms(100);
+    }
+  }
+  if (_joined != hw_wifi_event_connected) {
+    sys_printf("Can't join %s\n", WIFI_SSID);
+    hw_wifi_deinit(wifi);
+    return NULL;
+  }
+  return wifi;
+}
+#endif
+
 static sys_iostream_t *_source(void) {
-#if !defined(SYSTEM_NAME_PICO)
+#if defined(_PLAYER_NET)
   if (_path != NULL && strncmp(_path, "tcp:", 4) == 0) {
     return _connect(_path + 4);
   }
   if (_path != NULL && strncmp(_path, "http://", 7) == 0) {
     return _http(_path);
   }
+#endif
+#if !defined(SYSTEM_NAME_PICO)
   if (_path != NULL) {
     return sys_file_open(_path, sys_iostream_event_read);
   }
@@ -242,6 +305,12 @@ int main(int argc, char *argv[]) {
   hw_init();
 #if !defined(SYSTEM_NAME_PICO)
   _path = argc > 1 ? argv[1] : NULL;
+#elif defined(_PLAYER_WIFI)
+  _path = PLAYER_URL;
+  hw_wifi_t *wifi = _join();
+  if (wifi == NULL) {
+    _path = NULL; // the clip, instead
+  }
 #endif
 
   snd_config_t config = {.rate = RATE, .channels = 2};

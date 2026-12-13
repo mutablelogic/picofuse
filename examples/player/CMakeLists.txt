@@ -4,8 +4,14 @@ picofuse_executable(
     SOURCES main.c
 )
 target_include_directories(player PRIVATE ${CMAKE_SOURCE_DIR}/include)
-if(NOT DEFINED PICO_BOARD)
-    target_link_libraries(player PRIVATE picofuse-net) # tcp:address:port
+# tcp:address:port and http:// URLs; on a Pico with Wi-Fi, WIFI_SSID,
+# WIFI_PASSWORD and PLAYER_URL from the environment
+target_link_libraries(player PRIVATE picofuse-net)
+if(DEFINED PICO_BOARD AND NOT "$ENV{PLAYER_URL}" STREQUAL "")
+    target_compile_definitions(player PRIVATE
+        WIFI_SSID="$ENV{WIFI_SSID}"
+        WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
+        PLAYER_URL="$ENV{PLAYER_URL}")
 endif()
 
 # examples/mp3/clip.mp3 as a C array, clip_mp3.h, in the build directory
