@@ -82,10 +82,13 @@ void snd_mixer_deinit(snd_mixer_t *mixer);
 /**
  * @brief Mix the voices playing: an output's callback.
  * @ingroup SoundMixer
- * @param output The output, which isn't used: it can be NULL.
+ * @param output The output, or NULL.
  * @param samples The samples to fill, interleaved for stereo.
  * @param frames How many frames.
  * @param mixer The mixer, as the output's userdata.
+ *
+ * An output with other channels than the mixer's is filled with silence, and
+ * nothing's mixed. With a NULL output, it's filled as the mixer's channels.
  */
 void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
                     void *mixer);

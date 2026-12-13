@@ -21,6 +21,9 @@
 // On a Mac or Linux with SDL3, SDL's dummy driver asks for samples about as
 // fast as they'd be played, and nothing more once it's stopped. There's no
 // I2S. Without SDL3, nothing initializes.
+//
+// snd_mixer_fill(), called back for an output: mixed if their channels
+// agree, and silence, within the frames asked for, if they don't.
 
 #define PIN_DATA 9
 #define PIN_BCLK 10
@@ -54,6 +57,36 @@ static void _fill(snd_output_t *output, int16_t *samples, size_t frames,
   _played.frames += (uint32_t)frames;
 }
 
+// The mixer called back for the output, with a loud sine playing: mixed if
+// their channels agree, silence if not, and nothing written past the frames
+static void _test_mixer(snd_output_t *output) {
+  static int16_t samples[64 * 2 + 1];
+  uint8_t channels = snd_output_channels(output);
+  for (uint8_t mixed = 1; mixed <= 2; mixed++) {
+    snd_mixer_t *mixer = snd_mixer_init(
+        &(snd_config_t){.rate = RATE, .channels = mixed, .frames = 64});
+    test_assert(mixer != NULL);
+    snd_voice_t *voice =
+        snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 1.0f);
+    test_assert(voice != NULL);
+    snd_voice_start(voice);
+    bool sounded = false;
+    for (size_t block = 0; block < 10; block++) {
+      for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
+        samples[i] = 0x5555;
+      }
+      snd_mixer_fill(output, samples, 32, mixer);
+      for (size_t i = 0; i < 32u * channels; i++) {
+        test_assert(mixed == channels || samples[i] == 0);
+        sounded |= samples[i] != 0;
+      }
+      test_assert(samples[32u * channels] == 0x5555);
+    }
+    test_assert(sounded == (mixed == channels));
+    snd_mixer_deinit(mixer);
+  }
+}
+
 #if defined(SYSTEM_NAME_PICO)
 // The data's high for most of each half of the word clock's period, or not
 static void _test_i2s(uint8_t channels, bool left_high, bool right_high) {
@@ -68,6 +101,7 @@ static void _test_i2s(uint8_t channels, bool left_high, bool right_high) {
       snd_output_init_i2s(data, bclk, lrclk, &config, _fill, &_played);
   test_assert(output != NULL);
   test_assert(snd_output_channels(output) == channels);
+  _test_mixer(output);
   uint32_t rate = snd_output_rate(output);
   test_assert(rate > RATE * 999u / 1000u && rate < RATE * 1001u / 1000u);
 
@@ -174,6 +208,7 @@ test_main_hw(0) {
     test_assert(output != NULL);
     test_assert(snd_output_rate(output) == RATE);
     test_assert(snd_output_channels(output) == channels);
+    _test_mixer(output);
     // Read once it's stopped, as SDL's audio thread writes them
     sys_sleep_ms(500);
     snd_output_deinit(output);

@@ -602,12 +602,18 @@ void snd_mixer_deinit(snd_mixer_t *mixer) {
 
 void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
                     void *userdata) {
-  (void)output;
   snd_mixer_t *mixer = userdata;
   if (mixer == NULL || samples == NULL || mixer->block == NULL) {
     return;
   }
   uint8_t channels = mixer->channels;
+
+  // Silence for an output with other channels: what's mixed wouldn't fit
+  uint8_t wants = output != NULL ? snd_output_channels(output) : channels;
+  if (wants != channels) {
+    memset(samples, 0, frames * wants * sizeof(int16_t));
+    return;
+  }
 
   // Before any voice's state is read: see snd_voice_deinit()
   sys_atomic_set(&mixer->filling, 1);
