@@ -5,7 +5,10 @@
 #include <string.h>
 
 // The mixer adds up its voices' samples into 32 bits a frame, a block at a
-// time, then clips them to 16. It's all integers, as an RP2040 has no FPU and
+// time, then bends them into 16: linear up to a knee at 7/8 of full scale,
+// then curving towards full scale, which it never reaches, so loud peaks
+// don't clip hard. Its gain scales each voice's level, once a block, so it's
+// ramped to as a voice's gain is. It's all integers, as an RP2040 has no FPU and
 // it runs from an interrupt there: floats are converted when a voice is
 // initialized. Mixers and their voices come from a static pool; each mixer's
 // block from the heap, as its size is the caller's.
@@ -126,6 +129,7 @@ struct snd_mixer_t {
   uint32_t rate;
   uint8_t channels;
   int32_t fade_step;    // a channel's level a frame, ramping to a change
+  sys_atomic_t gain;    // its gain: 32768 is 1
   sys_atomic_t filling; // snd_mixer_fill() is running
   snd_voice_t voices[SND_MIXER_VOICES];
 };
@@ -346,11 +350,18 @@ static void _snd_voice_skip(snd_voice_t *voice) {
 // silent from there
 static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
                               uint8_t channels, bool playing, uint32_t starts,
-                              int32_t fade_step) {
+                              int32_t fade_step, uint32_t gain) {
+  // Its levels, with the mixer's gain: at most 65535, so that a sample,
+  // which can be -32768 or 32768 at a wave's peak, times one fits in 32 bits
+  int32_t targets[2];
+  for (uint8_t c = 0; c < 2; c++) {
+    uint32_t t = ((uint32_t)voice->target[c] * gain) >> 15;
+    targets[c] = (int32_t)(t < 65535u ? t : 65535u);
+  }
   // Silent, its levels are already where they're going
   if (voice->stage == _snd_envelope_idle) {
-    voice->current[0] = voice->target[0];
-    voice->current[1] = voice->target[1];
+    voice->current[0] = targets[0];
+    voice->current[1] = targets[1];
   }
 
   // Started, or started again, or stopped, from the start of the block. A
@@ -411,7 +422,7 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
     env = _snd_envelope_next(voice, env, smooth);
     int32_t e = (int32_t)(env >> 15);
     for (uint8_t c = 0; c < channels; c++) {
-      int32_t target = voice->target[c];
+      int32_t target = targets[c];
       if (level[c] < target) {
         level[c] =
             level[c] + fade_step < target ? level[c] + fade_step : target;
@@ -452,6 +463,27 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   sys_atomic_set(&voice->level,
                  voice->stage == _snd_envelope_idle ? 0 : (env >> 15) | 1u);
   return sounding;
+}
+
+// The knee, from which a sample's bent towards full scale, and how far above
+// it full scale is
+#define _SND_MIXER_KNEE 28672
+#define _SND_MIXER_ROOM (INT16_MAX - _SND_MIXER_KNEE)
+
+// A sample bent into 16 bits: as it is up to the knee, then over the knee
+// by d, the knee plus d * room / (d + room), which rises as steeply as the
+// line at the knee, and towards full scale, which it never reaches. As far
+// over as 8 voices at twice their gain is at most 2^20, so it's capped at
+// 2^19, where it's within a sample of full scale, for the product to fit
+static inline int16_t _snd_mixer_bend(int32_t v) {
+  int32_t a = v < 0 ? -v : v;
+  if (a <= _SND_MIXER_KNEE) {
+    return (int16_t)v;
+  }
+  int32_t d = a - _SND_MIXER_KNEE;
+  d = d < (1 << 19) ? d : (1 << 19);
+  a = _SND_MIXER_KNEE + d * _SND_MIXER_ROOM / (d + _SND_MIXER_ROOM);
+  return (int16_t)(v < 0 ? -a : a);
 }
 
 // Frees a released voice, unless it's been freed already, and lets go of its
@@ -626,6 +658,7 @@ snd_mixer_t *snd_mixer_init(const snd_config_t *config) {
   mixer->frames = frames;
   mixer->rate = config->rate;
   mixer->channels = channels;
+  sys_atomic_set(&mixer->gain, 32768u);
   uint32_t fade = config->rate * SND_MIXER_FADE_MS / 1000u;
   mixer->fade_step = fade > 0 && fade < 32768u ? (int32_t)(32768u / fade) : 1;
   if (fade == 0) {
@@ -676,6 +709,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
   // A block at a time, if the output asks for more
   while (frames > 0) {
     size_t n = frames < mixer->frames ? frames : mixer->frames;
+    uint32_t gain = sys_atomic_get(&mixer->gain); // a block's
+
     memset(mixer->block, 0, n * channels * sizeof(int32_t));
     for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
       snd_voice_t *voice = &mixer->voices[i];
@@ -694,7 +729,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       if (playing || sys_atomic_get(&voice->level) > 0) {
         _snd_voice_take(voice);
         if (!_snd_voice_render(voice, mixer->block, n, channels, playing,
-                               _SND_VOICE_STARTS(word), mixer->fade_step)) {
+                               _SND_VOICE_STARTS(word), mixer->fade_step,
+                               gain)) {
           // Played through: stopped, unless it's been started, stopped or
           // deinitialized since, which a start's left for the next block
           uint32_t was = word;
@@ -716,14 +752,22 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       }
     }
     for (size_t i = 0; i < n * channels; i++) {
-      int32_t v = mixer->block[i];
-      samples[i] = (int16_t)(v > INT16_MAX ? INT16_MAX
-                                           : (v < INT16_MIN ? INT16_MIN : v));
+      samples[i] = _snd_mixer_bend(mixer->block[i]);
     }
     samples += n * channels;
     frames -= n;
   }
   sys_atomic_set(&mixer->filling, 0);
+}
+
+bool snd_mixer_set_gain(snd_mixer_t *mixer, float gain) {
+  // Written so that NaN's refused too
+  if (mixer == NULL || mixer->block == NULL ||
+      !(gain >= 0.0f && gain <= SND_MIXER_GAIN_MAX)) {
+    return false;
+  }
+  sys_atomic_set(&mixer->gain, (uint32_t)(gain * 32768.0f + 0.5f));
+  return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

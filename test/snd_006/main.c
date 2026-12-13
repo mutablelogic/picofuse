@@ -5,7 +5,8 @@
 // snd_voice_init_wave(): refused a wrong wave, frequency or gain;
 // snd_voice_set_duty(), a square's only, within 0 and 1. Mixed by calling the
 // output's callback here, with an envelope that's at once and a gain of 1, so
-// the output's the wave. At 100 Hz, a block's a turn: a square's high then
+// the output's the wave, through the mixer at a gain of 7/8, so it's under
+// the knee where the mixer bends what's loud. At 100 Hz, a block's a turn: a square's high then
 // low, a saw rises, and a triangle rises then falls, each where it should be
 // away from its edges, and halfway on them, where it's smoothed. A square's
 // duty moves its fall; at a frequency so low it doesn't move, it holds. Noise
@@ -22,8 +23,12 @@ static void _fill(snd_mixer_t *mixer) {
   snd_mixer_fill(NULL, _samples, BLOCK, mixer);
 }
 
+// Within of a wave's level at a frame, at the mixer's gain of 7/8, give or
+// take its rounding
 static bool _near(size_t frame, int32_t expected, int32_t within) {
   int32_t value = _samples[frame];
+  expected = expected * 7 / 8;
+  within = within * 7 / 8 + 1;
   if (value >= expected - within && value <= expected + within) {
     return true;
   }
@@ -46,6 +51,7 @@ test_main_sys(0) {
   snd_config_t config = {.rate = RATE, .channels = 1};
   snd_mixer_t *mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
+  test_assert(snd_mixer_set_gain(mixer, 0.875f));
 
   // Refused
   test_assert(snd_voice_init_wave(NULL, snd_wave_square, 100.0f, 1.0f) ==
@@ -106,10 +112,10 @@ test_main_sys(0) {
   // Triangle: up over half a turn, down over the other, its corners rounded
   voice = _play(mixer, snd_wave_triangle, 100.0f);
   test_assert(_near(0, -32768, 200));
-  test_assert(_samples[0] > -32768);
+  test_assert(_samples[0] > -32768 * 7 / 8);
   test_assert(_near(120, 0, 2));
   test_assert(_near(240, 32767, 200));
-  test_assert(_samples[240] < 32767);
+  test_assert(_samples[240] < 32767 * 7 / 8);
   test_assert(_near(360, 0, 2));
   snd_voice_deinit(voice);
   _fill(mixer);
