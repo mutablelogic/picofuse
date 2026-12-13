@@ -98,6 +98,7 @@ digraph modules {
   SoundControl [label="Control",                 URL="\ref SoundControl"];
   SoundStream [label="Streams",                  URL="\ref SoundStream"];
   SoundMP3    [label="MP3",                      URL="\ref SoundMP3"];
+  SoundPlayer [label="Players",                  URL="\ref SoundPlayer"];
 
   System -> Memory;
   System -> Sync;
@@ -188,5 +189,6 @@ digraph modules {
   Sound -> SoundControl;
   Sound -> SoundStream;
   Sound -> SoundMP3;
+  Sound -> SoundPlayer;
 }
 \enddot

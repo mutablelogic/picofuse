@@ -55,6 +55,7 @@ struct sys_iostream_t {
       int value;
       bool readable;                    // its readiness can be watched
       bool watched;                     // the watcher has it (see posix/watch.h)
+      bool ended;                       // a read's found its end
       int restore_flags;                // its flags before it was made
                                         // non-blocking to be watched, or -1
       sys_iostream_callback_t callback; // its readiness callback, or NULL

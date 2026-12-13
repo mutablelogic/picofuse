@@ -57,7 +57,8 @@ typedef struct {
 // datagrams together - see _net_conn_ops_read()'s own doc.
 typedef struct {
   int fd;
-  int wake[2]; // a pipe, written to on close, so the thread stops at once
+  int wake[2]; // a pipe, written to on close, so the thread stops at once, and
+               // when a read makes room in a full buffer, to receive more
   // Clear to ask the background thread to exit - a real sys_atomic_t, not
   // a plain bool, for the same cross-thread-visibility reason
   // hw/posix/uart.c's own _hw_uart_ctx_t.running is.
@@ -147,9 +148,21 @@ static void _net_conn_rx_thread(void *arg) {
                            {.fd = ctx->wake[0], .events = POLLIN}};
 
   while (sys_atomic_get(&ctx->running) != 0) {
+    // While a TCP buffer's full, only woken: a read makes room
+    sys_mutex_lock(ctx->lock);
+    bool full = ctx->proto != net_proto_udp &&
+                ctx->rx.tcp.count == NET_CONN_BUFFER_SIZE;
+    sys_mutex_unlock(ctx->lock);
+    pfds[0].fd = full ? -1 : ctx->fd;
     int res = poll(pfds, 2, NET_POLL_TIMEOUT_MS);
     if (res > 0 && pfds[1].revents != 0) {
-      break; // closing
+      char drain[16];
+      ssize_t n = read(ctx->wake[0], drain, sizeof(drain));
+      (void)n;
+      if (sys_atomic_get(&ctx->running) == 0) {
+        break; // closing
+      }
+      continue; // room, after a read
     }
     if (res < 0) {
       if (errno == EINTR) {
@@ -188,9 +201,7 @@ static void _net_conn_rx_thread(void *arg) {
       size_t free_space = NET_CONN_BUFFER_SIZE - ctx->rx.tcp.count;
       sys_mutex_unlock(ctx->lock);
       if (free_space == 0) {
-        sys_sleep_ms(NET_POLL_TIMEOUT_MS); // avoid busy-looping on poll()
-                                           // seeing the same unread bytes
-        continue;
+        continue; // waits to be woken, above
       }
       if (free_space < recv_cap) {
         recv_cap = free_space;
@@ -337,12 +348,19 @@ static size_t _net_conn_ops_read(sys_iostream_t *s, char *buf, size_t n) {
       break; // never span into a second datagram within one call
     }
   } else {
+    bool full = ctx->rx.tcp.count == NET_CONN_BUFFER_SIZE;
     while (read_n < n && ctx->rx.tcp.count > 0) {
       uint8_t byte = (uint8_t)ctx->rx.tcp.buf[ctx->rx.tcp.read];
       ctx->rx.tcp.read = (ctx->rx.tcp.read + 1) % NET_CONN_BUFFER_SIZE;
       ctx->rx.tcp.count--;
       buf[read_n++] = (char)byte;
       ctx->last_byte = byte;
+    }
+    // Room, for its thread to receive more into
+    if (full && ctx->rx.tcp.count < NET_CONN_BUFFER_SIZE) {
+      char c = 1;
+      ssize_t put = write(ctx->wake[1], &c, 1);
+      (void)put;
     }
   }
   sys_mutex_unlock(ctx->lock);

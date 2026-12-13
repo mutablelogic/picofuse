@@ -27,12 +27,20 @@ static pthread_mutex_t _sys_stdio_callback_lock = PTHREAD_MUTEX_INITIALIZER;
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// A read of nothing is its end, unlike one that would block, which fails
 static size_t _sys_stdio_read(sys_iostream_t *stream, char *buf, size_t n) {
   ssize_t got;
   do {
     got = read(stream->backend.fd.value, buf, n);
   } while (got < 0 && errno == EINTR);
+  if (n > 0 && got >= 0) {
+    stream->backend.fd.ended = got == 0;
+  }
   return got > 0 ? (size_t)got : 0;
+}
+
+static bool _sys_stdio_eof(sys_iostream_t *stream) {
+  return stream->backend.fd.ended;
 }
 
 static size_t _sys_stdio_write(sys_iostream_t *stream, const char *buf,
@@ -48,6 +56,9 @@ static ptrdiff_t _sys_stdio_seek(sys_iostream_t *stream, ptrdiff_t offset,
                                  bool abs) {
   off_t position =
       lseek(stream->backend.fd.value, (off_t)offset, abs ? SEEK_SET : SEEK_CUR);
+  if (position >= 0) {
+    stream->backend.fd.ended = false;
+  }
   return position < 0 ? -1 : (ptrdiff_t)position;
 }
 
@@ -142,6 +153,7 @@ static const sys_iostream_ops_t _sys_iostream_fd_ops = {
     .seek = _sys_stdio_seek,
     .set_callback = _sys_stdio_set_callback,
     .close = NULL,
+    .eof = _sys_stdio_eof,
 };
 
 static const sys_iostream_ops_t _sys_iostream_file_ops = {
@@ -150,6 +162,7 @@ static const sys_iostream_ops_t _sys_iostream_file_ops = {
     .seek = _sys_stdio_seek,
     .set_callback = _sys_stdio_set_callback,
     .close = _sys_stdio_file_close,
+    .eof = _sys_stdio_eof,
 };
 
 static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int fd,
@@ -159,6 +172,7 @@ static sys_iostream_t *_sys_iostream_fd_open(const sys_iostream_ops_t *ops, int 
     stream->backend.fd.value = fd;
     stream->backend.fd.readable = readable;
     stream->backend.fd.watched = false;
+    stream->backend.fd.ended = false;
     stream->backend.fd.restore_flags = -1;
     stream->backend.fd.callback = NULL;
     stream->backend.fd.userdata = NULL;

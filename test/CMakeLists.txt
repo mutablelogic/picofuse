@@ -888,6 +888,15 @@ picofuse_test(snd_008
 	LIBRARIES picofuse-snd
 )
 
+# snd_player_init_mp3(): MP3s played from streams of their bytes, through the
+# run loop's events: to their end, sought, paused, stopped, replaced, and what
+# isn't an MP3 - see snd_009/main.c
+picofuse_test(snd_009
+	snd_009/main.c
+	TESTRUNNER_TIMEOUT 120
+	LIBRARIES picofuse-snd
+)
+
 # hw_dma_fifo_init_out(): a buffer's partitions sent round-robin to a FIFO,
 # looped back through PIO and captured - see hw_044/main.c
 if(DEFINED PICO_BOARD)

@@ -16,3 +16,4 @@
 #include "snd/voice.h"
 #include "snd/control.h"
 #include "snd/mp3.h"
+#include "snd/player.h"

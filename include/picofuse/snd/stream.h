@@ -39,6 +39,23 @@
  */
 typedef struct snd_stream_t snd_stream_t;
 
+/**
+ * @brief Called by the mixer after each block, while a voice has the stream.
+ * @ingroup SoundStream
+ * @headerfile stream.h picofuse/snd.h
+ * @param stream The stream.
+ * @param ended Whether the voice played the stream's end in that block, and
+ * stopped.
+ * @param user What was passed to snd_stream_set_callback().
+ *
+ * It's called whether the voice is playing or not, so whatever writes to
+ * the stream can look at its room, or whether the voice has faded out (see
+ * snd_voice_playing()). On a Pico, it's called from an interrupt: it mustn't
+ * wait or take a lock, but can post an event (sys_event_queue_try_push()).
+ */
+typedef void (*snd_stream_callback_t)(snd_stream_t *stream, bool ended,
+                                      void *user);
+
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -84,6 +101,29 @@ bool snd_stream_deinit(snd_stream_t *stream);
  * it plays them once it's started again.
  */
 size_t snd_stream_write(snd_stream_t *stream, const int16_t *frames, size_t n);
+
+/**
+ * @brief Drop what's been written and not played yet.
+ * @ingroup SoundStream
+ * @param stream The stream, or NULL.
+ *
+ * The mixer drops them from its next block, whether the voice is playing or
+ * not, and there's room for them again after it. Frames written from here
+ * are kept. Its end, if it's been written, is dropped too.
+ */
+void snd_stream_clear(snd_stream_t *stream);
+
+/**
+ * @brief Set what the mixer calls after each block.
+ * @ingroup SoundStream
+ * @param stream The stream.
+ * @param callback What's called, or NULL for nothing.
+ * @param user Passed to it.
+ * @return Whether it's been set: false if the stream's NULL, or a voice has
+ * it already, as it's only set before then.
+ */
+bool snd_stream_set_callback(snd_stream_t *stream,
+                             snd_stream_callback_t callback, void *user);
 
 /**
  * @brief How many frames there's room to write.

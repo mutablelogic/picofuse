@@ -299,6 +299,24 @@ static inline bool _snd_voice_stream_done(snd_voice_t *voice,
   return _snd_voice_skip_owed(voice, at) == 0 && ended;
 }
 
+// Drops what's been written to a voice's stream before a clear, if one's been
+// asked for since the last
+static void _snd_voice_skip(snd_voice_t *voice) {
+  snd_stream_t *stream = voice->stream;
+  uint32_t skips = sys_atomic_get(&stream->skips);
+  if (skips != stream->skipped) {
+    stream->skipped = skips;
+    // Only on: a clear during the last block may be behind where it took
+    // the tail, and a later clear's target may have been read already
+    uint32_t to = sys_atomic_get(&stream->skip_to);
+    uint32_t tail = sys_atomic_get(&stream->tail);
+    if ((int32_t)(to - tail) > 0) {
+      sys_atomic_set(&stream->tail, to);
+      voice->position = 0;
+    }
+  }
+}
+
 // Adds a voice to the block, shaped by its envelope, each channel's level
 // ramping to its target. False if it's a sample which has played through: it's
 // silent from there
@@ -606,6 +624,12 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       if (state < _snd_voice_stopped) {
         continue;
       }
+      // A stream's cleared whether it's mixed or not, and told after
+      bool stream = voice->kind == _snd_voice_stream;
+      bool ended = false;
+      if (stream) {
+        _snd_voice_skip(voice);
+      }
       if (playing || sys_atomic_get(&voice->level) > 0) {
         _snd_voice_take(voice);
         if (!_snd_voice_render(voice, mixer->block, n, channels, playing,
@@ -613,7 +637,12 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
           // Played through: stopped, unless it's been deinitialized
           uint32_t was = _snd_voice_playing;
           sys_atomic_compare_swap(&voice->state, &was, _snd_voice_stopped);
+          ended = stream;
         }
+      }
+      if (stream && state != _snd_voice_releasing &&
+          voice->stream->callback != NULL) {
+        voice->stream->callback(voice->stream, ended, voice->stream->user);
       }
 
       // Silent, once deinitialized: free

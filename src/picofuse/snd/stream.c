@@ -75,6 +75,26 @@ size_t snd_stream_write(snd_stream_t *stream, const int16_t *frames, size_t n) {
   return n;
 }
 
+void snd_stream_clear(snd_stream_t *stream) {
+  if (stream == NULL) {
+    return;
+  }
+  // Its end first, so the mixer doesn't stop at it before the frames after
+  sys_atomic_set(&stream->ended, 0);
+  sys_atomic_set(&stream->skip_to, sys_atomic_get(&stream->head));
+  sys_atomic_set(&stream->skips, sys_atomic_get(&stream->skips) + 1u);
+}
+
+bool snd_stream_set_callback(snd_stream_t *stream,
+                             snd_stream_callback_t callback, void *user) {
+  if (stream == NULL || sys_atomic_get(&stream->voice) != 0) {
+    return false;
+  }
+  stream->callback = callback;
+  stream->user = user;
+  return true;
+}
+
 size_t snd_stream_room(const snd_stream_t *stream) {
   if (stream == NULL) {
     return 0;
