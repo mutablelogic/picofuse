@@ -145,6 +145,18 @@ snd_voice_t *snd_voice_init_stream(snd_mixer_t *mixer, snd_stream_t *stream,
  */
 void snd_voice_deinit(snd_voice_t *voice);
 
+/**
+ * @brief Remove a voice from its mixer, and wait until it's freed.
+ * @ingroup SoundVoice
+ * @param voice The voice, or NULL. Not to be used again.
+ *
+ * As snd_voice_deinit(), but once it returns, the mixer won't read the voice
+ * again, so a sample's samples can be freed. A voice that's playing, or still
+ * releasing, is released first, which needs the mixer to be filling, and
+ * takes its envelope's release.
+ */
+void snd_voice_deinit_wait(snd_voice_t *voice);
+
 ///////////////////////////////////////////////////////////////////////////////
 // PLAYING
 
