@@ -1,4 +1,5 @@
 #include "../../sys/iostream/iostream.h"
+#include "../private.h"
 #include "private.h"
 #include <pico/cyw43_arch.h>
 #include <string.h>
@@ -413,6 +414,7 @@ static bool _net_conn_ops_set_callback(sys_iostream_t *s,
 /** Closes a _net_conn_ctx_t, releasing any associated resources. */
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
+  _net_watch_closed(s);
   cyw43_arch_lwip_begin();
   if (!ctx->gone) {
     if (ctx->kind == _net_conn_tcp) {
@@ -503,6 +505,89 @@ sys_iostream_t *_net_conn_wrap_tcp(struct tcp_pcb *pcb) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// OPENING
+
+// A UDP stream, which needs no handshake: NULL, with ctx freed, if it can't be
+static sys_iostream_t *_net_conn_open_udp(_net_conn_ctx_t *ctx,
+                                          const ip_addr_t *ip, uint16_t port) {
+  cyw43_arch_lwip_begin();
+  struct udp_pcb *pcb = udp_new_ip_type(IPADDR_TYPE_ANY);
+  cyw43_arch_lwip_end();
+  if (pcb == NULL) {
+    sys_atomic_dec(&ctx->claimed);
+    return NULL;
+  }
+  ctx->kind = _net_conn_udp;
+  ctx->pcb.udp = pcb;
+  ctx->udp_remote_ip = *ip;
+  ctx->udp_remote_port = port;
+
+  sys_iostream_t *stream = _net_conn_finish(ctx);
+  if (stream == NULL) {
+    return NULL; // _net_conn_finish() already removed pcb on failure
+  }
+  cyw43_arch_lwip_begin();
+  udp_recv(pcb, _net_conn_udp_recv_cb, ctx);
+  cyw43_arch_lwip_end();
+  return stream;
+}
+
+// Starts a TCP handshake, which sets ctx->connect_done when it ends: false,
+// with ctx freed, if it can't be started
+static bool _net_conn_start_tcp(_net_conn_ctx_t *ctx, const ip_addr_t *ip,
+                                uint16_t port) {
+  cyw43_arch_lwip_begin();
+  struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_ANY);
+  if (pcb != NULL) {
+    tcp_arg(pcb, ctx);
+    tcp_err(pcb, _net_conn_tcp_err_cb);
+    if (tcp_connect(pcb, ip, port, _net_conn_tcp_connected_cb) != ERR_OK) {
+      tcp_abort(pcb);
+      pcb = NULL;
+    }
+  }
+  cyw43_arch_lwip_end();
+  if (pcb == NULL) {
+    sys_atomic_dec(&ctx->claimed);
+    return false;
+  }
+  ctx->kind = _net_conn_tcp;
+  ctx->pcb.tcp = pcb;
+  return true;
+}
+
+// Whether a TCP handshake's ended, and if so, how
+static bool _net_conn_tcp_done(_net_conn_ctx_t *ctx, bool *connected) {
+  cyw43_arch_lwip_begin();
+  bool done = ctx->connect_done;
+  *connected = done && ctx->connect_err == ERR_OK && !ctx->gone;
+  cyw43_arch_lwip_end();
+  return done;
+}
+
+// A TCP handshake which failed, or which isn't wanted: ctx is freed
+static void _net_conn_abort_tcp(_net_conn_ctx_t *ctx) {
+  cyw43_arch_lwip_begin();
+  if (!ctx->gone) {
+    tcp_abort(ctx->pcb.tcp);
+  }
+  cyw43_arch_lwip_end();
+  sys_atomic_dec(&ctx->claimed);
+}
+
+// A TCP handshake which succeeded: its stream, or NULL, with it aborted
+static sys_iostream_t *_net_conn_connected_tcp(_net_conn_ctx_t *ctx) {
+  sys_iostream_t *stream = _net_conn_finish(ctx);
+  if (stream == NULL) {
+    return NULL; // _net_conn_finish() already aborted pcb on failure
+  }
+  cyw43_arch_lwip_begin();
+  tcp_recv(ctx->pcb.tcp, _net_conn_tcp_recv_cb);
+  cyw43_arch_lwip_end();
+  return stream;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 /** Opens a new network connection and returns the associated sys_iostream_t.
@@ -521,75 +606,152 @@ sys_iostream_t *net_open(net_proto_t proto, const net_addr_t *addr,
   if (ctx == NULL) {
     return NULL;
   }
-
   if (proto == net_proto_udp) {
-    cyw43_arch_lwip_begin();
-    struct udp_pcb *pcb = udp_new_ip_type(IPADDR_TYPE_ANY);
-    cyw43_arch_lwip_end();
-    if (pcb == NULL) {
-      sys_atomic_dec(&ctx->claimed);
-      return NULL;
-    }
-    ctx->kind = _net_conn_udp;
-    ctx->pcb.udp = pcb;
-    ctx->udp_remote_ip = ip;
-    ctx->udp_remote_port = port;
-
-    sys_iostream_t *stream = _net_conn_finish(ctx);
-    if (stream == NULL) {
-      return NULL; // _net_conn_finish() already removed pcb on failure
-    }
-    cyw43_arch_lwip_begin();
-    udp_recv(pcb, _net_conn_udp_recv_cb, ctx);
-    cyw43_arch_lwip_end();
-    return stream;
+    return _net_conn_open_udp(ctx, &ip, port);
   }
-
-  // TCP
-  cyw43_arch_lwip_begin();
-  struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_ANY);
-  if (pcb != NULL) {
-    tcp_arg(pcb, ctx);
-    tcp_err(pcb, _net_conn_tcp_err_cb);
-    if (tcp_connect(pcb, &ip, port, _net_conn_tcp_connected_cb) != ERR_OK) {
-      tcp_abort(pcb);
-      pcb = NULL;
-    }
-  }
-  cyw43_arch_lwip_end();
-  if (pcb == NULL) {
-    sys_atomic_dec(&ctx->claimed);
+  if (!_net_conn_start_tcp(ctx, &ip, port)) {
     return NULL;
   }
-  ctx->kind = _net_conn_tcp;
-  ctx->pcb.tcp = pcb;
 
   uint32_t wait_ms =
       (timeout_ms != 0) ? timeout_ms : NET_OPEN_DEFAULT_TIMEOUT_MS;
   uint64_t start = sys_timestamp_ms();
-  while (!ctx->connect_done && sys_timestamp_ms() - start < wait_ms) {
+  bool connected = false;
+  while (!_net_conn_tcp_done(ctx, &connected) &&
+         sys_timestamp_ms() - start < wait_ms) {
 #if PICO_CYW43_ARCH_POLL
     cyw43_arch_poll();
 #endif
     sys_sleep_ms(NET_CONN_POLL_MS);
   }
-
-  if (!ctx->connect_done || ctx->connect_err != ERR_OK) {
-    cyw43_arch_lwip_begin();
-    if (!ctx->gone) {
-      tcp_abort(pcb);
-    }
-    cyw43_arch_lwip_end();
-    sys_atomic_dec(&ctx->claimed);
+  if (!connected) {
+    _net_conn_abort_tcp(ctx);
     return NULL;
   }
+  return _net_conn_connected_tcp(ctx);
+}
 
-  sys_iostream_t *stream = _net_conn_finish(ctx);
-  if (stream == NULL) {
-    return NULL; // _net_conn_finish() already aborted pcb on failure
+///////////////////////////////////////////////////////////////////////////////
+// CONNECTING WITHOUT WAITING (net_connect()), under the shared lock
+
+typedef struct {
+  uint32_t id;            // 0 if it's free
+  _net_conn_ctx_t *ctx;   // a TCP handshake, or NULL
+  sys_iostream_t *stream; // a UDP stream, made at once, or NULL
+  uint64_t deadline;      // in sys_timestamp_ms()
+} _net_connect_t;
+
+static _net_connect_t _net_connects[NET_CONNECT_CAPACITY];
+static uint32_t _net_connect_next = 0;
+
+static void _net_connect_free(_net_connect_t *slot) {
+  if (slot->ctx != NULL) {
+    _net_conn_abort_tcp(slot->ctx);
   }
-  cyw43_arch_lwip_begin();
-  tcp_recv(pcb, _net_conn_tcp_recv_cb);
-  cyw43_arch_lwip_end();
-  return stream;
+  if (slot->stream != NULL) {
+    sys_iostream_close(slot->stream);
+  }
+  slot->id = 0;
+  slot->ctx = NULL;
+  slot->stream = NULL;
+}
+
+uint32_t net_connect(net_proto_t proto, const net_addr_t *addr, uint16_t port,
+                     uint32_t timeout_ms) {
+  ip_addr_t ip;
+  if (addr == NULL || !cyw43_is_initialized(&cyw43_state) ||
+      !_net_addr_to_ipaddr(addr, &ip)) {
+    return 0;
+  }
+  uint32_t id = 0;
+  _net_sync_shared_lock();
+  _net_connect_t *slot = NULL;
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY && slot == NULL; i++) {
+    if (_net_connects[i].id == 0) {
+      slot = &_net_connects[i];
+    }
+  }
+  _net_conn_ctx_t *ctx =
+      slot != NULL && _net_hid_device() != NULL ? _net_conn_alloc() : NULL;
+  if (ctx != NULL) {
+    if (proto == net_proto_udp) {
+      slot->stream = _net_conn_open_udp(ctx, &ip, port);
+      slot->ctx = NULL;
+    } else if (_net_conn_start_tcp(ctx, &ip, port)) {
+      slot->ctx = ctx;
+      slot->stream = NULL;
+    } else {
+      ctx = NULL;
+    }
+  }
+  if (ctx != NULL && (slot->ctx != NULL || slot->stream != NULL)) {
+    do {
+      id = ++_net_connect_next;
+    } while (id == 0);
+    slot->id = id;
+    slot->deadline =
+        sys_timestamp_ms() +
+        (timeout_ms != 0 ? timeout_ms : NET_OPEN_DEFAULT_TIMEOUT_MS);
+  }
+  _net_sync_shared_unlock();
+  return id;
+}
+
+void net_connect_cancel(uint32_t id) {
+  if (id == 0) {
+    return;
+  }
+  _net_sync_shared_lock();
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    if (_net_connects[i].id == id) {
+      _net_connect_free(&_net_connects[i]);
+    }
+  }
+  _net_sync_shared_unlock();
+}
+
+void _net_connect_cancel_all(void) {
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    if (_net_connects[i].id != 0) {
+      _net_connect_free(&_net_connects[i]);
+    }
+  }
+}
+
+// Each which has connected, failed or run out of time is queued, and nothing
+// waits. One whose event can't be queued is kept, as failed if its stream was
+// made, for the next poll.
+bool _net_connect_poll(hid_device_t *device) {
+#if PICO_CYW43_ARCH_POLL
+  cyw43_arch_poll();
+#endif
+  bool queued = false;
+  uint64_t now = sys_timestamp_ms();
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    _net_connect_t *slot = &_net_connects[i];
+    if (slot->id == 0) {
+      continue;
+    }
+    sys_iostream_t *stream = slot->stream;
+    slot->stream = NULL;
+    if (slot->ctx != NULL) {
+      bool connected = false;
+      bool done = _net_conn_tcp_done(slot->ctx, &connected);
+      if (!done && now < slot->deadline) {
+        continue;
+      }
+      if (connected) {
+        stream = _net_conn_connected_tcp(slot->ctx);
+      } else {
+        _net_conn_abort_tcp(slot->ctx);
+      }
+      slot->ctx = NULL;
+    }
+    if (!_net_hid_queue_connection(device, slot->id, stream)) {
+      break; // kept, failed, for the next poll
+    }
+    slot->id = 0;
+    queued = true;
+  }
+  return queued;
 }

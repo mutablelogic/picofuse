@@ -2,7 +2,7 @@
 if(PICOFUSE_WIFI AND PICO_CYW43_SUPPORTED)
     set(_net_src socket.c listener.c servers.c)
 else()
-    set(_net_src ../stub/socket.c ../stub/servers.c)
+    set(_net_src ../stub/socket.c ../stub/servers.c ../stub/hid.c)
 endif()
 
 picofuse_library(
@@ -11,6 +11,7 @@ picofuse_library(
     SOURCES
         ../addr/addr.c
         ../lock.c
+        ../hid.c
         ../ntp/ntp.c
         ../ntp/hid.c
         ../dns/wire.c

@@ -2049,3 +2049,23 @@ picofuse_test(net_032
 	LIBRARIES picofuse-net
 	TESTRUNNER_TIMEOUT 30
 )
+
+# Sockets without waiting, as HID events: connecting, accepting, watching
+# streams, and what's closed with an event - see net_033/main.c
+picofuse_test(net_033
+	net_033/main.c
+	LIBRARIES picofuse-net picofuse-hid
+	TESTRUNNER_TIMEOUT 30
+)
+
+# A real connection without waiting, to 1.1.1.1's web server, and one which
+# runs out of time, joining Wi-Fi first on a Pico - see net_034/main.c
+picofuse_test(net_034
+	net_034/main.c
+	LIBRARIES picofuse-hw picofuse-net picofuse-hid
+	TESTRUNNER_TIMEOUT 60
+)
+target_compile_definitions(net_034 PRIVATE
+	WIFI_SSID="$ENV{WIFI_SSID}"
+	WIFI_PASSWORD="$ENV{WIFI_PASSWORD}"
+)
