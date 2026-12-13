@@ -836,7 +836,7 @@ if(DEFINED PICO_BOARD)
 	target_link_libraries(snd_001 PRIVATE hardware_gpio_headers pico_time_headers)
 endif()
 
-# snd_mixer_init(), snd_voice_init_sine(): voices mixed, by calling the
+# snd_mixer_init(), snd_voice_init_wave(): sines mixed, by calling the
 # output's callback - see snd_002/main.c
 picofuse_test(snd_002
 	snd_002/main.c
@@ -877,6 +877,14 @@ picofuse_test(snd_006
 picofuse_test(snd_007
 	snd_007/main.c
 	TESTRUNNER_TIMEOUT 120
+	LIBRARIES picofuse-snd
+)
+
+# snd_stream_init(), snd_voice_init_stream(): frames written to a stream,
+# played as they come, silence and underruns when it's empty, its end, stereo
+# and rates - see snd_008/main.c
+picofuse_test(snd_008
+	snd_008/main.c
 	LIBRARIES picofuse-snd
 )
 

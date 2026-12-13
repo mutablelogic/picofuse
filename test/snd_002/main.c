@@ -2,7 +2,7 @@
 #include <picofuse/sys.h>
 #include <test/test.h>
 
-// snd_mixer_init(), snd_voice_init_sine(): refused with a wrong config,
+// snd_mixer_init(), snd_voice_init_wave(): refused with a wrong config,
 // frequency or gain, or with too many voices. Mixed by calling the output's
 // callback here: silence with nothing playing; a sine at its frequency and
 // gain, in both channels for stereo; two voices added, and clipped when too
@@ -75,12 +75,15 @@ test_main_sys(0) {
   snd_config_t config = {.rate = RATE, .channels = 1, .frames = FRAMES};
   snd_mixer_t *mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
-  test_assert(snd_voice_init_sine(NULL, 1000.0f, 0.5f) == NULL);
-  test_assert(snd_voice_init_sine(mixer, 0.0f, 0.5f) == NULL);
-  test_assert(snd_voice_init_sine(mixer, RATE / 2.0f, 0.5f) == NULL);
-  test_assert(snd_voice_init_sine(mixer, 1000.0f, -0.1f) == NULL);
-  test_assert(snd_voice_init_sine(mixer, 1000.0f, 1.1f) == NULL);
-  test_assert(snd_voice_init_sine(mixer, 0.0f / 0.0f, 0.5f) == NULL);
+  test_assert(snd_voice_init_wave(NULL, snd_wave_sine, 1000.0f, 0.5f) == NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 0.0f, 0.5f) == NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, RATE / 2.0f, 0.5f) ==
+              NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, -0.1f) ==
+              NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 1.1f) == NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 0.0f / 0.0f, 0.5f) ==
+              NULL);
   test_assert(!snd_voice_playing(NULL));
   snd_voice_start(NULL);
   snd_voice_stop(NULL);
@@ -90,7 +93,7 @@ test_main_sys(0) {
   for (size_t i = 0; i < BLOCK; i++) {
     _samples[i] = (int16_t)(i * 7919);
   }
-  snd_voice_t *a = snd_voice_init_sine(mixer, 1000.0f, 0.5f);
+  snd_voice_t *a = snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 0.5f);
   test_assert(a != NULL && !snd_voice_playing(a));
   _fill(mixer);
   test_assert(_silent(1));
@@ -113,7 +116,7 @@ test_main_sys(0) {
   test_assert(m.power > expected * 0.99 && m.power < expected * 1.01);
 
   // Two at once: added
-  snd_voice_t *b = snd_voice_init_sine(mixer, 3000.0f, 0.25f);
+  snd_voice_t *b = snd_voice_init_wave(mixer, snd_wave_sine, 3000.0f, 0.25f);
   test_assert(b != NULL);
   snd_voice_start(b);
   _fill(mixer);
@@ -153,10 +156,10 @@ test_main_sys(0) {
   snd_voice_t *voices[SND_MIXER_VOICES];
   voices[0] = a;
   for (size_t i = 1; i < SND_MIXER_VOICES; i++) {
-    voices[i] = snd_voice_init_sine(mixer, 500.0f, 0.2f);
+    voices[i] = snd_voice_init_wave(mixer, snd_wave_sine, 500.0f, 0.2f);
     test_assert(voices[i] != NULL);
   }
-  test_assert(snd_voice_init_sine(mixer, 500.0f, 0.2f) == NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 500.0f, 0.2f) == NULL);
 
   // Too loud: clipped, not wrapped round. Eight at 0.2, in step, peak at
   // 1.6 times full scale
@@ -179,11 +182,11 @@ test_main_sys(0) {
   // Deinitialized while playing: faded out, and only then is its slot free
   last = _samples[BLOCK - 1];
   snd_voice_deinit(voices[1]);
-  test_assert(snd_voice_init_sine(mixer, 500.0f, 0.2f) == NULL);
+  test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 500.0f, 0.2f) == NULL);
   _fill(mixer);
   test_assert(_smooth(last));
   test_assert(_samples[BLOCK - 1] == 0);
-  voices[1] = snd_voice_init_sine(mixer, 500.0f, 0.2f);
+  voices[1] = snd_voice_init_wave(mixer, snd_wave_sine, 500.0f, 0.2f);
   test_assert(voices[1] != NULL);
   snd_mixer_deinit(mixer);
 
@@ -191,7 +194,7 @@ test_main_sys(0) {
   config.channels = 2;
   mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
-  a = snd_voice_init_sine(mixer, 1000.0f, 0.5f);
+  a = snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 0.5f);
   snd_voice_start(a);
   _fill(mixer);
   _fill(mixer);

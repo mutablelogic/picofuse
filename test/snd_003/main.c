@@ -57,7 +57,7 @@ test_main_sys(0) {
   snd_config_t config = {.rate = RATE, .channels = 1};
   snd_mixer_t *mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
-  snd_voice_t *voice = snd_voice_init_sine(mixer, 1000.0f, 0.5f);
+  snd_voice_t *voice = snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 0.5f);
   test_assert(voice != NULL);
 
   // Out of range
@@ -124,7 +124,7 @@ test_main_sys(0) {
   config.channels = 2;
   mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
-  voice = snd_voice_init_sine(mixer, 1000.0f, 0.5f);
+  voice = snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 0.5f);
   snd_voice_start(voice);
   _fill(mixer);
   _fill(mixer);

@@ -96,6 +96,7 @@ digraph modules {
   SoundMixer  [label="Mixer",                    URL="\ref SoundMixer"];
   SoundVoice  [label="Voices",                   URL="\ref SoundVoice"];
   SoundControl [label="Control",                 URL="\ref SoundControl"];
+  SoundStream [label="Streams",                  URL="\ref SoundStream"];
   SoundMP3    [label="MP3",                      URL="\ref SoundMP3"];
 
   System -> Memory;
@@ -185,6 +186,7 @@ digraph modules {
   Sound -> SoundMixer;
   Sound -> SoundVoice;
   Sound -> SoundControl;
+  Sound -> SoundStream;
   Sound -> SoundMP3;
 }
 \enddot

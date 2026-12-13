@@ -14,8 +14,8 @@
  * snd_output_t *output = snd_output_init(&config, snd_mixer_fill, mixer);
  *
  * // A dial tone: two sines at once
- * snd_voice_t *a = snd_voice_init_sine(mixer, 350.0f, 0.4f);
- * snd_voice_t *b = snd_voice_init_sine(mixer, 440.0f, 0.4f);
+ * snd_voice_t *a = snd_voice_init_wave(mixer, snd_wave_sine, 350.0f, 0.4f);
+ * snd_voice_t *b = snd_voice_init_wave(mixer, snd_wave_sine, 440.0f, 0.4f);
  * snd_voice_start(a);
  * snd_voice_start(b);
  * ...

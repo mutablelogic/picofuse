@@ -29,7 +29,7 @@ set_source_files_properties(${_pvmp3_src} PROPERTIES COMPILE_OPTIONS
 
 picofuse_library(
     NAME picofuse-snd
-    SOURCES ${_snd_src} mixer.c mp3.c wave.c ${_pvmp3_src}
+    SOURCES ${_snd_src} mixer.c mp3.c stream.c wave.c ${_pvmp3_src}
 )
 
 target_include_directories(picofuse-snd PRIVATE ${CMAKE_SOURCE_DIR}/include
