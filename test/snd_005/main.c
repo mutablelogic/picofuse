@@ -48,7 +48,7 @@ static bool _silent_from(size_t frame) {
 
 test_main_sys(0) {
   for (size_t i = 0; i < LENGTH; i++) {
-    _sample[i] = (int16_t)(((int)i - 50) * 600);
+    _sample[i] = (int16_t)(((int)i - 50) * 500); // under the knee
   }
   snd_sample_t sample = {.samples = _sample, .length = LENGTH, .rate = RATE};
 

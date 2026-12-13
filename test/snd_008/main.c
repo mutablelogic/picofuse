@@ -188,8 +188,8 @@ test_main_sys(0) {
   voice = _voice(mixer, stream);
   int16_t frames[BLOCK * 2];
   for (size_t i = 0; i < BLOCK; i++) {
-    frames[i * 2] = (int16_t)(i * 100);
-    frames[i * 2 + 1] = (int16_t)(-(int)i * 50);
+    frames[i * 2] = (int16_t)(i * 50);
+    frames[i * 2 + 1] = (int16_t)(-(int)i * 25);
   }
   test_assert(snd_stream_write(stream, frames, BLOCK) == BLOCK);
   _fill(mixer);
@@ -232,12 +232,12 @@ test_main_sys(0) {
   voice = _voice(mixer, stream);
   int16_t half[BLOCK];
   for (size_t i = 0; i < BLOCK; i++) {
-    half[i] = (int16_t)(i * 1000);
+    half[i] = (int16_t)(i * 100); // under the knee, where it bends
   }
   test_assert(snd_stream_write(stream, half, BLOCK) == BLOCK);
   _fill(mixer);
   for (size_t i = 0; i < BLOCK; i++) {
-    test_assert(_samples[i] == (int16_t)(i * 500));
+    test_assert(_samples[i] == (int16_t)(i * 50));
   }
   test_assert(snd_stream_room(stream) == RING - BLOCK / 2);
   snd_voice_deinit(voice);

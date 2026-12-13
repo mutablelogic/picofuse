@@ -5,8 +5,11 @@
  * @ingroup Sound
  *
  * A mixer adds up its voices' samples, a block at a time, for an output: it's
- * the output's callback, snd_mixer_fill(), with the mixer as its userdata. It
- * clips what's too loud, so its voices' gains should add up to at most 1.
+ * the output's callback, snd_mixer_fill(), with the mixer as its userdata.
+ * What's too loud is bent rather than clipped: up to 7/8 of full scale a
+ * sample's as it is, and above that it curves towards full scale, so a few
+ * loud voices together are softened, not distorted. Many voices at once can
+ * be turned down together with snd_mixer_set_gain().
  *
  * @code
  * snd_config_t config = {.rate = 44100, .channels = 1};
@@ -50,6 +53,13 @@
 #define SND_MIXER_VOICES 8u
 #endif
 
+/**
+ * @def SND_MIXER_GAIN_MAX
+ * @ingroup SoundMixer
+ * @brief The most a mixer's gain can be.
+ */
+#define SND_MIXER_GAIN_MAX 2.0f
+
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
@@ -78,6 +88,20 @@ snd_mixer_t *snd_mixer_init(const snd_config_t *config);
  * @param mixer The mixer, or NULL. Not while an output's still using it.
  */
 void snd_mixer_deinit(snd_mixer_t *mixer);
+
+/**
+ * @brief Change a mixer's gain, ramping to it from its next block.
+ * @ingroup SoundMixer
+ * @param mixer The mixer.
+ * @param gain From 0, silent, to SND_MIXER_GAIN_MAX. It's 1 when the mixer's
+ * made.
+ * @return Whether it's changed: false if the mixer's NULL or deinitialized,
+ * or the gain's out of range.
+ *
+ * It scales every voice's level, as a voice's own gain does, and is ramped to
+ * as that is.
+ */
+bool snd_mixer_set_gain(snd_mixer_t *mixer, float gain);
 
 /**
  * @brief Mix the voices playing: an output's callback.

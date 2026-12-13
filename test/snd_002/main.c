@@ -5,8 +5,9 @@
 // snd_mixer_init(), snd_voice_init_wave(): refused with a wrong config,
 // frequency or gain, or with too many voices. Mixed by calling the output's
 // callback here: silence with nothing playing; a sine at its frequency and
-// gain, in both channels for stereo; two voices added, and clipped when too
-// loud; more frames than a block at once. Voices fade in when they're
+// gain, in both channels for stereo; two voices added, and bent towards full
+// scale when too loud, not clipped; more frames than a block at once. The
+// mixer's gain, refused out of range, scales every voice, ramped to. Voices fade in when they're
 // started, and out when they're stopped or deinitialized, without a jump: a
 // deinitialized voice's slot is free once it has.
 
@@ -161,15 +162,17 @@ test_main_sys(0) {
   }
   test_assert(snd_voice_init_wave(mixer, snd_wave_sine, 500.0f, 0.2f) == NULL);
 
-  // Too loud: clipped, not wrapped round. Eight at 0.2, in step, peak at
-  // 1.6 times full scale
+  // Too loud: bent towards full scale, not clipped or wrapped round. Eight
+  // at 0.2, in step, peak at 1.6 times full scale
   for (size_t i = 1; i < SND_MIXER_VOICES; i++) {
     snd_voice_start(voices[i]);
   }
   _fill(mixer);
   _fill(mixer);
   m = _measure(1, 0);
-  test_assert(m.max == INT16_MAX && m.min == INT16_MIN);
+  sys_printf("1.6 times full scale: %d to %d\n", (int)m.min, (int)m.max);
+  test_assert(m.max > 31500 && m.max < INT16_MAX);
+  test_assert(m.min < -31500 && m.min > -INT16_MAX);
   for (size_t i = 1; i < BLOCK; i++) {
     int32_t step = (int32_t)_samples[i] - _samples[i - 1];
     test_assert(step < 20000 && step > -20000); // no jump from wrapping
@@ -204,6 +207,38 @@ test_main_sys(0) {
   m = _measure(2, 0);
   test_assert(m.rises >= 9 && m.rises <= 10);
   snd_mixer_deinit(mixer);
+
+  // Its gain: refused out of range; half, ramped to; and twice, bent towards
+  // full scale. Refused once it's deinitialized
+  config.channels = 1;
+  mixer = snd_mixer_init(&config);
+  test_assert(mixer != NULL);
+  test_assert(!snd_mixer_set_gain(NULL, 1.0f));
+  test_assert(!snd_mixer_set_gain(mixer, -0.1f));
+  test_assert(!snd_mixer_set_gain(mixer, SND_MIXER_GAIN_MAX + 0.1f));
+  test_assert(!snd_mixer_set_gain(mixer, 0.0f / 0.0f));
+  a = snd_voice_init_wave(mixer, snd_wave_sine, 1000.0f, 0.5f);
+  snd_voice_start(a);
+  _fill(mixer);
+  _fill(mixer);
+  m = _measure(1, 0);
+  test_assert(m.max > 16300 && m.max <= 16384);
+  test_assert(snd_mixer_set_gain(mixer, 0.5f));
+  last = _samples[BLOCK - 1];
+  _fill(mixer);
+  test_assert(_smooth(last));
+  _fill(mixer);
+  m = _measure(1, 0);
+  test_assert(m.max > 8150 && m.max <= 8192);
+  test_assert(snd_mixer_set_gain(mixer, 2.0f));
+  _fill(mixer);
+  _fill(mixer);
+  m = _measure(1, 0);
+  sys_printf("full scale, bent: %d\n", (int)m.max);
+  test_assert(m.max > 30600 && m.max < 30800); // 28672 + 4095 / 2
+  test_assert(m.rises >= 9 && m.rises <= 10);
+  snd_mixer_deinit(mixer);
+  test_assert(!snd_mixer_set_gain(mixer, 1.0f));
 
   // Mixers: as many as there are, and no more
   snd_mixer_t *mixers[SND_MIXER_CAPACITY];
