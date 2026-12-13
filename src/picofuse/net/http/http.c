@@ -297,8 +297,11 @@ int net_http_read(net_http_reader_t *r) {
     return -1;
   }
   for (;;) {
+    // At the end, read once more: what arrived just before it did may be
+    // there now, as a socket's receiving can end between the two
     char c;
-    if (sys_iostream_read(r->s, &c, 1) == 0) {
+    if (sys_iostream_read(r->s, &c, 1) == 0 &&
+        (!sys_iostream_eof(r->s) || sys_iostream_read(r->s, &c, 1) == 0)) {
       return sys_iostream_eof(r->s) ? _fail(r) : 0;
     }
     if (c != '\n') {
