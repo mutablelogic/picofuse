@@ -17,6 +17,7 @@ struct net_http_header_t {
   size_t field[2]; // reading: the start line's strings, as offsets
   uint16_t status; // reading: a response's status
   uint8_t version; // reading: the version
+  bool cr;         // reading: a CR's been read, so the next byte must be LF
   char buf[];
 };
 
@@ -139,6 +140,9 @@ static const char *_reason(uint16_t status) {
 // HEADERS
 
 static net_http_header_t *_init(size_t cap) {
+  if (cap > SIZE_MAX - sizeof(net_http_header_t)) {
+    return NULL;
+  }
   net_http_header_t *h = sys_malloc(sizeof(net_http_header_t) + cap);
   if (h != NULL) {
     memset(h, 0, sizeof(*h));
@@ -156,7 +160,7 @@ static void _reset(net_http_header_t *h) {
 }
 
 static bool _add(net_http_header_t *h, const char *key, const char *value) {
-  if (h == NULL || key == NULL || value == NULL) {
+  if (h == NULL || key == NULL || value == NULL || h->phase != _phase_idle) {
     return false;
   }
   size_t k = strlen(key), v = strlen(value);
@@ -176,12 +180,14 @@ static const char *_header(const net_http_header_t *h, const char *name,
   if (h == NULL || key == NULL) {
     return NULL;
   }
+  // While a head's being read, only the lines read whole
+  size_t end = h->phase == _phase_idle ? h->len : h->line;
   size_t at = h->start;
   if (*key != NULL) {
     const char *v = *key + strlen(*key) + 1;
     at = (size_t)(v + strlen(v) + 1 - h->buf);
   }
-  while (at < h->len) {
+  while (at < end) {
     const char *k = h->buf + at;
     const char *v = k + strlen(k) + 1;
     if (name == NULL || _equal_fold(k, name)) {
@@ -315,8 +321,9 @@ static bool _header_line(net_http_header_t *h, char *line, size_t n) {
   while (end > value && (end[-1] == ' ' || end[-1] == '\t')) {
     end--;
   }
+  // As a pair, it can be a byte longer than the line, with no space after ':'
   size_t vn = (size_t)(end - value);
-  if (!_is_text(value, vn)) {
+  if (!_is_text(value, vn) || (size_t)(colon + 2 + vn - h->buf) > h->cap) {
     return false;
   }
   *colon = '\0';
@@ -336,11 +343,6 @@ static int _read(sys_iostream_t *s, net_http_header_t *h, bool request) {
     h->phase = _phase_start;
   }
   for (;;) {
-    // Room for one more byte, and the NUL a line ends with
-    if (h->len >= h->cap) {
-      _reset(h);
-      return -1;
-    }
     char c;
     if (sys_iostream_read(s, &c, 1) == 0) {
       if (sys_iostream_eof(s)) {
@@ -350,27 +352,31 @@ static int _read(sys_iostream_t *s, net_http_header_t *h, bool request) {
       return 0;
     }
     if (c != '\n') {
-      if (c == '\0') {
+      // A CR only before an LF, and room for the rest - each line's stored
+      // without its CR or LF, so a head fits in exactly what it's stored as
+      if (c == '\0' || h->cr || (c != '\r' && h->len >= h->cap)) {
         _reset(h);
         return -1;
       }
-      h->buf[h->len++] = c;
+      if (c == '\r') {
+        h->cr = true;
+      } else {
+        h->buf[h->len++] = c;
+      }
       continue;
     }
 
-    // A line, without its CR
+    // A line
+    h->cr = false;
     char *line = h->buf + h->line;
     size_t n = h->len - h->line;
-    if (n > 0 && line[n - 1] == '\r') {
-      n--;
-    }
-    h->len = h->line + n;
     if (h->phase == _phase_start) {
       if (n == 0) {
         // Empty lines before the start line are skipped
         continue;
       }
-      if (!_start_line(h, line, n, request)) {
+      // It ends with a NUL
+      if (h->len >= h->cap || !_start_line(h, line, n, request)) {
         _reset(h);
         return -1;
       }

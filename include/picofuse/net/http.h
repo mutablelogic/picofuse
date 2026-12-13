@@ -122,7 +122,7 @@ extern void net_http_request_reset(net_http_request_t *req);
  * once.
  * @ingroup NetworkHTTP
  * @return false if the key isn't a token, the value has a control character
- * other than a tab, or it doesn't fit.
+ * other than a tab, it doesn't fit, or a head's part way through being read.
  */
 extern bool net_http_request_add_header(net_http_request_t *req, const char *key,
                                         const char *value);

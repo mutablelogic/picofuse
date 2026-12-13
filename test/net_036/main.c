@@ -208,6 +208,51 @@ test_main_sys(0) {
     test_assert(net_http_request_read(s, &req) == -1);
     sys_iostream_close(s);
   }
+  // A head which exactly fits what it's stored as, with CRLF or LF, and one
+  // byte less: "GET / HTTP/1.0\0" is 15, then "K\0v\0" 4 more
+  const char *fits[] = {"GET / HTTP/1.0\n\n", "GET / HTTP/1.0\r\n\r\n",
+                        "GET / HTTP/1.0\r\nK:v\r\n\r\n"};
+  const size_t fits_cap[] = {15, 15, 19};
+  for (size_t i = 0; i < 3; i++) {
+    test_assert(net_http_request_init(&small, fits_cap[i]));
+    s = sys_string_read(fits[i]);
+    test_assert(net_http_request_read(s, &small) == 1);
+    sys_iostream_close(s);
+    net_http_request_deinit(&small);
+    test_assert(net_http_request_init(&small, fits_cap[i] - 1));
+    s = sys_string_read(fits[i]);
+    test_assert(net_http_request_read(s, &small) == -1);
+    sys_iostream_close(s);
+    net_http_request_deinit(&small);
+  }
+
+  // Too big to allocate
+  test_assert(!net_http_request_init(&small, SIZE_MAX));
+  test_assert(small.headers == NULL);
+
+  // Part read: only whole lines are found, and nothing can be added
+  test_assert(net_http_request_init(&small, 64));
+  s = sys_string_read("GET / HTTP/1.1\r\nA: 1\r\nB: 2");
+  test_assert(net_http_request_read(s, &small) == 0);
+  sys_iostream_close(s);
+  const char *k = NULL;
+  test_assert_strequal(net_http_request_header_iter(&small, NULL, &k), "1");
+  test_assert(net_http_request_header_iter(&small, NULL, &k) == NULL);
+  test_assert(!net_http_request_add_header(&small, "C", "3"));
+  s = sys_string_read("\r\n\r\n");
+  test_assert(net_http_request_read(s, &small) == 1);
+  sys_iostream_close(s);
+  test_assert_strequal(_req_header(&small, "B"), "2");
+  test_assert(net_http_request_add_header(&small, "C", "3"));
+  net_http_request_deinit(&small);
+
+  // A CR alone
+  test_assert(net_http_request_init(&small, 64));
+  s = sys_string_read("GET / HTTP/1.1\r\nA: 1\r2\r\n\r\n");
+  test_assert(net_http_request_read(s, &small) == -1);
+  sys_iostream_close(s);
+  net_http_request_deinit(&small);
+
   test_assert(net_http_request_init(&small, 24));
   s = sys_string_read("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
   test_assert(net_http_request_read(s, &small) == -1);
