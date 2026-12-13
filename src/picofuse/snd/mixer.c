@@ -727,6 +727,12 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       if (state < _snd_voice_stopped) {
         continue;
       }
+      // Deinitialized and silent: freed, and nothing more of it's read, as
+      // whoever had it may be waiting to free what it plays
+      if (state == _snd_voice_releasing && sys_atomic_get(&voice->level) == 0) {
+        _snd_voice_reclaim(voice);
+        continue;
+      }
       // A stream's cleared whether it's mixed or not, and told after
       bool stream = voice->kind == _snd_voice_stream;
       bool ended = false;
@@ -753,7 +759,7 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
         voice->stream->callback(voice->stream, ended, voice->stream->user);
       }
 
-      // Silent, once deinitialized: free
+      // Faded out this block, once deinitialized: free
       if (state == _snd_voice_releasing && sys_atomic_get(&voice->level) == 0) {
         _snd_voice_reclaim(voice);
       }
@@ -765,6 +771,18 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
     frames -= n;
   }
   sys_atomic_set(&mixer->filling, 0);
+
+  // Then any deinitialized while it filled, after it had passed them, which are
+  // silent: see _snd_voice_release(), which sees it's not filling, or else is
+  // seen here
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
+    snd_voice_t *voice = &mixer->voices[i];
+    if (_SND_VOICE_STATE(sys_atomic_get(&voice->state)) == _snd_voice_releasing &&
+        sys_atomic_get(&voice->level) == 0) {
+      _snd_voice_reclaim(voice);
+    }
+  }
 }
 
 bool snd_mixer_set_gain(snd_mixer_t *mixer, float gain) {
@@ -884,9 +902,10 @@ static bool _snd_voice_release(snd_voice_t *voice) {
   } while (!sys_atomic_compare_swap(&voice->state, &word,
                                     _SND_VOICE_WITH(word, _snd_voice_releasing)));
 
-  // Silent, and not being mixed: free now. A fill that starts from here
-  // sees it released and silent, so leaves it alone, or frees it itself.
-  // Otherwise the mixer frees it once it's faded out
+  // Silent, and not being mixed: free now. A fill that starts from here sees
+  // it released and silent, so frees it itself, reading nothing more of it,
+  // and one that's under way frees it once it's done. Otherwise the mixer
+  // frees it once it's faded out
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   if (sys_atomic_get(&voice->mixer->filling) == 0 &&
       sys_atomic_get(&voice->level) == 0) {
