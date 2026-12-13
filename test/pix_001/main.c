@@ -146,13 +146,15 @@ test_main_sys(0) {
   test_assert(test_pix_poll() && _draws == 8 && _rect(_origin, _size, 1, 1, 1, 1));
   test_assert(!pix_display_dirty(display, NULL, NULL));
 
-  // At most once an interval, however often it changes
-  pix_display_set_interval(display, 200);
+  // At most once an interval, however often it changes: the interval's long
+  // next to the sleep, as a busy machine can sleep for a lot longer than it's
+  // asked to
+  pix_display_set_interval(display, 1000);
   pix_display_invalidate_all(display);
   test_assert(!test_pix_poll()); // drawn just now
   sys_sleep_ms(100);
   test_assert(!test_pix_poll() && _draws == 8);
-  sys_sleep_ms(150);
+  sys_sleep_ms(950);
   test_assert(test_pix_poll() && _draws == 9);
   pix_display_invalidate_all(display);
   test_assert(!test_pix_poll() && _draws == 9);
