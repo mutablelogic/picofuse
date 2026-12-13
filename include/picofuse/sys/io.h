@@ -250,6 +250,30 @@ extern bool sys_iostream_set_callback(sys_iostream_t *stream,
                                       sys_iostream_callback_t callback,
                                       void *userdata);
 
+/**
+ * @brief Called once a stream's closed, with the user data it was set with.
+ * @ingroup SystemDataStream
+ */
+typedef void (*sys_iostream_close_t)(void *user);
+
+/**
+ * @brief Sets what's called once a stream's closed, such as to free memory a
+ * string stream reads, so a stream can be handed on with what's behind it.
+ * @ingroup SystemDataStream
+ * @param stream The stream.
+ * @param callback Called on the thread which closes it, after its source's
+ * closed and before its slot's free for another stream, or NULL for none.
+ * @param user Passed to callback.
+ * @return true, or false if stream is NULL.
+ *
+ * There's one, which replaces any set before. It's set while nothing else is
+ * closing the stream. It shouldn't wait long, as a stream can be closed from
+ * its own readiness callback, or from inside a network stack.
+ */
+extern bool sys_iostream_set_close_callback(sys_iostream_t *stream,
+                                            sys_iostream_close_t callback,
+                                            void *user);
+
 ///////////////////////////////////////////////////////////////////////////////
 
 #ifdef __cplusplus

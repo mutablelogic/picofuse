@@ -35,6 +35,8 @@ sys_iostream_t *_sys_iostream_alloc(const sys_iostream_ops_t *ops) {
       _pool[i].ops = ops;
       _pool[i].in_use = true;
       _pool[i].peeked = SYS_IOSTREAM_EOF;
+      _pool[i].on_close = NULL;
+      _pool[i].on_close_user = NULL;
       slot = &_pool[i];
       break;
     }
@@ -57,9 +59,26 @@ void sys_iostream_close(sys_iostream_t *s) {
   if (s->ops->close != NULL) {
     s->ops->close(s);
   }
+  // Then what's behind it can go, before the slot's another stream's
+  sys_iostream_close_t on_close = s->on_close;
+  void *on_close_user = s->on_close_user;
+  s->on_close = NULL;
+  if (on_close != NULL) {
+    on_close(on_close_user);
+  }
   _SYS_IOSTREAM_LOCK();
   s->in_use = false;
   _SYS_IOSTREAM_UNLOCK();
+}
+
+bool sys_iostream_set_close_callback(sys_iostream_t *s, sys_iostream_close_t callback,
+                                     void *user) {
+  if (s == NULL) {
+    return false;
+  }
+  s->on_close = callback;
+  s->on_close_user = user;
+  return true;
 }
 
 size_t sys_iostream_read(sys_iostream_t *s, char *buf, size_t n) {

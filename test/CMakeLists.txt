@@ -479,6 +479,12 @@ picofuse_test(sys_127
 	sys_127/main.c
 )
 
+# sys_iostream_set_close_callback(): called once as a stream's closed - see
+# sys_128/main.c
+picofuse_test(sys_128
+	sys_128/main.c
+)
+
 # sys_string_open
 picofuse_test(sys_078
 	sys_078/main.c
