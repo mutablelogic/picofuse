@@ -142,6 +142,15 @@ void snd_mp3_deinit(snd_mp3_t *mp3);
 size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n);
 
 /**
+ * @brief Drop what the decoder's holding, for a new MP3.
+ * @ingroup SoundMP3
+ * @param mp3 The decoder, or NULL.
+ *
+ * It doesn't call back: what's written next is a new MP3, from its start.
+ */
+void snd_mp3_reset(snd_mp3_t *mp3);
+
+/**
  * @brief Seek to a frame.
  * @ingroup SoundMP3
  * @param mp3 The decoder.

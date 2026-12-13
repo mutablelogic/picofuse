@@ -15,6 +15,11 @@ struct snd_stream_t {
   sys_atomic_t ended;     // written to its end
   sys_atomic_t voice;     // a voice has it
   sys_atomic_t underruns; // the mixer's
+  sys_atomic_t skip_to;   // a clear: the head it drops frames up to
+  sys_atomic_t skips;     // clears asked for
+  uint32_t skipped;       // clears the mixer's done
+  snd_stream_callback_t callback;
+  void *user;
   int16_t frames[];       // mask + 1 frames
 };
 

@@ -496,6 +496,12 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
   return taken;
 }
 
+void snd_mp3_reset(snd_mp3_t *mp3) {
+  if (mp3 != NULL) {
+    _snd_mp3_reset(mp3);
+  }
+}
+
 int64_t snd_mp3_seek(snd_mp3_t *mp3, uint64_t frame) {
   if (mp3 == NULL || !mp3->known || mp3->indexed == 0 ||
       (mp3->info.frames > 0 && frame > mp3->info.frames)) {
