@@ -15,5 +15,5 @@ file(SIZE ${_clip} _size)
 file(WRITE ${_clip_h}.tmp
     "static const unsigned char _clip_mp3[] = {${_hex}};\n"
     "static const unsigned int _clip_mp3_len = ${_size};\n")
-file(COPY_FILE ${_clip_h}.tmp ${_clip_h} ONLY_IF_DIFFERENT)
+configure_file(${_clip_h}.tmp ${_clip_h} COPYONLY) # file(COPY_FILE) needs CMake 3.21
 target_include_directories(mp3 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

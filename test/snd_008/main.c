@@ -9,9 +9,12 @@
 // its ring's end, as it's written; taking only what there's room for;
 // silence when it's empty, counted as underruns, playing on; at its end,
 // what's left, then stopped; after, a new start, once it's started again, or
-// without a gap if it's written before the end's played. A stereo stream's
+// without a gap if it's written before the end's played; stopped at its end
+// on a block's last frame; stopped without a release, keeping what's left.
+// A stereo stream's
 // left and right, its pan their balance, or mixed together for mono; a
-// stream at half the rate, interpolated. A voice which has gone, or its
+// stream at half the rate, interpolated; at twice, every other frame, a
+// frame moved past while it's empty skipped once written. A voice which has gone, or its
 // mixer, lets go of the stream.
 
 #define RATE 48000
@@ -148,6 +151,30 @@ test_main_sys(0) {
   }
   test_assert(snd_voice_playing(voice));
 
+  // Its end on the block's last frame: stopped then, not a block later
+  _fill(mixer);
+  test_assert(_write(stream, 0, BLOCK) == BLOCK);
+  test_assert(snd_stream_write(stream, NULL, 0) == 0);
+  _fill(mixer);
+  for (size_t i = 0; i < BLOCK; i++) {
+    test_assert(_samples[i] == _value(i));
+  }
+  test_assert(!snd_voice_playing(voice));
+
+  // Stopped, without a release: what's left is kept for when it's started
+  snd_voice_start(voice);
+  test_assert(_write(stream, 0, BLOCK * 2) == BLOCK * 2);
+  snd_voice_stop(voice);
+  _fill(mixer);
+  _fill(mixer);
+  size_t kept = RING - snd_stream_room(stream);
+  test_assert(kept >= BLOCK * 2 - 1);
+  snd_voice_start(voice);
+  _fill(mixer);
+  for (size_t i = 0; i < BLOCK; i++) {
+    test_assert(_samples[i] == _value(BLOCK * 2 - kept + i));
+  }
+
   // Gone: the stream's let go once the mixer's freed its voice
   snd_voice_deinit(voice);
   _fill(mixer);
@@ -213,6 +240,26 @@ test_main_sys(0) {
     test_assert(_samples[i] == (int16_t)(i * 500));
   }
   test_assert(snd_stream_room(stream) == RING - BLOCK / 2);
+  snd_voice_deinit(voice);
+  _fill(mixer);
+  test_assert(snd_stream_deinit(stream));
+  snd_mixer_deinit(mixer);
+
+  // At twice the rate: every other frame, and one moved past while it's
+  // empty is skipped once it's written
+  config.rate = RATE / 2;
+  mixer = snd_mixer_init(&config);
+  stream = snd_stream_init(RATE, 1, RING);
+  voice = _voice(mixer, stream);
+  test_assert(_write(stream, 0, 3) == 3);
+  _fill(mixer);
+  test_assert(_samples[0] == _value(0) && _samples[1] == _value(2));
+  test_assert(_silent_from(2));
+  test_assert(_write(stream, 3, 3 + BLOCK * 2) == BLOCK * 2);
+  _fill(mixer);
+  for (size_t i = 0; i + 1 < BLOCK; i++) {
+    test_assert(_samples[i] == _value(4 + i * 2));
+  }
   snd_voice_deinit(voice);
   _fill(mixer);
   test_assert(snd_stream_deinit(stream));
