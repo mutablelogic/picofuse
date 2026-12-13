@@ -1,4 +1,5 @@
 #include "../../sys/iostream/iostream.h"
+#include "../private.h"
 #include "posix.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -602,4 +603,141 @@ sys_iostream_t *net_open(net_proto_t proto, const net_addr_t *addr,
   }
 
   return _net_wrap_connected_fd(fd, proto);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// CONNECTING WITHOUT WAITING (net_connect()), under the shared lock
+
+typedef struct {
+  uint32_t id;       // 0 if it's free
+  int fd;            // -1 once it's failed
+  int flags;         // its own, restored once it's connected
+  net_proto_t proto;
+  bool ready;        // connected at once, as UDP is
+  uint64_t deadline; // in sys_timestamp_ms()
+} _net_connect_t;
+
+static _net_connect_t _net_connects[NET_CONNECT_CAPACITY];
+static uint32_t _net_connect_next = 0;
+
+static void _net_connect_free(_net_connect_t *slot) {
+  if (slot->fd >= 0) {
+    close(slot->fd);
+  }
+  slot->id = 0;
+  slot->fd = -1;
+}
+
+uint32_t net_connect(net_proto_t proto, const net_addr_t *addr, uint16_t port,
+                     uint32_t timeout_ms) {
+  struct sockaddr_storage sa;
+  socklen_t sa_len;
+  if (addr == NULL || !_net_addr_to_sockaddr(addr, port, &sa, &sa_len)) {
+    return 0;
+  }
+  uint32_t id = 0;
+  _net_sync_shared_lock();
+  _net_connect_t *slot = NULL;
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY && slot == NULL; i++) {
+    if (_net_connects[i].id == 0) {
+      slot = &_net_connects[i];
+    }
+  }
+  int fd = -1;
+  if (slot != NULL && _net_hid_device() != NULL) {
+    int family = (addr->family == net_addr_family_v6) ? AF_INET6 : AF_INET;
+    fd = socket(family, proto == net_proto_udp ? SOCK_DGRAM : SOCK_STREAM, 0);
+  }
+  int flags = fd >= 0 ? fcntl(fd, F_GETFL, 0) : -1;
+  if (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0) {
+    int ret = connect(fd, (struct sockaddr *)&sa, sa_len);
+    if (ret == 0 || errno == EINPROGRESS) {
+      do {
+        id = ++_net_connect_next;
+      } while (id == 0);
+      slot->id = id;
+      slot->fd = fd;
+      slot->flags = flags;
+      slot->proto = proto;
+      slot->ready = ret == 0;
+      slot->deadline =
+          sys_timestamp_ms() +
+          (timeout_ms != 0 ? timeout_ms : NET_OPEN_DEFAULT_TIMEOUT_MS);
+      fd = -1;
+    }
+  }
+  _net_sync_shared_unlock();
+  if (fd >= 0) {
+    close(fd);
+  }
+  return id;
+}
+
+void net_connect_cancel(uint32_t id) {
+  if (id == 0) {
+    return;
+  }
+  _net_sync_shared_lock();
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    if (_net_connects[i].id == id) {
+      _net_connect_free(&_net_connects[i]);
+    }
+  }
+  _net_sync_shared_unlock();
+}
+
+void _net_connect_cancel_all(void) {
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    if (_net_connects[i].id != 0) {
+      _net_connect_free(&_net_connects[i]);
+    }
+  }
+}
+
+// Each which has connected, failed or run out of time is queued; poll() with
+// no timeout, so nothing waits. One whose event can't be queued is kept, as
+// failed if its stream was made, for the next poll.
+bool _net_connect_poll(hid_device_t *device) {
+  bool queued = false;
+  uint64_t now = sys_timestamp_ms();
+  for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {
+    _net_connect_t *slot = &_net_connects[i];
+    if (slot->id == 0) {
+      continue;
+    }
+    bool done = slot->fd < 0 || slot->ready;
+    bool connected = slot->ready;
+    if (!done) {
+      struct pollfd pfd = {.fd = slot->fd, .events = POLLOUT};
+      if (poll(&pfd, 1, 0) > 0) {
+        int so_error = 0;
+        socklen_t so_len = sizeof(so_error);
+        done = true;
+        connected = getsockopt(slot->fd, SOL_SOCKET, SO_ERROR, &so_error,
+                               &so_len) == 0 &&
+                    so_error == 0;
+      } else if (now >= slot->deadline) {
+        done = true;
+      }
+    }
+    if (!done) {
+      continue;
+    }
+    sys_iostream_t *stream = NULL;
+    if (connected && fcntl(slot->fd, F_SETFL, slot->flags) == 0) {
+      stream = _net_wrap_connected_fd(slot->fd, slot->proto);
+      slot->fd = -1; // the stream's, or closed
+    }
+    if (slot->fd >= 0) {
+      close(slot->fd);
+      slot->fd = -1;
+    }
+    slot->ready = false;
+    if (!_net_hid_queue_connection(device, slot->id, stream)) {
+      break; // kept, failed, for the next poll
+    }
+    slot->id = 0;
+    queued = true;
+  }
+  return queued;
 }

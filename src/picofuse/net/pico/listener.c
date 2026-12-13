@@ -1,4 +1,5 @@
 #include "../../sys/iostream/iostream.h"
+#include "../private.h"
 #include "private.h"
 #include <pico/cyw43_arch.h>
 
@@ -22,9 +23,28 @@ struct net_listener_t {
     struct tcp_pcb *tcp;
     struct udp_pcb *udp;
   } pcb;
-  net_accept_callback_t callback;
+  net_accept_callback_t callback; // or NULL, to queue what it accepts
   void *userdata;
+  // Without a callback: what it's accepted, until a poll queues it as an
+  // event, under lwIP's lock, as it's added in lwIP's callbacks; and set,
+  // under the shared lock, while a poll may read it
+  bool queues;
+  struct {
+    sys_iostream_t *stream;
+    net_addr_t remote;
+    uint16_t remote_port;
+  } accepted[NET_ACCEPT_QUEUE];
+  size_t head, count;
 };
+
+// In lwIP's callback, with its lock held: kept for a poll, as there's room
+static void _net_listener_keep(net_listener_t *listener, sys_iostream_t *stream,
+                               const net_addr_t *remote, uint16_t remote_port) {
+  size_t i = (listener->head + listener->count++) % NET_ACCEPT_QUEUE;
+  listener->accepted[i].stream = stream;
+  listener->accepted[i].remote = *remote;
+  listener->accepted[i].remote_port = remote_port;
+}
 
 static net_listener_t _net_listener_pool[NET_LISTENER_CAPACITY];
 
@@ -36,7 +56,8 @@ static net_listener_t _net_listener_pool[NET_LISTENER_CAPACITY];
 // (unlike _net_conn_ctx_t) it needs no "gone" bookkeeping.
 typedef struct {
   sys_atomic_t claimed;
-  struct udp_pcb *pcb; // borrowed from the listener - never removed here
+  struct udp_pcb *pcb; // borrowed from the listener - never removed here -
+                       // or NULL once it's deinitialized, under lwIP's lock
   ip_addr_t remote_ip;
   u16_t remote_port;
   int last_byte; // see socket.c's _net_conn_ctx_t on why
@@ -115,7 +136,8 @@ static size_t _net_dgram_ops_write(sys_iostream_t *s, const char *buf,
   size_t want = (n > 0xFFFFu) ? 0xFFFFu : n;
   size_t written = 0;
   cyw43_arch_lwip_begin();
-  struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)want, PBUF_RAM);
+  struct pbuf *p =
+      ctx->pcb != NULL ? pbuf_alloc(PBUF_TRANSPORT, (u16_t)want, PBUF_RAM) : NULL;
   if (p != NULL) {
     pbuf_take(p, buf, (u16_t)want);
     if (udp_sendto(ctx->pcb, p, &ctx->remote_ip, ctx->remote_port) == ERR_OK) {
@@ -167,16 +189,26 @@ static err_t _net_listener_tcp_accept_cb(void *arg, struct tcp_pcb *newpcb,
   if (err != ERR_OK || newpcb == NULL) {
     return ERR_VAL;
   }
+  // Refused before it's a stream, as closing one here would take a lock
+  if (listener->callback == NULL && listener->count >= NET_ACCEPT_QUEUE) {
+    tcp_abort(newpcb);
+    return ERR_ABRT;
+  }
 
+  net_addr_t remote;
+  _net_ipaddr_to_addr(&newpcb->remote_ip, &remote);
+  u16_t remote_port = newpcb->remote_port;
   sys_iostream_t *conn = _net_conn_wrap_tcp(newpcb);
   if (conn == NULL) {
     return ERR_ABRT; // _net_conn_wrap_tcp() already aborted newpcb
   }
 
-  net_addr_t remote;
-  _net_ipaddr_to_addr(&newpcb->remote_ip, &remote);
-  listener->callback(listener, conn, &remote, newpcb->remote_port,
-                     listener->userdata);
+  if (listener->callback == NULL) {
+    _net_listener_keep(listener, conn, &remote, remote_port);
+  } else {
+    listener->callback(listener, conn, &remote, remote_port,
+                       listener->userdata);
+  }
   return ERR_OK;
 }
 
@@ -185,6 +217,10 @@ static void _net_listener_udp_recv_cb(void *arg, struct udp_pcb *upcb,
                                       u16_t port) {
   net_listener_t *listener = (net_listener_t *)arg;
   if (p == NULL) {
+    return;
+  }
+  if (listener->callback == NULL && listener->count >= NET_ACCEPT_QUEUE) {
+    pbuf_free(p); // no room
     return;
   }
 
@@ -210,7 +246,20 @@ static void _net_listener_udp_recv_cb(void *arg, struct udp_pcb *upcb,
 
   net_addr_t remote;
   _net_ipaddr_to_addr(addr, &remote);
-  listener->callback(listener, stream, &remote, port, listener->userdata);
+  if (listener->callback == NULL) {
+    _net_listener_keep(listener, stream, &remote, port);
+  } else {
+    listener->callback(listener, stream, &remote, port, listener->userdata);
+  }
+}
+
+// Once it's listening: a poll reads it, if it has no callback
+static void _net_listener_started(net_listener_t *listener) {
+  if (listener->callback == NULL) {
+    _net_sync_shared_lock();
+    listener->queues = true;
+    _net_sync_shared_unlock();
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -219,8 +268,16 @@ static void _net_listener_udp_recv_cb(void *arg, struct udp_pcb *upcb,
 net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
                                   uint16_t port, net_accept_callback_t callback,
                                   void *userdata) {
-  if (addr == NULL || callback == NULL || !cyw43_is_initialized(&cyw43_state)) {
+  if (addr == NULL || !cyw43_is_initialized(&cyw43_state)) {
     return NULL;
+  }
+  if (callback == NULL) {
+    _net_sync_shared_lock();
+    bool device = _net_hid_device() != NULL;
+    _net_sync_shared_unlock();
+    if (!device) {
+      return NULL;
+    }
   }
   ip_addr_t ip;
   if (!_net_addr_to_ipaddr(addr, &ip)) {
@@ -234,6 +291,8 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
   listener->proto = proto;
   listener->callback = callback;
   listener->userdata = userdata;
+  listener->queues = false;
+  listener->head = listener->count = 0;
 
   if (proto == net_proto_udp) {
     cyw43_arch_lwip_begin();
@@ -259,6 +318,7 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
       return NULL;
     }
     listener->pcb.udp = pcb;
+    _net_listener_started(listener);
     return listener;
   }
 
@@ -288,6 +348,7 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
     return NULL;
   }
   listener->pcb.tcp = listen_pcb;
+  _net_listener_started(listener);
   return listener;
 }
 
@@ -295,15 +356,72 @@ void net_listener_deinit(net_listener_t *listener) {
   if (listener == NULL) {
     return;
   }
+  // Only one without a callback is a poll's: one with a callback may be
+  // deinitialized from it, in lwIP's context, where the lock can't be taken
+  if (listener->callback == NULL) {
+    _net_sync_shared_lock();
+    listener->queues = false; // a poll no longer reads it
+    _net_sync_shared_unlock();
+  }
   cyw43_arch_lwip_begin();
   if (listener->proto == net_proto_udp) {
     udp_recv(listener->pcb.udp, NULL, NULL);
+    // Its datagrams' streams, which may outlive it, can't reply through it
+    for (size_t i = 0; i < NET_DGRAM_CAPACITY; i++) {
+      if (sys_atomic_get(&_net_dgram_pool[i].claimed) != 0 &&
+          _net_dgram_pool[i].pcb == listener->pcb.udp) {
+        _net_dgram_pool[i].pcb = NULL;
+      }
+    }
     udp_remove(listener->pcb.udp);
   } else {
     tcp_arg(listener->pcb.tcp, NULL);
     tcp_accept(listener->pcb.tcp, NULL);
     tcp_close(listener->pcb.tcp);
   }
+  // What it accepted which wasn't queued, closed outside lwIP's lock
+  sys_iostream_t *streams[NET_ACCEPT_QUEUE];
+  size_t count = listener->count;
+  for (size_t i = 0; i < count; i++) {
+    streams[i] = listener->accepted[(listener->head + i) % NET_ACCEPT_QUEUE].stream;
+  }
+  listener->count = 0;
   cyw43_arch_lwip_end();
+  for (size_t i = 0; i < count; i++) {
+    sys_iostream_close(streams[i]);
+  }
   sys_atomic_dec(&listener->claimed);
+}
+
+// Under the shared lock: what each listener without a callback has accepted
+// is queued, while there's room
+bool _net_listener_poll(hid_device_t *device) {
+  bool queued = false;
+  for (size_t i = 0; i < NET_LISTENER_CAPACITY; i++) {
+    net_listener_t *listener = &_net_listener_pool[i];
+    while (listener->queues) {
+      cyw43_arch_lwip_begin();
+      bool any = listener->count > 0;
+      sys_iostream_t *stream = NULL;
+      net_addr_t remote;
+      uint16_t remote_port = 0;
+      if (any) {
+        stream = listener->accepted[listener->head].stream;
+        remote = listener->accepted[listener->head].remote;
+        remote_port = listener->accepted[listener->head].remote_port;
+        listener->head = (listener->head + 1) % NET_ACCEPT_QUEUE;
+        listener->count--;
+      }
+      cyw43_arch_lwip_end();
+      if (!any) {
+        break;
+      }
+      if (!_net_hid_queue_accept(device, listener, stream, &remote,
+                                 remote_port)) {
+        return queued; // dropped, as there's no room
+      }
+      queued = true;
+    }
+  }
+  return queued;
 }

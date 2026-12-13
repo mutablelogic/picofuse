@@ -1,5 +1,7 @@
 #include "../../sys/iostream/iostream.h"
+#include "../private.h"
 #include "posix.h"
+#include <fcntl.h>
 #include <errno.h>
 #include <picofuse/net.h>
 #include <picofuse/sys.h>
@@ -38,9 +40,20 @@ struct net_listener_t {
   int fd;
   sys_atomic_t running;
   sys_waitgroup_t *wg;
-  net_accept_callback_t callback;
+  net_accept_callback_t callback; // or NULL, to queue what it accepts
   void *userdata;
   bool released; // deinitialized from its own callback, so its thread frees it
+  int wake[2];   // a pipe, written to on deinit, so the thread stops at once
+  // Without a callback: what it's accepted, until a poll queues it as an
+  // event, under lock; and set, under the shared lock, while a poll may read it
+  bool queues;
+  sys_mutex_t *lock;
+  struct {
+    sys_iostream_t *stream;
+    net_addr_t remote;
+    uint16_t remote_port;
+  } accepted[NET_ACCEPT_QUEUE];
+  size_t head, count;
 };
 
 static net_listener_t _net_listener_pool[NET_LISTENER_CAPACITY];
@@ -79,6 +92,7 @@ static ptrdiff_t _net_dgram_ops_seek(sys_iostream_t *s, ptrdiff_t offset,
 
 static void _net_dgram_ops_close(sys_iostream_t *s) {
   _net_dgram_ctx_t *ctx = (_net_dgram_ctx_t *)s->backend.net.instance;
+  close(ctx->fd);
   sys_free(ctx);
 }
 
@@ -104,16 +118,54 @@ static net_listener_t *_net_listener_alloc(void) {
   return NULL;
 }
 
-// Its wait group and socket, and its slot
+// What it accepted which wasn't queued is closed, then its wait group, lock,
+// socket and pipe, and its slot
 static void _net_listener_free(net_listener_t *listener) {
-  sys_waitgroup_deinit(listener->wg);
+  if (listener->lock != NULL) {
+    _net_sync_shared_lock();
+    listener->queues = false; // a poll no longer reads it
+    _net_sync_shared_unlock();
+    for (size_t i = 0; i < listener->count; i++) {
+      sys_iostream_close(
+          listener->accepted[(listener->head + i) % NET_ACCEPT_QUEUE].stream);
+    }
+    listener->count = 0;
+    sys_mutex_deinit(listener->lock);
+    listener->lock = NULL;
+  }
+  if (listener->wg != NULL) {
+    sys_waitgroup_deinit(listener->wg);
+    listener->wg = NULL;
+  }
   close(listener->fd);
+  for (int i = 0; i < 2; i++) {
+    if (listener->wake[i] >= 0) {
+      close(listener->wake[i]);
+      listener->wake[i] = -1;
+    }
+  }
   sys_atomic_dec(&listener->claimed);
 }
 
-// Calls the callback, and returns false if it deinitialized the listener
+// Calls the callback, and returns false if it deinitialized the listener; or
+// without one, keeps it for a poll, or closes it if there's no room
 static bool _net_listener_call(net_listener_t *listener, sys_iostream_t *stream,
                                const net_addr_t *remote, uint16_t remote_port) {
+  if (listener->callback == NULL) {
+    sys_mutex_lock(listener->lock);
+    bool room = listener->count < NET_ACCEPT_QUEUE;
+    if (room) {
+      size_t i = (listener->head + listener->count++) % NET_ACCEPT_QUEUE;
+      listener->accepted[i].stream = stream;
+      listener->accepted[i].remote = *remote;
+      listener->accepted[i].remote_port = remote_port;
+    }
+    sys_mutex_unlock(listener->lock);
+    if (!room) {
+      sys_iostream_close(stream);
+    }
+    return true;
+  }
   _net_listener_calling = listener;
   listener->callback(listener, stream, remote, remote_port, listener->userdata);
   _net_listener_calling = NULL;
@@ -136,10 +188,14 @@ static void _net_listener_exit(net_listener_t *listener) {
 
 static void _net_listener_tcp_thread(void *arg) {
   net_listener_t *listener = (net_listener_t *)arg;
-  struct pollfd pfd = {.fd = listener->fd, .events = POLLIN, .revents = 0};
+  struct pollfd pfds[2] = {{.fd = listener->fd, .events = POLLIN},
+                           {.fd = listener->wake[0], .events = POLLIN}};
 
   while (sys_atomic_get(&listener->running) != 0) {
-    int res = poll(&pfd, 1, NET_POLL_TIMEOUT_MS);
+    int res = poll(pfds, 2, NET_POLL_TIMEOUT_MS);
+    if (res > 0 && pfds[1].revents != 0) {
+      break; // deinitialized
+    }
     if (res < 0) {
       if (errno == EINTR) {
         continue;
@@ -180,10 +236,14 @@ static void _net_listener_tcp_thread(void *arg) {
 
 static void _net_listener_udp_thread(void *arg) {
   net_listener_t *listener = (net_listener_t *)arg;
-  struct pollfd pfd = {.fd = listener->fd, .events = POLLIN, .revents = 0};
+  struct pollfd pfds[2] = {{.fd = listener->fd, .events = POLLIN},
+                           {.fd = listener->wake[0], .events = POLLIN}};
 
   while (sys_atomic_get(&listener->running) != 0) {
-    int res = poll(&pfd, 1, NET_POLL_TIMEOUT_MS);
+    int res = poll(pfds, 2, NET_POLL_TIMEOUT_MS);
+    if (res > 0 && pfds[1].revents != 0) {
+      break; // deinitialized
+    }
     if (res < 0) {
       if (errno == EINTR) {
         continue;
@@ -200,12 +260,20 @@ static void _net_listener_udp_thread(void *arg) {
       continue;
     }
 
-    ctx->fd = listener->fd;
+    // Its own descriptor, as its stream may outlive the listener, whose own
+    // is closed then, and its number reused
+    ctx->fd = dup(listener->fd);
+    if (ctx->fd < 0) {
+      sys_free(ctx);
+      continue;
+    }
+    fcntl(ctx->fd, F_SETFD, FD_CLOEXEC);
     ctx->remote_len = sizeof(ctx->remote);
     ssize_t got = recvfrom(listener->fd, ctx->payload, sizeof(ctx->payload),
                            0, (struct sockaddr *)&ctx->remote,
                            &ctx->remote_len);
     if (got < 0) {
+      close(ctx->fd);
       sys_free(ctx);
       if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
         continue;
@@ -217,6 +285,7 @@ static void _net_listener_udp_thread(void *arg) {
 
     sys_iostream_t *stream = _sys_iostream_alloc(&_net_dgram_ops);
     if (stream == NULL) {
+      close(ctx->fd);
       sys_free(ctx);
       continue;
     }
@@ -241,8 +310,16 @@ static void _net_listener_udp_thread(void *arg) {
 net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
                                   uint16_t port, net_accept_callback_t callback,
                                   void *userdata) {
-  if (addr == NULL || callback == NULL) {
+  if (addr == NULL) {
     return NULL;
+  }
+  if (callback == NULL) {
+    _net_sync_shared_lock();
+    bool device = _net_hid_device() != NULL;
+    _net_sync_shared_unlock();
+    if (!device) {
+      return NULL;
+    }
   }
 
   net_listener_t *listener = _net_listener_alloc();
@@ -282,18 +359,24 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
   listener->callback = callback;
   listener->userdata = userdata;
   listener->released = false;
+  listener->queues = false;
+  listener->head = listener->count = 0;
+  listener->lock = callback == NULL ? sys_mutex_init() : NULL;
   listener->wg = sys_waitgroup_init();
-  if (listener->wg == NULL) {
-    close(fd);
-    sys_atomic_dec(&listener->claimed);
+  listener->wake[0] = listener->wake[1] = -1;
+  if (listener->wg == NULL || (callback == NULL && listener->lock == NULL) ||
+      pipe(listener->wake) != 0) {
+    listener->wake[0] = listener->wake[1] = -1;
+    _net_listener_free(listener);
     return NULL;
+  }
+  for (int i = 0; i < 2; i++) {
+    fcntl(listener->wake[i], F_SETFD, FD_CLOEXEC);
   }
 
   sys_atomic_init(&listener->running, 1);
   if (!sys_waitgroup_add(listener->wg, 1)) {
-    sys_waitgroup_deinit(listener->wg);
-    close(fd);
-    sys_atomic_dec(&listener->claimed);
+    _net_listener_free(listener);
     return NULL;
   }
 
@@ -302,12 +385,15 @@ net_listener_t *net_listener_init(net_proto_t proto, const net_addr_t *addr,
                                     : _net_listener_tcp_thread;
   if (!sys_thread_create(thread_fn, listener)) {
     sys_waitgroup_done(listener->wg);
-    sys_waitgroup_deinit(listener->wg);
-    close(fd);
-    sys_atomic_dec(&listener->claimed);
+    _net_listener_free(listener);
     return NULL;
   }
 
+  if (callback == NULL) {
+    _net_sync_shared_lock();
+    listener->queues = true;
+    _net_sync_shared_unlock();
+  }
   return listener;
 }
 
@@ -320,6 +406,45 @@ void net_listener_deinit(net_listener_t *listener) {
     listener->released = true; // its thread frees it, once its callback returns
     return;
   }
+  char c = 1;
+  ssize_t n = write(listener->wake[1], &c, 1);
+  (void)n;
   sys_waitgroup_wait(listener->wg);
   _net_listener_free(listener);
+}
+
+// Under the shared lock: what each listener without a callback has accepted
+// is queued, while there's room
+bool _net_listener_poll(hid_device_t *device) {
+  bool queued = false;
+  for (size_t i = 0; i < NET_LISTENER_CAPACITY; i++) {
+    net_listener_t *listener = &_net_listener_pool[i];
+    if (!listener->queues) {
+      continue;
+    }
+    for (;;) {
+      sys_mutex_lock(listener->lock);
+      bool any = listener->count > 0;
+      sys_iostream_t *stream = NULL;
+      net_addr_t remote;
+      uint16_t remote_port = 0;
+      if (any) {
+        stream = listener->accepted[listener->head].stream;
+        remote = listener->accepted[listener->head].remote;
+        remote_port = listener->accepted[listener->head].remote_port;
+        listener->head = (listener->head + 1) % NET_ACCEPT_QUEUE;
+        listener->count--;
+      }
+      sys_mutex_unlock(listener->lock);
+      if (!any) {
+        break;
+      }
+      if (!_net_hid_queue_accept(device, listener, stream, &remote,
+                                 remote_port)) {
+        return queued; // dropped, as there's no room
+      }
+      queued = true;
+    }
+  }
+  return queued;
 }
