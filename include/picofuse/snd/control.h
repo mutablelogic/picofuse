@@ -85,9 +85,12 @@ bool snd_voice_set_gain(snd_voice_t *voice, float gain);
  * @brief Change a voice's pan, ramping to it from the mixer's next block.
  * @ingroup SoundControl
  * @param voice The voice.
- * @param pan From -1, left, through 0, both, to 1, right: the channel it's
- * panned away from is turned down, and the other stays at the voice's gain.
- * A mono mixer ignores it. It's 0 when the voice is initialized.
+ * @param pan From -1, left, through 0, both, to 1, right. It keeps the power
+ * constant, so it's as loud wherever it's panned: centred, each channel's at
+ * 0.707 of the voice's gain, and panned all the way, one's at the gain and
+ * the other's silent. For a stereo stream it's a balance instead: the
+ * channel it's panned away from is turned down, and the other's left at the
+ * gain. A mono mixer ignores it. It's 0 when the voice is initialized.
  * @return Whether it's changed: false if the voice is NULL or deinitialized,
  * or the pan's out of range.
  */

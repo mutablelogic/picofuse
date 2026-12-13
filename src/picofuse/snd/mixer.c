@@ -1,5 +1,6 @@
 #include "private.h"
 #include "wave.h"
+#include <math.h>
 #include <picofuse/sys.h>
 #include <string.h>
 
@@ -549,9 +550,20 @@ static void _snd_voice_put(snd_voice_t *voice, float frequency, float gain,
   voice->pan = pan;
   voice->shape = *shape;
   float left = gain, right = gain;
-  if (mixer->channels == 2) {
+  if (mixer->channels == 2 && voice->kind == _snd_voice_stream &&
+      voice->stream->channels == 2) {
+    // A stereo stream's balance: the channel it's panned away from turned
+    // down, the other left as it is
     left *= pan > 0.0f ? 1.0f - pan : 1.0f;
     right *= pan < 0.0f ? 1.0f + pan : 1.0f;
+  } else if (mixer->channels == 2) {
+    // Constant power, so it's as loud wherever it's panned: each channel's
+    // 0.707 of the gain when centred
+    float theta = (pan + 1.0f) * 0.785398163f; // pi/4
+    left = gain * cosf(theta);
+    right = gain * sinf(theta);
+    left = left > 0.0f ? left : 0.0f; // cos(pi/2) in a float is just under
+    right = right > 0.0f ? right : 0.0f;
   }
   uint32_t step = 0;
   _snd_voice_step(mixer, voice->kind, voice->wave.shape, &voice->sample,
