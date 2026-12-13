@@ -245,7 +245,9 @@ static bool _snd_mp3_first(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
 // How many packets before one sought to decode: its frames need the last
 // granule before it whole, so that granule's packet, and the one before it
 // for MPEG-2 and 2.5, which have one granule a packet; and enough before
-// those for their bit reservoir, from the least main data seen
+// those for their bit reservoir, from the least main data seen. A VBR MP3
+// seeking ahead, to packets smaller than any seen yet, might start too late
+// for the first frames to be exact
 static uint64_t _snd_mp3_before(const snd_mp3_t *mp3) {
   bool lsf = mp3->samples == 576;
   uint32_t reservoir = lsf ? 255 : 511;
