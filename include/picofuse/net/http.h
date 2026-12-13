@@ -36,7 +36,7 @@
  * while (net_http_response_read(conn, &resp) == 0) {
  *   // wait for conn to be readable
  * }
- * // resp.status, net_http_response_header(&resp, "Content-Type"), then the
+ * // resp.status, its headers from net_http_response_header_iter(), then the
  * // body from conn
  * net_http_response_deinit(&resp);
  * net_http_request_deinit(&req);
@@ -128,24 +128,27 @@ extern bool net_http_request_add_header(net_http_request_t *req, const char *key
                                         const char *value);
 
 /**
- * @brief A header's first value, its key compared without case, or NULL.
- * @ingroup NetworkHTTP
- */
-extern const char *net_http_request_header(const net_http_request_t *req,
-                                           const char *key);
-
-/**
- * @brief Each header in turn.
+ * @brief Find a header, or the next: the one way to read them.
  * @ingroup NetworkHTTP
  * @param req The request.
- * @param iter Where it's got to: 0 to start.
- * @param key Set to the next header's key.
- * @param value Set to its value.
- * @return false when there are no more.
+ * @param name The key to find, compared without case, or NULL for any.
+ * @param key NULL to find the first; then the last one found, to find the next.
+ * Set to the key found.
+ * @param value Set to its value, or NULL to leave it.
+ * @return false if there are no more, with key and value left as they are.
+ *
+ * @code
+ * const char *key = NULL, *value = NULL;
+ * if (net_http_request_header_iter(&req, "Host", &key, &value)) {
+ *   // the first Host header's value
+ * }
+ * for (key = NULL; net_http_request_header_iter(&req, NULL, &key, &value);) {
+ *   // every header, in order
+ * }
+ * @endcode
  */
-extern bool net_http_request_next_header(const net_http_request_t *req,
-                                         size_t *iter, const char **key,
-                                         const char **value);
+extern bool net_http_request_header_iter(const net_http_request_t *req, const char *name,
+                                    const char **key, const char **value);
 
 /**
  * @brief Write a request's head to a stream, as much as it takes.
@@ -198,19 +201,12 @@ extern bool net_http_response_add_header(net_http_response_t *resp,
                                          const char *key, const char *value);
 
 /**
- * @brief A header's first value, as net_http_request_header().
+ * @brief Find a header, or the next, as net_http_request_header_iter().
  * @ingroup NetworkHTTP
  */
-extern const char *net_http_response_header(const net_http_response_t *resp,
-                                            const char *key);
-
-/**
- * @brief Each header in turn, as net_http_request_next_header().
- * @ingroup NetworkHTTP
- */
-extern bool net_http_response_next_header(const net_http_response_t *resp,
-                                          size_t *iter, const char **key,
-                                          const char **value);
+extern bool net_http_response_header_iter(const net_http_response_t *resp,
+                                     const char *name, const char **key,
+                                     const char **value);
 
 /**
  * @brief Write a response's head to a stream, as net_http_request_write().

@@ -5,6 +5,17 @@
 // HTTP heads, written to and read from string streams, whole and a few bytes
 // at a time - pure logic, so it runs the same on every platform.
 
+// A header's first value, or NULL
+static const char *_req_header(const net_http_request_t *req, const char *name) {
+  const char *key = NULL, *value = NULL;
+  return net_http_request_header_iter(req, name, &key, &value) ? value : NULL;
+}
+
+static const char *_resp_header(const net_http_response_t *resp, const char *name) {
+  const char *key = NULL, *value = NULL;
+  return net_http_response_header_iter(resp, name, &key, &value) ? value : NULL;
+}
+
 // Write a request or response through streams which take at most 'step'
 // bytes each, into out, and return how many calls it took
 static int _write_steps(bool request, void *head, size_t step, char *out, size_t cap) {
@@ -75,15 +86,31 @@ test_main_sys(0) {
   }
 
   // Headers: case, repeats, order
-  test_assert_strequal(net_http_request_header(&req, "host"), "example.com");
-  test_assert_strequal(net_http_request_header(&req, "ACCEPT"), "*/*");
-  test_assert(net_http_request_header(&req, "Missing") == NULL);
-  size_t iter = 0, count = 0;
-  const char *key, *value;
-  while (net_http_request_next_header(&req, &iter, &key, &value)) {
+  test_assert_strequal(_req_header(&req, "host"), "example.com");
+  test_assert_strequal(_req_header(&req, "ACCEPT"), "*/*");
+  test_assert(_req_header(&req, "Missing") == NULL);
+  size_t count = 0;
+  const char *key = NULL, *value = NULL;
+  while (net_http_request_header_iter(&req, NULL, &key, &value)) {
     count++;
   }
   test_assert(count == 3);
+  test_assert_strequal(key, "Accept");
+  test_assert_strequal(value, "text/plain");
+
+  // A repeated header, and no more: key and value left as they were
+  key = NULL;
+  test_assert(net_http_request_header_iter(&req, "accept", &key, &value));
+  test_assert_strequal(value, "*/*");
+  test_assert(net_http_request_header_iter(&req, "accept", &key, &value));
+  test_assert_strequal(value, "text/plain");
+  const char *last = key;
+  test_assert(!net_http_request_header_iter(&req, "accept", &key, &value));
+  test_assert(key == last);
+  test_assert_strequal(value, "text/plain");
+  key = NULL;
+  test_assert(net_http_request_header_iter(&req, "Host", &key, NULL));
+  test_assert_strequal(key, "Host");
 
   // What can't be written
   test_assert(!net_http_request_add_header(&req, "Bad Key", "v"));
@@ -113,7 +140,7 @@ test_main_sys(0) {
   // A request, read whole: empty lines first, OWS, an empty value, a bare LF,
   // and the body left in the stream
   net_http_request_reset(&req);
-  test_assert(req.method == NULL && net_http_request_header(&req, "Host") == NULL);
+  test_assert(req.method == NULL && _req_header(&req, "Host") == NULL);
   const char *text = "\r\nPOST /form?a=1 HTTP/1.0\r\n"
                      "Host: h\r\n"
                      "X-Spaced: \t spaced value \t\r\n"
@@ -130,12 +157,11 @@ test_main_sys(0) {
   test_assert_strequal(req.method, "POST");
   test_assert_strequal(req.target, "/form?a=1");
   test_assert(req.version == 10);
-  test_assert_strequal(net_http_request_header(&req, "host"), "h");
-  test_assert_strequal(net_http_request_header(&req, "X-SPACED"), "spaced value");
-  test_assert_strequal(net_http_request_header(&req, "Empty"), "");
-  iter = 0;
+  test_assert_strequal(_req_header(&req, "host"), "h");
+  test_assert_strequal(_req_header(&req, "X-SPACED"), "spaced value");
+  test_assert_strequal(_req_header(&req, "Empty"), "");
   count = 0;
-  while (net_http_request_next_header(&req, &iter, &key, &value)) {
+  for (key = NULL; net_http_request_header_iter(&req, NULL, &key, &value);) {
     count++;
   }
   test_assert(count == 4);
@@ -144,7 +170,7 @@ test_main_sys(0) {
 
   // A header added after it's read, and the target parsed as a URL in place
   test_assert(net_http_request_add_header(&req, "Added", "yes"));
-  test_assert_strequal(net_http_request_header(&req, "added"), "yes");
+  test_assert_strequal(_req_header(&req, "added"), "yes");
   net_url_t url;
   char *target = (char *)req.target;
   test_assert(net_url_parse(target, 0, &url, target, strlen(target) + 1));
@@ -155,7 +181,7 @@ test_main_sys(0) {
   for (size_t step = 1; step <= 13; step += 4) {
     test_assert(_read_steps(true, &req, text, step) == 1);
     test_assert_strequal(req.target, "/form?a=1");
-    test_assert_strequal(net_http_request_header(&req, "X-Spaced"), "spaced value");
+    test_assert_strequal(_req_header(&req, "X-Spaced"), "spaced value");
   }
 
   // Not there yet: a string stream's end isn't the end of the connection
@@ -212,11 +238,11 @@ test_main_sys(0) {
                           7) == 1);
   test_assert(resp.version == 10 && resp.status == 301);
   test_assert_strequal(resp.reason, "Moved Permanently");
-  test_assert_strequal(net_http_response_header(&resp, "location"), "/there");
+  test_assert_strequal(_resp_header(&resp, "location"), "/there");
   test_assert(_read_steps(false, &resp, "HTTP/1.1 204\r\n\r\n", 64) == 1);
   test_assert(resp.status == 204);
   test_assert_strequal(resp.reason, "");
-  test_assert(net_http_response_header(&resp, "Location") == NULL);
+  test_assert(_resp_header(&resp, "Location") == NULL);
   test_assert(_read_steps(false, &resp, "HTTP/1.1 20 OK\r\n\r\n", 64) == -1);
   test_assert(_read_steps(false, &resp, "HTTP/1.1 2000 OK\r\n\r\n", 64) == -1);
 
