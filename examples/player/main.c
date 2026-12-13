@@ -301,7 +301,11 @@ static void _poll(void) {
 }
 
 int main(int argc, char *argv[]) {
+#if defined(SYSTEM_NAME_PICO)
+  sys_init(argc, argv, 0, sys_stdio_rtt); // through a debug probe
+#else
   sys_init(argc, argv, 0, sys_stdio_none);
+#endif
   hw_init();
 #if !defined(SYSTEM_NAME_PICO)
   _path = argc > 1 ? argv[1] : NULL;
