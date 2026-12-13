@@ -1,45 +1,45 @@
 /**
  * @file http.h
- * @brief HTTP/1.1 request and response heads, read from and written to
- * streams.
+ * @brief HTTP/1.1 heads, written to and read from streams, without
+ * allocating.
  * @defgroup NetworkHTTP HTTP
  * @ingroup Network
  *
- * A head is the start line - a request's method, target and version, or a
+ * A head is a start line - a request's method, target and version, or a
  * response's version, status and reason - then its headers, then a blank
- * line. A net_http_request_t or net_http_response_t holds one: its start
- * line in fields you set or read, and its headers in a buffer of its own,
- * allocated once by net_http_request_init() or net_http_response_init() and
- * reached through the functions here.
+ * line. Neither side holds one whole.
  *
- * Reading and writing never wait, so they suit a socket's non-blocking
- * stream (net.h): call either as often as the stream is readable or writable,
- * until it returns 1. How far it's got is kept with the headers, so a request
- * or response is read or written by one caller at a time, and isn't changed
- * until it's done.
+ * A net_http_writer_t writes a head a piece at a time, straight to a stream:
+ * the start line, each header, then the end. The body, if there is one, is
+ * then written to the stream itself.
  *
- * Reading takes one byte at a time, so it stops exactly at the blank line,
- * and what follows - the body - is left in the stream to be read from there.
+ * A net_http_reader_t reads a head a line at a time into a buffer of the
+ * caller's, as long as the longest line, and calls back with each: the start
+ * line, then each header. What a callback's given lasts until it returns, so
+ * it keeps what it needs - a Content-Length, say. Reading takes one byte at a
+ * time, so it stops exactly at the blank line, and the body is left in the
+ * stream to be read from there.
+ *
+ * Neither waits, so they suit a socket's non-blocking stream (net.h): call
+ * either as often as the stream is writable or readable, until it returns 1.
  *
  * @code
  * // A client
- * net_http_request_t req = {.method = "GET", .target = "/"};
- * net_http_request_init(&req, 512);
- * net_http_request_add_header(&req, "Host", "example.com");
- * net_http_request_add_header(&req, "Connection", "close");
- * while (net_http_request_write(conn, &req) == 0) {
- *   // wait for conn to be writable
- * }
+ * net_http_writer_t w = {.s = conn};
+ * while (net_http_write_request(&w, "GET", "/", 11) == 0) {} // or wait for conn
+ * while (net_http_write_header(&w, "Host", "example.com") == 0) {}
+ * while (net_http_write_end(&w) == 0) {}
  *
- * net_http_response_t resp;
- * net_http_response_init(&resp, 1024);
- * while (net_http_response_read(conn, &resp) == 0) {
- *   // wait for conn to be readable
- * }
- * // resp.status, its headers from net_http_response_header_iter(), then the
- * // body from conn
- * net_http_response_deinit(&resp);
- * net_http_request_deinit(&req);
+ * static bool on_response(net_http_reader_t *r, uint8_t version,
+ *                         uint16_t status, const char *reason) { ... }
+ * static bool on_header(net_http_reader_t *r, const char *key,
+ *                       const char *value) { ... }
+ *
+ * char line[256];
+ * net_http_reader_t reader = {.s = conn, .line = line, .cap = sizeof(line),
+ *                             .response = on_response, .header = on_header};
+ * while (net_http_read(&reader) == 0) {} // or wait for conn
+ * // then the body from conn
  * @endcode
  */
 #pragma once
@@ -56,170 +56,118 @@ extern "C" {
 // TYPES
 
 /**
- * @brief A head's headers, and how far it's been read or written (private).
- * @ingroup NetworkHTTP
- */
-typedef struct net_http_header_t net_http_header_t;
-
-/**
- * @brief An HTTP request's head.
+ * @brief Writes a head to a stream, a piece at a time.
  * @ingroup NetworkHTTP
  *
- * Set method and target to write one. Once one's read, they point into its
- * headers' buffer, until it's reset or deinitialized.
+ * Set s, and leave the rest zero.
  */
 typedef struct {
-  const char *method;         ///< "GET", say: a token
-  const char *target;         ///< "/path?query", as net_url_to_request() writes
-  uint8_t version;            ///< 10 or 11 for HTTP/1.0 or 1.1; 0 writes 11
-  net_http_header_t *headers; ///< Private
-} net_http_request_t;
+  sys_iostream_t *s; ///< Where it's written
+  size_t offset;     ///< How much of the piece being written it's taken (private)
+} net_http_writer_t;
+
+typedef struct net_http_reader_t net_http_reader_t;
 
 /**
- * @brief An HTTP response's head.
+ * @brief Reads a head from a stream, a line at a time, calling back with each.
  * @ingroup NetworkHTTP
  *
- * Set status, and maybe reason, to write one. Once one's read, reason points
- * into its headers' buffer, until it's reset or deinitialized.
+ * Set s, line and cap, and the callbacks for what's expected, and leave the
+ * rest zero. A start line which begins "HTTP/" is a response's, and any other
+ * a request's; one with no callback for it is refused, so a server sets only
+ * request, and a client only response. A callback returns false to refuse
+ * what it's given, and the read then returns -1.
  */
-typedef struct {
-  uint8_t version;            ///< 10 or 11 for HTTP/1.0 or 1.1; 0 writes 11
-  uint16_t status;            ///< 200, say: 100 to 999
-  const char *reason;         ///< "OK", say; NULL writes the usual one
-  net_http_header_t *headers; ///< Private
-} net_http_response_t;
+struct net_http_reader_t {
+  sys_iostream_t *s; ///< Where it's read from
+  char *line;        ///< A buffer for a line at a time
+  size_t cap;        ///< Its size: one more than the longest line allowed
+
+  /// A request's start line. The target, "/path?query" say, can be changed in
+  /// place, so net_url_parse() can parse it into itself.
+  bool (*request)(net_http_reader_t *r, const char *method, char *target,
+                  uint8_t version);
+
+  /// A response's start line. The reason may be empty.
+  bool (*response)(net_http_reader_t *r, uint8_t version, uint16_t status,
+                   const char *reason);
+
+  /// A header, its value without spaces around it. NULL to ignore them.
+  bool (*header)(net_http_reader_t *r, const char *key, const char *value);
+
+  void *userdata; ///< For the callbacks
+
+  size_t len;    ///< How much of a line's been read (private)
+  uint8_t phase; ///< Whether the start line's been read (private)
+  bool cr;       ///< Whether a CR's just been read (private)
+};
 
 ///////////////////////////////////////////////////////////////////////////////
-// REQUESTS
+// WRITING
 
 /**
- * @brief Allocate a request's headers.
+ * @brief Write a request's start line: "GET /path HTTP/1.1", say.
  * @ingroup NetworkHTTP
- * @param req The request, whose other fields are left as they are.
- * @param cap The size of its buffer, which never grows: it holds every
- * header's key and value, each with a NUL, and when one's read, its start line.
- * @return false if there's no memory.
+ * @param w The writer.
+ * @param method A token, such as "GET".
+ * @param target What's asked for, such as net_url_to_request() writes: not
+ * empty, and without spaces or control characters.
+ * @param version 10 or 11 for HTTP/1.0 or 1.1, or 0 for 11.
+ * @return 1 once it's written; 0 to call again, with the same arguments, when
+ * the stream is writable; -1 if an argument's invalid, before anything's
+ * written.
  */
-extern bool net_http_request_init(net_http_request_t *req, size_t cap);
+extern int net_http_write_request(net_http_writer_t *w, const char *method,
+                                  const char *target, uint8_t version);
 
 /**
- * @brief Free a request's headers.
+ * @brief Write a response's start line: "HTTP/1.1 200 OK", say.
  * @ingroup NetworkHTTP
- * @param req The request, or one which wasn't initialized or failed to be
- * (a no-op).
+ * @param w The writer.
+ * @param version 10 or 11 for HTTP/1.0 or 1.1, or 0 for 11.
+ * @param status 100 to 999.
+ * @param reason "OK", say, without control characters other than a tab; or
+ * NULL for the usual one for the status, if there is one.
+ * @return As net_http_write_request().
  */
-extern void net_http_request_deinit(net_http_request_t *req);
+extern int net_http_write_response(net_http_writer_t *w, uint8_t version,
+                                   uint16_t status, const char *reason);
 
 /**
- * @brief Empty a request, to read or write another, on the same connection
- * say. Its method and target are set to NULL, and its version to 0.
+ * @brief Write a header: "Key: value".
  * @ingroup NetworkHTTP
+ * @param w The writer.
+ * @param key A token, such as "Content-Type".
+ * @param value Without control characters other than a tab, so it can't start
+ * another line.
+ * @return As net_http_write_request().
  */
-extern void net_http_request_reset(net_http_request_t *req);
+extern int net_http_write_header(net_http_writer_t *w, const char *key,
+                                 const char *value);
 
 /**
- * @brief Add a header, after any already added. A key may be added more than
- * once.
+ * @brief Write the blank line which ends a head. What follows is the body.
  * @ingroup NetworkHTTP
- * @return false if the key isn't a token, the value has a control character
- * other than a tab, it doesn't fit, or a head's part way through being read.
+ * @return As net_http_write_request().
  */
-extern bool net_http_request_add_header(net_http_request_t *req, const char *key,
-                                        const char *value);
+extern int net_http_write_end(net_http_writer_t *w);
+
+///////////////////////////////////////////////////////////////////////////////
+// READING
 
 /**
- * @brief Find a header, or the next: the one way to read them.
+ * @brief Read a head from a stream, as much as has arrived, calling back with
+ * each line.
  * @ingroup NetworkHTTP
- * @param req The request.
- * @param name The key to find, compared without case, or NULL for any.
- * @param key Points to NULL to find the first; then to the last key found, to
- * find the next. Set to the key found, and left as it is if there are no more.
- * @return The value found, or NULL if there are no more.
- *
- * @code
- * const char *key = NULL;
- * const char *host = net_http_request_header_iter(&req, "Host", &key);
- *
- * const char *value;
- * for (key = NULL; (value = net_http_request_header_iter(&req, NULL, &key));) {
- *   // every header, in order
- * }
- * @endcode
- */
-extern const char *net_http_request_header_iter(const net_http_request_t *req,
-                                                const char *name, const char **key);
-
-/**
- * @brief Write a request's head to a stream, as much as it takes.
- * @ingroup NetworkHTTP
- * @return 1 once it's all written; 0 to call again when the stream is
- * writable; -1 if the method isn't a token, the target is empty or has a
- * space or control character, or the version isn't 0, 10 or 11.
- */
-extern int net_http_request_write(sys_iostream_t *s, net_http_request_t *req);
-
-/**
- * @brief Read a request's head from a stream, as much as has arrived.
- * @ingroup NetworkHTTP
+ * @param r The reader.
  * @return 1 once its blank line has been read, with the stream left at the
- * body; 0 to call again when the stream is readable; -1 if the head is
- * malformed, the stream ends before it, or it doesn't fit in the buffer.
- * Empty lines before the request line are skipped, and a line may end with
- * a bare LF. A read starts by emptying the request, so its headers are only
- * what's read; once it's read, headers can be added after them.
+ * body, and the reader ready for another head; 0 to call again when the
+ * stream is readable; -1 if the head is malformed, a line doesn't fit in the
+ * buffer, the start line has no callback, a callback refuses what it's given,
+ * or the stream ends first. Empty lines before the start line are skipped, a
+ * line may end with a bare LF, and folded header lines are refused.
  */
-extern int net_http_request_read(sys_iostream_t *s, net_http_request_t *req);
-
-///////////////////////////////////////////////////////////////////////////////
-// RESPONSES
-
-/**
- * @brief Allocate a response's headers, as net_http_request_init().
- * @ingroup NetworkHTTP
- */
-extern bool net_http_response_init(net_http_response_t *resp, size_t cap);
-
-/**
- * @brief Free a response's headers, as net_http_request_deinit().
- * @ingroup NetworkHTTP
- */
-extern void net_http_response_deinit(net_http_response_t *resp);
-
-/**
- * @brief Empty a response, as net_http_request_reset(). Its reason is set to
- * NULL, and its version and status to 0.
- * @ingroup NetworkHTTP
- */
-extern void net_http_response_reset(net_http_response_t *resp);
-
-/**
- * @brief Add a header, as net_http_request_add_header().
- * @ingroup NetworkHTTP
- */
-extern bool net_http_response_add_header(net_http_response_t *resp,
-                                         const char *key, const char *value);
-
-/**
- * @brief Find a header, or the next, as net_http_request_header_iter().
- * @ingroup NetworkHTTP
- */
-extern const char *net_http_response_header_iter(const net_http_response_t *resp,
-                                                 const char *name, const char **key);
-
-/**
- * @brief Write a response's head to a stream, as net_http_request_write().
- * @ingroup NetworkHTTP
- * @return As net_http_request_write(); -1 if the status isn't 100 to 999, the
- * reason has a control character other than a tab, or the version isn't 0,
- * 10 or 11.
- */
-extern int net_http_response_write(sys_iostream_t *s, net_http_response_t *resp);
-
-/**
- * @brief Read a response's head from a stream, as net_http_request_read().
- * @ingroup NetworkHTTP
- */
-extern int net_http_response_read(sys_iostream_t *s, net_http_response_t *resp);
+extern int net_http_read(net_http_reader_t *r);
 
 #ifdef __cplusplus
 }

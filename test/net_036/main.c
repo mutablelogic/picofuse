@@ -5,140 +5,160 @@
 // HTTP heads, written to and read from string streams, whole and a few bytes
 // at a time - pure logic, so it runs the same on every platform.
 
-// A header's first value, or NULL
-static const char *_req_header(const net_http_request_t *req, const char *name) {
-  const char *key = NULL;
-  return net_http_request_header_iter(req, name, &key);
-}
+///////////////////////////////////////////////////////////////////////////////
+// WRITING
 
-static const char *_resp_header(const net_http_response_t *resp, const char *name) {
-  const char *key = NULL;
-  return net_http_response_header_iter(resp, name, &key);
-}
-
-// Write a request or response through streams which take at most 'step'
-// bytes each, into out, and return how many calls it took
-static int _write_steps(bool request, void *head, size_t step, char *out, size_t cap) {
-  size_t len = 0;
+// Write a whole head through streams which take at most 'step' bytes each,
+// into out, and return how many calls it took
+static int _write_steps(size_t step, char *out, size_t cap) {
+  static const char *headers[][2] = {
+      {"Host", "example.com"}, {"Accept", "*/*"}, {"Accept", "text/plain"}};
+  net_http_writer_t w = {0};
+  size_t len = 0, piece = 0;
   int calls = 0;
-  for (;;) {
-    char piece[64];
-    test_assert(step + 1 <= sizeof(piece));
-    sys_iostream_t *s = sys_string_open(piece, step + 1);
-    test_assert(s != NULL);
-    int r = request ? net_http_request_write(s, head) : net_http_response_write(s, head);
-    sys_iostream_close(s);
-    calls++;
-    size_t n = strlen(piece);
-    test_assert(len + n < cap);
-    memcpy(out + len, piece, n);
-    len += n;
-    out[len] = '\0';
-    test_assert(r >= 0);
-    if (r == 1) {
-      return calls;
+  out[0] = '\0';
+  while (piece < 5) {
+    char buf[64];
+    test_assert(step + 1 <= sizeof(buf));
+    w.s = sys_string_open(buf, step + 1);
+    test_assert(w.s != NULL);
+    int r;
+    if (piece == 0) {
+      r = net_http_write_request(&w, "GET", "/a%20b?x=1", 0);
+    } else if (piece < 4) {
+      r = net_http_write_header(&w, headers[piece - 1][0], headers[piece - 1][1]);
+    } else {
+      r = net_http_write_end(&w);
     }
+    sys_iostream_close(w.s);
+    calls++;
+    size_t n = strlen(buf);
+    test_assert(len + n < cap);
+    memcpy(out + len, buf, n + 1);
+    len += n;
+    test_assert(r >= 0);
+    piece += (size_t)r;
   }
+  return calls;
 }
 
-// Read a request or response from text in pieces of 'step' bytes, and return
-// the last result
-static int _read_steps(bool request, void *head, const char *text, size_t step) {
+///////////////////////////////////////////////////////////////////////////////
+// READING
+
+// What a reader's callbacks saw
+typedef struct {
+  char method[16], target[64], reason[32];
+  uint8_t version;
+  uint16_t status;
+  char headers[256]; // "key=value;" each
+  bool refuse;       // refuse the next header
+} _seen_t;
+
+static bool _on_request(net_http_reader_t *r, const char *method, char *target,
+                        uint8_t version) {
+  _seen_t *seen = r->userdata;
+  sys_sprintf(seen->method, sizeof(seen->method), "%s", method);
+  sys_sprintf(seen->target, sizeof(seen->target), "%s", target);
+  seen->version = version;
+  return true;
+}
+
+static bool _on_response(net_http_reader_t *r, uint8_t version, uint16_t status,
+                         const char *reason) {
+  _seen_t *seen = r->userdata;
+  seen->version = version;
+  seen->status = status;
+  sys_sprintf(seen->reason, sizeof(seen->reason), "%s", reason);
+  return true;
+}
+
+static bool _on_header(net_http_reader_t *r, const char *key, const char *value) {
+  _seen_t *seen = r->userdata;
+  size_t n = strlen(seen->headers);
+  sys_sprintf(seen->headers + n, sizeof(seen->headers) - n, "%s=%s;", key, value);
+  return !seen->refuse;
+}
+
+// Read a head from text in pieces of 'step' bytes, and return the last result
+static int _read_steps(net_http_reader_t *r, const char *text, size_t step) {
   size_t len = strlen(text);
-  int r = 0;
-  for (size_t at = 0; at < len && r == 0; at += step) {
+  int result = 0;
+  for (size_t at = 0; at < len && result == 0; at += step) {
     char piece[64];
     size_t n = len - at < step ? len - at : step;
     memcpy(piece, text + at, n);
     piece[n] = '\0';
-    sys_iostream_t *s = sys_string_read(piece);
-    test_assert(s != NULL);
-    r = request ? net_http_request_read(s, head) : net_http_response_read(s, head);
-    sys_iostream_close(s);
+    r->s = sys_string_read(piece);
+    test_assert(r->s != NULL);
+    result = net_http_read(r);
+    sys_iostream_close(r->s);
   }
-  return r;
+  return result;
+}
+
+static int _read_text(net_http_reader_t *r, const char *text) {
+  return _read_steps(r, text, 63);
 }
 
 test_main_sys(0) {
   char out[512];
 
-  // A request, written whole
-  net_http_request_t req = {.method = "GET", .target = "/a%20b?x=1"};
-  test_assert(net_http_request_init(&req, 256));
-  test_assert(net_http_request_add_header(&req, "Host", "example.com"));
-  test_assert(net_http_request_add_header(&req, "Accept", "*/*"));
-  test_assert(net_http_request_add_header(&req, "Accept", "text/plain"));
+  // A request, written whole, and a few bytes at a time, which takes as many
+  // calls as it should: each piece's length over step, rounded up
   const char *want_req = "GET /a%20b?x=1 HTTP/1.1\r\n"
                          "Host: example.com\r\n"
                          "Accept: */*\r\n"
                          "Accept: text/plain\r\n"
                          "\r\n";
-  sys_iostream_t *s = sys_string_open(out, sizeof(out));
-  test_assert(net_http_request_write(s, &req) == 1);
-  sys_iostream_close(s);
-  test_assert_strequal(out, want_req);
-
-  // Again, a few bytes at a time, which takes as many calls as it should
-  for (size_t step = 1; step <= 20; step += 6) {
-    int calls = _write_steps(true, &req, step, out, sizeof(out));
+  const size_t lengths[] = {25, 19, 13, 20, 2};
+  for (size_t step = 1; step <= 63; step += 6) {
+    int calls = _write_steps(step, out, sizeof(out));
     test_assert_strequal(out, want_req);
-    test_assert((size_t)calls == (strlen(want_req) + step - 1) / step);
+    size_t want = 0;
+    for (size_t i = 0; i < 5; i++) {
+      want += (lengths[i] + step - 1) / step;
+    }
+    test_assert((size_t)calls == want);
   }
 
-  // Headers: case, repeats, order
-  test_assert_strequal(_req_header(&req, "host"), "example.com");
-  test_assert_strequal(_req_header(&req, "ACCEPT"), "*/*");
-  test_assert(_req_header(&req, "Missing") == NULL);
-  size_t count = 0;
-  const char *key = NULL, *value, *last_value = NULL;
-  while ((value = net_http_request_header_iter(&req, NULL, &key)) != NULL) {
-    last_value = value;
-    count++;
-  }
-  test_assert(count == 3);
-  test_assert_strequal(key, "Accept");
-  test_assert_strequal(last_value, "text/plain");
-
-  // A repeated header, and no more: key and value left as they were
-  key = NULL;
-  test_assert_strequal(net_http_request_header_iter(&req, "accept", &key), "*/*");
-  test_assert_strequal(net_http_request_header_iter(&req, "accept", &key), "text/plain");
-  const char *last = key;
-  test_assert(net_http_request_header_iter(&req, "accept", &key) == NULL);
-  test_assert(key == last);
-  key = NULL;
-  test_assert_strequal(net_http_request_header_iter(&req, "host", &key), "example.com");
-  test_assert_strequal(key, "Host");
-
-  // What can't be written
-  test_assert(!net_http_request_add_header(&req, "Bad Key", "v"));
-  test_assert(!net_http_request_add_header(&req, "", "v"));
-  test_assert(!net_http_request_add_header(&req, "X", "a\r\nInjected: yes"));
-  test_assert(net_http_request_add_header(&req, "X", "a\tb"));
-  req.method = "G T";
-  s = sys_string_open(out, sizeof(out));
-  test_assert(net_http_request_write(s, &req) == -1);
-  req.method = "GET";
-  req.target = "/a b";
-  test_assert(net_http_request_write(s, &req) == -1);
-  req.target = "/";
-  req.version = 20;
-  test_assert(net_http_request_write(s, &req) == -1);
+  // A response, with the usual reason, one of its own, and none
+  sys_iostream_t *s = sys_string_open(out, sizeof(out));
+  net_http_writer_t w = {.s = s};
+  test_assert(net_http_write_response(&w, 0, 404, NULL) == 1);
+  test_assert(net_http_write_response(&w, 10, 200, "Fine") == 1);
+  test_assert(net_http_write_response(&w, 11, 299, NULL) == 1);
   sys_iostream_close(s);
+  test_assert_strequal(out, "HTTP/1.1 404 Not Found\r\n"
+                            "HTTP/1.0 200 Fine\r\n"
+                            "HTTP/1.1 299 \r\n");
 
-  // Full
-  net_http_request_t small = {0};
-  test_assert(net_http_request_init(&small, 8));
-  test_assert(net_http_request_add_header(&small, "A", "bcde"));
-  test_assert(!net_http_request_add_header(&small, "F", ""));
-  net_http_request_deinit(&small);
-  test_assert(small.headers == NULL);
-  net_http_request_deinit(&small);
+  // What can't be written, before anything is
+  s = sys_string_open(out, sizeof(out));
+  w.s = s;
+  test_assert(net_http_write_request(&w, "G T", "/", 0) == -1);
+  test_assert(net_http_write_request(&w, "GET", "/a b", 0) == -1);
+  test_assert(net_http_write_request(&w, "GET", "", 0) == -1);
+  test_assert(net_http_write_request(&w, "GET", "/", 20) == -1);
+  test_assert(net_http_write_response(&w, 0, 99, NULL) == -1);
+  test_assert(net_http_write_response(&w, 0, 1000, NULL) == -1);
+  test_assert(net_http_write_response(&w, 0, 200, "Bad\r\n") == -1);
+  test_assert(net_http_write_header(&w, "Bad Key", "v") == -1);
+  test_assert(net_http_write_header(&w, "", "v") == -1);
+  test_assert(net_http_write_header(&w, "X", "a\r\nInjected: yes") == -1);
+  test_assert_strequal(out, "");
+  test_assert(net_http_write_header(&w, "X", "a\tb") == 1);
+  sys_iostream_close(s);
+  test_assert_strequal(out, "X: a\tb\r\n");
 
-  // A request, read whole: empty lines first, OWS, an empty value, a bare LF,
-  // and the body left in the stream
-  net_http_request_reset(&req);
-  test_assert(req.method == NULL && _req_header(&req, "Host") == NULL);
+  // A request, read whole: empty lines first, spaces around a value, an empty
+  // value, a bare LF, repeats, and the body left in the stream
+  char line[64];
+  _seen_t seen = {0};
+  net_http_reader_t reader = {.line = line,
+                              .cap = sizeof(line),
+                              .request = _on_request,
+                              .header = _on_header,
+                              .userdata = &seen};
   const char *text = "\r\nPOST /form?a=1 HTTP/1.0\r\n"
                      "Host: h\r\n"
                      "X-Spaced: \t spaced value \t\r\n"
@@ -146,53 +166,44 @@ test_main_sys(0) {
                      "x-spaced: two\n"
                      "\r\n"
                      "BODY";
-  s = sys_string_read(text);
-  test_assert(net_http_request_read(s, &req) == 1);
+  const char *want_headers = "Host=h;X-Spaced=spaced value;Empty=;x-spaced=two;";
+  reader.s = sys_string_read(text);
+  test_assert(net_http_read(&reader) == 1);
   char body[8] = {0};
-  test_assert(sys_iostream_read(s, body, sizeof(body) - 1) == 4);
+  test_assert(sys_iostream_read(reader.s, body, sizeof(body) - 1) == 4);
   test_assert_strequal(body, "BODY");
-  sys_iostream_close(s);
-  test_assert_strequal(req.method, "POST");
-  test_assert_strequal(req.target, "/form?a=1");
-  test_assert(req.version == 10);
-  test_assert_strequal(_req_header(&req, "host"), "h");
-  test_assert_strequal(_req_header(&req, "X-SPACED"), "spaced value");
-  test_assert_strequal(_req_header(&req, "Empty"), "");
-  count = 0;
-  for (key = NULL; (value = net_http_request_header_iter(&req, NULL, &key));) {
-    count++;
-    last_value = value;
-  }
-  test_assert(count == 4);
-  test_assert_strequal(key, "x-spaced");
-  test_assert_strequal(last_value, "two");
+  sys_iostream_close(reader.s);
+  test_assert_strequal(seen.method, "POST");
+  test_assert_strequal(seen.target, "/form?a=1");
+  test_assert(seen.version == 10);
+  test_assert_strequal(seen.headers, want_headers);
 
-  // A header added after it's read, and the target parsed as a URL in place
-  test_assert(net_http_request_add_header(&req, "Added", "yes"));
-  test_assert_strequal(_req_header(&req, "added"), "yes");
-  net_url_t url;
-  char *target = (char *)req.target;
-  test_assert(net_url_parse(target, 0, &url, target, strlen(target) + 1));
-  test_assert_strequal(url.path, "/form");
-  test_assert_strequal(url.query, "a=1");
-
-  // The same, a few bytes at a time
+  // The same, a few bytes at a time, and again with the same reader
   for (size_t step = 1; step <= 13; step += 4) {
-    test_assert(_read_steps(true, &req, text, step) == 1);
-    test_assert_strequal(req.target, "/form?a=1");
-    test_assert_strequal(_req_header(&req, "X-Spaced"), "spaced value");
+    memset(&seen, 0, sizeof(seen));
+    test_assert(_read_steps(&reader, text, step) == 1);
+    test_assert_strequal(seen.target, "/form?a=1");
+    test_assert_strequal(seen.headers, want_headers);
   }
 
   // Not there yet: a string stream's end isn't the end of the connection
-  s = sys_string_read("GET / HTTP/1.1\r\nHost: h\r\n");
-  test_assert(net_http_request_read(s, &req) == 0);
-  sys_iostream_close(s);
-  s = sys_string_read("\r\n");
-  test_assert(net_http_request_read(s, &req) == 1);
-  sys_iostream_close(s);
-  test_assert_strequal(req.method, "GET");
+  memset(&seen, 0, sizeof(seen));
+  test_assert(_read_text(&reader, "GET / HTTP/1.1\r\nHost: h\r") == 0);
+  test_assert_strequal(seen.headers, "");
+  test_assert(_read_text(&reader, "\n\r\n") == 1);
+  test_assert_strequal(seen.method, "GET");
+  test_assert_strequal(seen.headers, "Host=h;");
 
-  // Malformed, or too big
+  // Without a header callback, headers are skipped
+  reader.header = NULL;
+  memset(&seen, 0, sizeof(seen));
+  test_assert(_read_text(&reader, "GET /x HTTP/1.1\r\nHost: h\r\n\r\n") == 1);
+  test_assert_strequal(seen.target, "/x");
+  test_assert_strequal(seen.headers, "");
+  reader.header = _on_header;
+
+  // Malformed, a response to a server, and a CR alone, and the reader can be
+  // used again after each
   const char *bad[] = {
       "GET / HTTP/2.0\r\n\r\n",
       "GET /a b HTTP/1.1\r\n\r\n",
@@ -202,99 +213,70 @@ test_main_sys(0) {
       "GET / HTTP/1.1\r\nKey : v\r\n\r\n",
       "GET / HTTP/1.1\r\nK: v\r\n folded\r\n\r\n",
       "GET / HTTP/1.1\r\nK: a\rb\r\n\r\n",
+      "HTTP/1.1 200 OK\r\n\r\n",
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-    s = sys_string_read(bad[i]);
-    test_assert(net_http_request_read(s, &req) == -1);
-    sys_iostream_close(s);
-  }
-  // A head which exactly fits what it's stored as, with CRLF or LF, and one
-  // byte less: "GET / HTTP/1.0\0" is 15, then "K\0v\0" 4 more
-  const char *fits[] = {"GET / HTTP/1.0\n\n", "GET / HTTP/1.0\r\n\r\n",
-                        "GET / HTTP/1.0\r\nK:v\r\n\r\n"};
-  const size_t fits_cap[] = {15, 15, 19};
-  for (size_t i = 0; i < 3; i++) {
-    test_assert(net_http_request_init(&small, fits_cap[i]));
-    s = sys_string_read(fits[i]);
-    test_assert(net_http_request_read(s, &small) == 1);
-    sys_iostream_close(s);
-    net_http_request_deinit(&small);
-    test_assert(net_http_request_init(&small, fits_cap[i] - 1));
-    s = sys_string_read(fits[i]);
-    test_assert(net_http_request_read(s, &small) == -1);
-    sys_iostream_close(s);
-    net_http_request_deinit(&small);
+    test_assert(_read_text(&reader, bad[i]) == -1);
+    test_assert(_read_text(&reader, "GET / HTTP/1.1\r\n\r\n") == 1);
   }
 
-  // Too big to allocate
-  test_assert(!net_http_request_init(&small, SIZE_MAX));
-  test_assert(small.headers == NULL);
+  // A refused header
+  seen.refuse = true;
+  test_assert(_read_text(&reader, "GET / HTTP/1.1\r\nK: v\r\n\r\n") == -1);
+  seen.refuse = false;
 
-  // Part read: only whole lines are found, and nothing can be added
-  test_assert(net_http_request_init(&small, 64));
-  s = sys_string_read("GET / HTTP/1.1\r\nA: 1\r\nB: 2");
-  test_assert(net_http_request_read(s, &small) == 0);
-  sys_iostream_close(s);
-  const char *k = NULL;
-  test_assert_strequal(net_http_request_header_iter(&small, NULL, &k), "1");
-  test_assert(net_http_request_header_iter(&small, NULL, &k) == NULL);
-  test_assert(!net_http_request_add_header(&small, "C", "3"));
-  s = sys_string_read("\r\n\r\n");
-  test_assert(net_http_request_read(s, &small) == 1);
-  sys_iostream_close(s);
-  test_assert_strequal(_req_header(&small, "B"), "2");
-  test_assert(net_http_request_add_header(&small, "C", "3"));
-  net_http_request_deinit(&small);
+  // Lines which exactly fit, with CRLF or LF, and one byte more
+  char small[16];
+  net_http_reader_t tight = {.line = small,
+                             .cap = sizeof(small),
+                             .request = _on_request,
+                             .header = _on_header,
+                             .userdata = &seen};
+  test_assert(_read_text(&tight, "GET / HTTP/1.0\r\nKey: 0123456789\r\n\r\n") == 1);
+  test_assert(_read_text(&tight, "GET /a HTTP/1.0\n\n") == 1);
+  test_assert(_read_text(&tight, "GET /ab HTTP/1.0\r\n\r\n") == -1);
+  test_assert(_read_text(&tight, "GET / HTTP/1.0\r\nKey: 01234567890\r\n\r\n") == -1);
 
-  // A CR alone
-  test_assert(net_http_request_init(&small, 64));
-  s = sys_string_read("GET / HTTP/1.1\r\nA: 1\r2\r\n\r\n");
-  test_assert(net_http_request_read(s, &small) == -1);
-  sys_iostream_close(s);
-  net_http_request_deinit(&small);
+  // The target, parsed as a URL in place
+  memset(&seen, 0, sizeof(seen));
+  test_assert(_read_text(&reader, "GET /a%2Fb/c?k=v HTTP/1.1\r\n\r\n") == 1);
+  net_url_t url;
+  test_assert(net_url_parse(seen.target, 0, &url, seen.target, sizeof(seen.target)));
+  test_assert_strequal(url.path, "/a%2Fb/c");
+  test_assert_strequal(url.query, "k=v");
 
-  test_assert(net_http_request_init(&small, 24));
-  s = sys_string_read("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
-  test_assert(net_http_request_read(s, &small) == -1);
-  sys_iostream_close(s);
-  net_http_request_deinit(&small);
-  net_http_request_deinit(&req);
+  // Responses, to a client
+  net_http_reader_t client = {.line = line,
+                              .cap = sizeof(line),
+                              .response = _on_response,
+                              .header = _on_header,
+                              .userdata = &seen};
+  memset(&seen, 0, sizeof(seen));
+  test_assert(
+      _read_steps(&client, "HTTP/1.0 301 Moved Permanently\r\nLocation: /there\r\n\r\n",
+                  7) == 1);
+  test_assert(seen.version == 10 && seen.status == 301);
+  test_assert_strequal(seen.reason, "Moved Permanently");
+  test_assert_strequal(seen.headers, "Location=/there;");
+  memset(&seen, 0, sizeof(seen));
+  test_assert(_read_text(&client, "HTTP/1.1 204\r\n\r\n") == 1);
+  test_assert(seen.status == 204);
+  test_assert_strequal(seen.reason, "");
+  test_assert(_read_text(&client, "HTTP/1.1 20 OK\r\n\r\n") == -1);
+  test_assert(_read_text(&client, "HTTP/1.1 2000 OK\r\n\r\n") == -1);
+  test_assert(_read_text(&client, "HTTP/1.1 099 OK\r\n\r\n") == -1);
+  test_assert(_read_text(&client, "GET / HTTP/1.1\r\n\r\n") == -1);
 
-  // A response, written with the usual reason and a few bytes at a time, and
-  // read back
-  net_http_response_t resp = {.status = 404};
-  test_assert(net_http_response_init(&resp, 256));
-  test_assert(net_http_response_add_header(&resp, "Content-Length", "0"));
-  const char *want_resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
-  _write_steps(false, &resp, 5, out, sizeof(out));
-  test_assert_strequal(out, want_resp);
-  resp.status = 299;
+  // A head written, then read back
   s = sys_string_open(out, sizeof(out));
-  test_assert(net_http_response_write(s, &resp) == 1);
+  w.s = s;
+  test_assert(net_http_write_response(&w, 0, 200, NULL) == 1);
+  test_assert(net_http_write_header(&w, "Content-Length", "0") == 1);
+  test_assert(net_http_write_end(&w) == 1);
   sys_iostream_close(s);
-  test_assert_strequal(out, "HTTP/1.1 299 \r\nContent-Length: 0\r\n\r\n");
-  resp.status = 99;
-  s = sys_string_open(out, sizeof(out));
-  test_assert(net_http_response_write(s, &resp) == -1);
-  resp.status = 200;
-  resp.reason = "Bad\r\n";
-  test_assert(net_http_response_write(s, &resp) == -1);
-  sys_iostream_close(s);
-
-  test_assert(_read_steps(false, &resp, "HTTP/1.0 301 Moved Permanently\r\n"
-                                        "Location: /there\r\n\r\n",
-                          7) == 1);
-  test_assert(resp.version == 10 && resp.status == 301);
-  test_assert_strequal(resp.reason, "Moved Permanently");
-  test_assert_strequal(_resp_header(&resp, "location"), "/there");
-  test_assert(_read_steps(false, &resp, "HTTP/1.1 204\r\n\r\n", 64) == 1);
-  test_assert(resp.status == 204);
-  test_assert_strequal(resp.reason, "");
-  test_assert(_resp_header(&resp, "Location") == NULL);
-  test_assert(_read_steps(false, &resp, "HTTP/1.1 20 OK\r\n\r\n", 64) == -1);
-  test_assert(_read_steps(false, &resp, "HTTP/1.1 2000 OK\r\n\r\n", 64) == -1);
-
-  net_http_response_reset(&resp);
-  test_assert(resp.status == 0 && resp.reason == NULL);
-  net_http_response_deinit(&resp);
+  memset(&seen, 0, sizeof(seen));
+  test_assert(_read_text(&client, out) == 1);
+  test_assert(seen.status == 200);
+  test_assert_strequal(seen.reason, "OK");
+  test_assert_strequal(seen.headers, "Content-Length=0;");
 }

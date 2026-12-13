@@ -5,34 +5,18 @@
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-// Headers as "key\0value\0" pairs from start to len, and, once a head's been
-// read, its start line before them
-struct net_http_header_t {
-  size_t cap;
-  size_t len;     // what's in buf
-  size_t start;   // where the pairs start
-  size_t written; // how much of a head the stream has taken
-  uint8_t phase;  // reading: _phase_idle, _phase_start or _phase_headers
-  size_t line;    // reading: where the line being read starts
-  size_t field[2]; // reading: the start line's strings, as offsets
-  uint16_t status; // reading: a response's status
-  uint8_t version; // reading: the version
-  bool cr;         // reading: a CR's been read, so the next byte must be LF
-  char buf[];
-};
-
-enum { _phase_idle = 0, _phase_start, _phase_headers };
-
-// Writes a head in pieces, skipping what a stream's already taken, and
+// Writes a piece of a head, skipping what the stream's already taken, and
 // stopping when it takes less than it's given
 typedef struct {
   sys_iostream_t *s;
-  size_t at;   // where in the head the next byte is
-  size_t done; // how much the stream has taken
+  size_t at;   // where in the piece the next byte is
+  size_t done; // how much of it the stream has taken
   bool blocked;
   size_t n;
   char chunk[64];
 } _emit_t;
+
+enum { _phase_start = 0, _phase_headers };
 
 ///////////////////////////////////////////////////////////////////////////////
 // CHARACTERS
@@ -77,17 +61,6 @@ static bool _is_target(const char *s, size_t n) {
     }
   }
   return true;
-}
-
-static bool _equal_fold(const char *a, const char *b) {
-  for (; *a != '\0' && *b != '\0'; a++, b++) {
-    char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
-    char y = (*b >= 'A' && *b <= 'Z') ? (char)(*b - 'A' + 'a') : *b;
-    if (x != y) {
-      return false;
-    }
-  }
-  return *a == *b;
 }
 
 static const char *_reason(uint16_t status) {
@@ -137,69 +110,6 @@ static const char *_reason(uint16_t status) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// HEADERS
-
-static net_http_header_t *_init(size_t cap) {
-  if (cap > SIZE_MAX - sizeof(net_http_header_t)) {
-    return NULL;
-  }
-  net_http_header_t *h = sys_malloc(sizeof(net_http_header_t) + cap);
-  if (h != NULL) {
-    memset(h, 0, sizeof(*h));
-    h->cap = cap;
-  }
-  return h;
-}
-
-static void _reset(net_http_header_t *h) {
-  if (h != NULL) {
-    size_t cap = h->cap;
-    memset(h, 0, sizeof(*h));
-    h->cap = cap;
-  }
-}
-
-static bool _add(net_http_header_t *h, const char *key, const char *value) {
-  if (h == NULL || key == NULL || value == NULL || h->phase != _phase_idle) {
-    return false;
-  }
-  size_t k = strlen(key), v = strlen(value);
-  if (!_is_token(key, k) || !_is_text(value, v) || h->cap - h->len < k + v + 2) {
-    return false;
-  }
-  memcpy(h->buf + h->len, key, k + 1);
-  memcpy(h->buf + h->len + k + 1, value, v + 1);
-  h->len += k + v + 2;
-  return true;
-}
-
-// The next header after *key, or the first if it's NULL, whose key is name,
-// ignoring case, or any if name is NULL: its value, or NULL if there's none
-static const char *_header(const net_http_header_t *h, const char *name,
-                           const char **key) {
-  if (h == NULL || key == NULL) {
-    return NULL;
-  }
-  // While a head's being read, only the lines read whole
-  size_t end = h->phase == _phase_idle ? h->len : h->line;
-  size_t at = h->start;
-  if (*key != NULL) {
-    const char *v = *key + strlen(*key) + 1;
-    at = (size_t)(v + strlen(v) + 1 - h->buf);
-  }
-  while (at < end) {
-    const char *k = h->buf + at;
-    const char *v = k + strlen(k) + 1;
-    if (name == NULL || _equal_fold(k, name)) {
-      *key = k;
-      return v;
-    }
-    at = (size_t)(v + strlen(v) + 1 - h->buf);
-  }
-  return NULL;
-}
-
-///////////////////////////////////////////////////////////////////////////////
 // WRITING
 
 static void _flush(_emit_t *e) {
@@ -211,105 +121,151 @@ static void _flush(_emit_t *e) {
   e->n = 0;
 }
 
-static void _emit(_emit_t *e, const char *s, size_t n) {
-  for (size_t i = 0; i < n && !e->blocked; i++, e->at++) {
+static void _emit(_emit_t *e, const char *s) {
+  for (; *s != '\0' && !e->blocked; s++, e->at++) {
     if (e->at < e->done) {
       continue;
     }
-    e->chunk[e->n++] = s[i];
+    e->chunk[e->n++] = *s;
     if (e->n == sizeof(e->chunk)) {
       _flush(e);
     }
   }
 }
 
-static void _emit_str(_emit_t *e, const char *s) { _emit(e, s, strlen(s)); }
-
-static void _emit_version(_emit_t *e, uint8_t version) {
-  _emit_str(e, version == 10 ? "HTTP/1.0" : "HTTP/1.1");
+static _emit_t _begin(net_http_writer_t *w) {
+  _emit_t e = {.s = w->s, .done = w->offset};
+  return e;
 }
 
-// The headers and the blank line, then 1 if the stream's taken it all
-static int _emit_end(_emit_t *e, net_http_header_t *h) {
-  const char *k = NULL, *v;
-  while ((v = _header(h, NULL, &k)) != NULL) {
-    _emit_str(e, k);
-    _emit_str(e, ": ");
-    _emit_str(e, v);
-    _emit_str(e, "\r\n");
-  }
-  _emit_str(e, "\r\n");
+// 1 if the stream's taken the whole piece, else 0, remembering how much it has
+static int _finish(net_http_writer_t *w, _emit_t *e) {
   _flush(e);
   if (!e->blocked && e->done == e->at) {
-    h->written = 0;
+    w->offset = 0;
     return 1;
   }
-  h->written = e->done;
+  w->offset = e->done;
   return 0;
+}
+
+static const char *_version(uint8_t version) {
+  return version == 10 ? "HTTP/1.0" : "HTTP/1.1";
+}
+
+static bool _valid_version(uint8_t version) {
+  return version == 0 || version == 10 || version == 11;
+}
+
+int net_http_write_request(net_http_writer_t *w, const char *method,
+                           const char *target, uint8_t version) {
+  if (w == NULL || w->s == NULL || method == NULL || target == NULL ||
+      !_is_token(method, strlen(method)) || !_is_target(target, strlen(target)) ||
+      !_valid_version(version)) {
+    return -1;
+  }
+  _emit_t e = _begin(w);
+  _emit(&e, method);
+  _emit(&e, " ");
+  _emit(&e, target);
+  _emit(&e, " ");
+  _emit(&e, _version(version));
+  _emit(&e, "\r\n");
+  return _finish(w, &e);
+}
+
+int net_http_write_response(net_http_writer_t *w, uint8_t version, uint16_t status,
+                            const char *reason) {
+  if (w == NULL || w->s == NULL || status < 100 || status > 999 ||
+      (reason != NULL && !_is_text(reason, strlen(reason))) ||
+      !_valid_version(version)) {
+    return -1;
+  }
+  char digits[5] = {(char)('0' + status / 100), (char)('0' + status / 10 % 10),
+                    (char)('0' + status % 10), ' ', '\0'};
+  _emit_t e = _begin(w);
+  _emit(&e, _version(version));
+  _emit(&e, " ");
+  _emit(&e, digits);
+  _emit(&e, reason != NULL ? reason : _reason(status));
+  _emit(&e, "\r\n");
+  return _finish(w, &e);
+}
+
+int net_http_write_header(net_http_writer_t *w, const char *key, const char *value) {
+  if (w == NULL || w->s == NULL || key == NULL || value == NULL ||
+      !_is_token(key, strlen(key)) || !_is_text(value, strlen(value))) {
+    return -1;
+  }
+  _emit_t e = _begin(w);
+  _emit(&e, key);
+  _emit(&e, ": ");
+  _emit(&e, value);
+  _emit(&e, "\r\n");
+  return _finish(w, &e);
+}
+
+int net_http_write_end(net_http_writer_t *w) {
+  if (w == NULL || w->s == NULL) {
+    return -1;
+  }
+  _emit_t e = _begin(w);
+  _emit(&e, "\r\n");
+  return _finish(w, &e);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // READING
 
-// The start line, in place: true if it's well-formed
-static bool _start_line(net_http_header_t *h, char *line, size_t n, bool request) {
-  size_t base = (size_t)(line - h->buf);
-  char *sp1 = memchr(line, ' ', n);
-  if (sp1 == NULL) {
-    return false;
+// "HTTP/1.0" or "HTTP/1.1": the version, or 0 if it isn't
+static uint8_t _parse_version(const char *s, size_t n) {
+  if (n != 8 || memcmp(s, "HTTP/1.", 7) != 0 || (s[7] != '0' && s[7] != '1')) {
+    return 0;
   }
-  if (request) {
-    // METHOD SP target SP HTTP/1.x
-    char *sp2 = memchr(sp1 + 1, ' ', n - (size_t)(sp1 + 1 - line));
-    if (sp2 == NULL || !_is_token(line, (size_t)(sp1 - line)) ||
-        !_is_target(sp1 + 1, (size_t)(sp2 - sp1 - 1))) {
-      return false;
-    }
-    char *version = sp2 + 1;
-    size_t vn = n - (size_t)(version - line);
-    if (vn != 8 || memcmp(version, "HTTP/1.", 7) != 0 ||
-        (version[7] != '0' && version[7] != '1')) {
-      return false;
-    }
-    h->version = (uint8_t)(10 + (version[7] - '0'));
-    *sp1 = '\0';
-    *sp2 = '\0';
-    h->field[0] = base;
-    h->field[1] = base + (size_t)(sp1 + 1 - line);
-    return true;
-  }
+  return (uint8_t)(10 + (s[7] - '0'));
+}
 
-  // HTTP/1.x SP status [SP reason]
-  if (sp1 - line != 8 || memcmp(line, "HTTP/1.", 7) != 0 ||
-      (line[7] != '0' && line[7] != '1')) {
+// METHOD SP target SP HTTP/1.x
+static bool _request_line(net_http_reader_t *r, char *line, size_t n) {
+  char *sp1 = memchr(line, ' ', n);
+  char *sp2 = sp1 != NULL ? memchr(sp1 + 1, ' ', n - (size_t)(sp1 + 1 - line)) : NULL;
+  if (sp2 == NULL || r->request == NULL || !_is_token(line, (size_t)(sp1 - line)) ||
+      !_is_target(sp1 + 1, (size_t)(sp2 - sp1 - 1))) {
     return false;
   }
-  h->version = (uint8_t)(10 + (line[7] - '0'));
-  char *status = sp1 + 1;
-  size_t rest = n - (size_t)(status - line);
-  if (rest < 3 || (rest > 3 && status[3] != ' ')) {
+  uint8_t version = _parse_version(sp2 + 1, n - (size_t)(sp2 + 1 - line));
+  if (version == 0) {
     return false;
   }
+  *sp1 = '\0';
+  *sp2 = '\0';
+  return r->request(r, line, sp1 + 1, version);
+}
+
+// HTTP/1.x SP status [SP reason]
+static bool _response_line(net_http_reader_t *r, char *line, size_t n) {
+  uint8_t version = _parse_version(line, n < 8 ? n : 8);
+  if (version == 0 || r->response == NULL || n < 12 || line[8] != ' ' ||
+      (n > 12 && line[12] != ' ')) {
+    return false;
+  }
+  char *status = line + 9;
   for (int i = 0; i < 3; i++) {
     if (status[i] < '0' || status[i] > '9') {
       return false;
     }
   }
-  h->status = (uint16_t)((status[0] - '0') * 100 + (status[1] - '0') * 10 +
-                         (status[2] - '0'));
-  if (h->status < 100) {
+  uint16_t code =
+      (uint16_t)((status[0] - '0') * 100 + (status[1] - '0') * 10 + (status[2] - '0'));
+  const char *reason = n > 12 ? line + 13 : line + n;
+  if (code < 100 || !_is_text(reason, (size_t)(line + n - reason))) {
     return false;
   }
-  char *reason = rest > 3 ? status + 4 : status + 3;
-  if (!_is_text(reason, (size_t)(line + n - reason))) {
-    return false;
-  }
-  h->field[0] = base + (size_t)(reason - line);
-  return true;
+  return r->response(r, version, code, reason);
 }
 
-// A header line, in place, as a pair: true if it's well-formed
-static bool _header_line(net_http_header_t *h, char *line, size_t n) {
+// Key: value, the value without spaces around it
+static bool _header_line(net_http_reader_t *r, char *line, size_t n) {
   char *colon = memchr(line, ':', n);
   if (colon == NULL || !_is_token(line, (size_t)(colon - line))) {
     return false;
@@ -321,213 +277,66 @@ static bool _header_line(net_http_header_t *h, char *line, size_t n) {
   while (end > value && (end[-1] == ' ' || end[-1] == '\t')) {
     end--;
   }
-  // As a pair, it can be a byte longer than the line, with no space after ':'
-  size_t vn = (size_t)(end - value);
-  if (!_is_text(value, vn) || (size_t)(colon + 2 + vn - h->buf) > h->cap) {
+  if (!_is_text(value, (size_t)(end - value))) {
     return false;
   }
   *colon = '\0';
-  memmove(colon + 1, value, vn);
-  colon[1 + vn] = '\0';
-  h->len = (size_t)(colon + 2 + vn - h->buf);
-  return true;
+  *end = '\0';
+  return r->header == NULL || r->header(r, line, value);
 }
 
-// Read what's arrived of a head: 1 at its blank line, 0 for more, -1 if not
-static int _read(sys_iostream_t *s, net_http_header_t *h, bool request) {
-  if (s == NULL || h == NULL) {
+static int _fail(net_http_reader_t *r) {
+  r->len = 0;
+  r->phase = _phase_start;
+  r->cr = false;
+  return -1;
+}
+
+int net_http_read(net_http_reader_t *r) {
+  if (r == NULL || r->s == NULL || r->line == NULL || r->cap == 0) {
     return -1;
-  }
-  if (h->phase == _phase_idle) {
-    _reset(h);
-    h->phase = _phase_start;
   }
   for (;;) {
     char c;
-    if (sys_iostream_read(s, &c, 1) == 0) {
-      if (sys_iostream_eof(s)) {
-        _reset(h);
-        return -1;
-      }
-      return 0;
+    if (sys_iostream_read(r->s, &c, 1) == 0) {
+      return sys_iostream_eof(r->s) ? _fail(r) : 0;
     }
     if (c != '\n') {
-      // A CR only before an LF, and room for the rest - each line's stored
-      // without its CR or LF, so a head fits in exactly what it's stored as
-      if (c == '\0' || h->cr || (c != '\r' && h->len >= h->cap)) {
-        _reset(h);
-        return -1;
+      // A CR only before an LF, and room for the byte and the line's NUL
+      if (c == '\0' || r->cr || (c != '\r' && r->len + 1 >= r->cap)) {
+        return _fail(r);
       }
       if (c == '\r') {
-        h->cr = true;
+        r->cr = true;
       } else {
-        h->buf[h->len++] = c;
+        r->line[r->len++] = c;
       }
       continue;
     }
 
     // A line
-    h->cr = false;
-    char *line = h->buf + h->line;
-    size_t n = h->len - h->line;
-    if (h->phase == _phase_start) {
+    char *line = r->line;
+    size_t n = r->len;
+    line[n] = '\0';
+    r->len = 0;
+    r->cr = false;
+    if (r->phase == _phase_start) {
+      // Empty lines before the start line are skipped
       if (n == 0) {
-        // Empty lines before the start line are skipped
         continue;
       }
-      // It ends with a NUL
-      if (h->len >= h->cap || !_start_line(h, line, n, request)) {
-        _reset(h);
-        return -1;
+      bool ok = (n >= 5 && memcmp(line, "HTTP/", 5) == 0) ? _response_line(r, line, n)
+                                                          : _request_line(r, line, n);
+      if (!ok) {
+        return _fail(r);
       }
-      h->buf[h->len++] = '\0';
-      h->start = h->len;
-      h->phase = _phase_headers;
+      r->phase = _phase_headers;
     } else if (n == 0) {
-      h->phase = _phase_idle;
-      h->line = 0;
+      r->phase = _phase_start;
       return 1;
-    } else if (line[0] == ' ' || line[0] == '\t' || !_header_line(h, line, n)) {
-      // Continuation lines are obsolete, and refused
-      _reset(h);
-      return -1;
+    } else if (line[0] == ' ' || line[0] == '\t' || !_header_line(r, line, n)) {
+      // Folded lines are obsolete, and refused
+      return _fail(r);
     }
-    h->line = h->len;
   }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// REQUESTS
-
-bool net_http_request_init(net_http_request_t *req, size_t cap) {
-  if (req == NULL) {
-    return false;
-  }
-  req->headers = _init(cap);
-  return req->headers != NULL;
-}
-
-void net_http_request_deinit(net_http_request_t *req) {
-  if (req != NULL) {
-    sys_free(req->headers);
-    req->headers = NULL;
-  }
-}
-
-void net_http_request_reset(net_http_request_t *req) {
-  if (req != NULL) {
-    req->method = NULL;
-    req->target = NULL;
-    req->version = 0;
-    _reset(req->headers);
-  }
-}
-
-bool net_http_request_add_header(net_http_request_t *req, const char *key,
-                                 const char *value) {
-  return req != NULL && _add(req->headers, key, value);
-}
-
-const char *net_http_request_header_iter(const net_http_request_t *req,
-                                         const char *name, const char **key) {
-  return req != NULL ? _header(req->headers, name, key) : NULL;
-}
-
-int net_http_request_write(sys_iostream_t *s, net_http_request_t *req) {
-  if (s == NULL || req == NULL || req->headers == NULL || req->method == NULL ||
-      req->target == NULL || !_is_token(req->method, strlen(req->method)) ||
-      !_is_target(req->target, strlen(req->target)) ||
-      (req->version != 0 && req->version != 10 && req->version != 11)) {
-    return -1;
-  }
-  _emit_t e = {.s = s, .done = req->headers->written};
-  _emit_str(&e, req->method);
-  _emit_str(&e, " ");
-  _emit_str(&e, req->target);
-  _emit_str(&e, " ");
-  _emit_version(&e, req->version);
-  _emit_str(&e, "\r\n");
-  return _emit_end(&e, req->headers);
-}
-
-int net_http_request_read(sys_iostream_t *s, net_http_request_t *req) {
-  if (req == NULL) {
-    return -1;
-  }
-  int r = _read(s, req->headers, true);
-  if (r == 1) {
-    req->method = req->headers->buf + req->headers->field[0];
-    req->target = req->headers->buf + req->headers->field[1];
-    req->version = req->headers->version;
-  }
-  return r;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// RESPONSES
-
-bool net_http_response_init(net_http_response_t *resp, size_t cap) {
-  if (resp == NULL) {
-    return false;
-  }
-  resp->headers = _init(cap);
-  return resp->headers != NULL;
-}
-
-void net_http_response_deinit(net_http_response_t *resp) {
-  if (resp != NULL) {
-    sys_free(resp->headers);
-    resp->headers = NULL;
-  }
-}
-
-void net_http_response_reset(net_http_response_t *resp) {
-  if (resp != NULL) {
-    resp->version = 0;
-    resp->status = 0;
-    resp->reason = NULL;
-    _reset(resp->headers);
-  }
-}
-
-bool net_http_response_add_header(net_http_response_t *resp, const char *key,
-                                  const char *value) {
-  return resp != NULL && _add(resp->headers, key, value);
-}
-
-const char *net_http_response_header_iter(const net_http_response_t *resp,
-                                          const char *name, const char **key) {
-  return resp != NULL ? _header(resp->headers, name, key) : NULL;
-}
-
-int net_http_response_write(sys_iostream_t *s, net_http_response_t *resp) {
-  if (s == NULL || resp == NULL || resp->headers == NULL || resp->status < 100 ||
-      resp->status > 999 ||
-      (resp->reason != NULL && !_is_text(resp->reason, strlen(resp->reason))) ||
-      (resp->version != 0 && resp->version != 10 && resp->version != 11)) {
-    return -1;
-  }
-  char status[5] = {(char)('0' + resp->status / 100),
-                    (char)('0' + resp->status / 10 % 10),
-                    (char)('0' + resp->status % 10), ' ', '\0'};
-  _emit_t e = {.s = s, .done = resp->headers->written};
-  _emit_version(&e, resp->version);
-  _emit_str(&e, " ");
-  _emit_str(&e, status);
-  _emit_str(&e, resp->reason != NULL ? resp->reason : _reason(resp->status));
-  _emit_str(&e, "\r\n");
-  return _emit_end(&e, resp->headers);
-}
-
-int net_http_response_read(sys_iostream_t *s, net_http_response_t *resp) {
-  if (resp == NULL) {
-    return -1;
-  }
-  int r = _read(s, resp->headers, false);
-  if (r == 1) {
-    resp->version = resp->headers->version;
-    resp->status = resp->headers->status;
-    resp->reason = resp->headers->buf + resp->headers->field[0];
-  }
-  return r;
 }
