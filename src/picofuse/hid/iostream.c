@@ -21,13 +21,20 @@ _Static_assert(sizeof(_hid_iostream_ctx_t) <= HID_DEVICE_CONTEXT_SIZE,
 
 // The stream's readiness callback, which may be on its own thread, or in
 // interrupt context, as lwIP's are on a Pico: so it only notes what's ready,
-// and a poll queues the event
+// and a poll queues the event. A stream's thread can call it after the device's
+// deregistered, as detaching doesn't wait for it, and its slot can be another
+// device's by then: so it's checked under HID's lock, which is safe in
+// interrupt context, that it's still this stream's.
 static void _hid_iostream_callback(sys_iostream_t *stream,
                                    sys_iostream_mode_t events,
                                    void *userdata) {
-  (void)stream;
-  _hid_iostream_ctx_t *ctx = (_hid_iostream_ctx_t *)userdata;
-  sys_atomic_set_bits(&ctx->pending, (uint32_t)events);
+  hid_device_t *device = (hid_device_t *)userdata;
+  _hid_iostream_ctx_t *ctx = (_hid_iostream_ctx_t *)device->context;
+  _HID_LOCK();
+  if (device->type == hid_type_iostream && ctx->stream == stream) {
+    sys_atomic_set_bits(&ctx->pending, (uint32_t)events);
+  }
+  _HID_UNLOCK();
 }
 
 // On every hid_poll(): one event for whatever's ready since the last, which is
@@ -78,10 +85,8 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
     return NULL;
   }
 
-  // Readable to start with, so what arrived before it's registered isn't
-  // missed: the first poll queues an event for it
   _hid_iostream_ctx_t ctx = {.stream = stream};
-  sys_atomic_init(&ctx.pending, (uint32_t)sys_iostream_event_read);
+  sys_atomic_init(&ctx.pending, 0);
   hid_device_t *device =
       hid_register_context(instance, "iostream", 0, hid_type_iostream, hid_class_unknown,
                            0, userdata, &ctx, sizeof(ctx), _hid_iostream_callbacks);
@@ -93,11 +98,16 @@ hid_device_t *hid_register_iostream(hid_t *instance, sys_iostream_t *stream,
   // function's own doc on why that's the caller's problem to avoid, not
   // something this can detect (sys_iostream_t has no "current callback"
   // getter).
-  if (!sys_iostream_set_callback(stream, _hid_iostream_callback,
-                                 hid_device_context(device))) {
+  if (!sys_iostream_set_callback(stream, _hid_iostream_callback, device)) {
     hid_deregister(instance, device);
     return NULL;
   }
 
+  // Readable once it's attached, so what arrived before isn't missed: the next
+  // poll queues an event for it, and anything after is the callback's
+  _hid_iostream_ctx_t *attached = (_hid_iostream_ctx_t *)hid_device_context(device);
+  if (attached != NULL) {
+    sys_atomic_set_bits(&attached->pending, (uint32_t)sys_iostream_event_read);
+  }
   return device;
 }
