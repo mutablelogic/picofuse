@@ -1,3 +1,4 @@
+#include <math.h>
 #include <picofuse/snd.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
@@ -9,13 +10,17 @@
 // between its frames; at another frequency from its root, faster or slower,
 // and refused a frequency without one; looped from loop_start until it's
 // stopped, and wrapped at once, however fast; and converted from another
-// rate. One that plays through on a block's last frame stops then.
+// rate. One that plays through on a block's last frame stops then. Started
+// again before it's played through, or stopped and started before the next
+// block, it fades out from where it is, without a jump, then plays from its
+// start: at once if it plays through while fading.
 
 #define RATE 48000
 #define BLOCK 480
 #define LENGTH 100
 
 static int16_t _sample[LENGTH];
+static int16_t _sine[LENGTH];
 static int16_t _samples[BLOCK];
 static const snd_envelope_t _at_once = {.sustain = 1.0f};
 
@@ -91,7 +96,69 @@ test_main_sys(0) {
   _fill(mixer);
   test_assert(_samples[0] == _sample[0] && _samples[99] == _sample[99]);
   test_assert(_silent_from(LENGTH));
+
+  // Started again before it's played through: it fades out from where it
+  // is, then plays from its start, at once as it's played through. Its
+  // first 50 frames played, then the last 50 fading, then from its start
+  snd_voice_start(voice);
+  snd_mixer_fill(NULL, _samples, 50, mixer);
+  test_assert(_samples[0] == _sample[0] && _samples[49] == _sample[49]);
+  snd_voice_start(voice);
+  _fill(mixer);
+  for (size_t i = 0; i < 50; i++) {
+    int32_t v = _samples[i] < 0 ? -_samples[i] : _samples[i];
+    int32_t was = _sample[50 + i] < 0 ? -_sample[50 + i] : _sample[50 + i];
+    test_assert(v <= was);
+  }
+  test_assert(_samples[49] != _sample[99]); // faded
+  for (size_t i = 0; i < LENGTH; i++) {
+    test_assert(_samples[50 + i] == _sample[i]);
+  }
+  test_assert(_silent_from(50 + LENGTH));
+  test_assert(!snd_voice_playing(voice));
   snd_voice_deinit(voice);
+
+  // Looped, a sine, started again while it's playing, or stopped and started
+  // before the next block: no jump, fading out over SND_MIXER_FADE_MS from
+  // where it is, then from its start
+  for (size_t i = 0; i < LENGTH; i++) {
+    _sine[i] = (int16_t)(20000.0 * sin(2.0 * M_PI * (double)i / LENGTH));
+  }
+  snd_sample_t sine = {
+      .samples = _sine, .length = LENGTH, .rate = RATE, .loop = true};
+  for (size_t stopped = 0; stopped < 2; stopped++) {
+    voice = _voice(mixer, &sine);
+    snd_voice_start(voice);
+    snd_mixer_fill(NULL, _samples, 75, mixer); // at a quarter of a cycle
+    if (stopped) {
+      snd_voice_stop(voice);
+    }
+    snd_voice_start(voice);
+    _fill(mixer);
+    int32_t prev = _sine[74];
+    int32_t biggest = 0;
+    for (size_t i = 0; i < BLOCK; i++) {
+      int32_t d = _samples[i] - prev;
+      d = d < 0 ? -d : d;
+      biggest = d > biggest ? d : biggest;
+      prev = _samples[i];
+    }
+    size_t fade = RATE * SND_MIXER_FADE_MS / 1000;
+    size_t from = fade - 2;
+    while (from < fade + 2 &&
+           (_samples[from] != _sine[0] || _samples[from + 1] != _sine[1])) {
+      from++;
+    }
+    sys_printf("started again: from %u, %d at most between frames\n",
+               (unsigned)from, (int)biggest);
+    test_assert(biggest < 2000 && from < fade + 2);
+    for (size_t i = 0; from + i < BLOCK; i++) {
+      test_assert(_samples[from + i] == _sine[i % LENGTH]);
+    }
+    test_assert(snd_voice_playing(voice));
+    snd_voice_deinit(voice);
+    _fill(mixer);
+  }
 
   // Recorded at half the rate: twice as long, interpolated between frames
   sample.rate = RATE / 2;

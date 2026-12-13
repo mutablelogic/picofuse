@@ -152,6 +152,12 @@ void snd_voice_deinit(snd_voice_t *voice);
  * @brief Start playing a voice, from the mixer's next block.
  * @ingroup SoundVoice
  * @param voice The voice, or NULL.
+ *
+ * Started again, while it's playing or releasing, a wave's or a sample's
+ * attack starts again, from its envelope's level; a sample that's still
+ * sounding fades out over SND_MIXER_FADE_MS first, then plays from its start,
+ * so that it doesn't click. A stream plays on. A stop and a start before the
+ * mixer's next block start it again.
  */
 void snd_voice_start(snd_voice_t *voice);
 

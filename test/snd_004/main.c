@@ -6,7 +6,9 @@
 // of range. Mixed by calling the output's callback here: a voice rises over
 // its attack, falls over its decay to its sustain level, holds it, and falls
 // to silence over its release, and is only then not playing. Started again
-// while it's releasing, it rises from where it is. An attack of 0 is at once;
+// while it's releasing, it rises from where it is; started again while it's
+// playing, or stopped and started before the next block, its attack starts
+// again from where it is. An attack of 0 is at once;
 // NULL puts back the fade. A sustain raised above it while it decays is ramped
 // to.
 //
@@ -109,6 +111,22 @@ test_main_sys(0) {
   _fill(mixer);
   test_assert(_near(_first(), 0.25));
   test_assert(_near(_envelope(BLOCK / 4), 0.5));
+
+  // Started again while it's playing: its attack starts again, from where it
+  // is; and the same with a stop and a start before the next block
+  for (size_t stopped = 0; stopped < 2; stopped++) {
+    _fill(mixer);
+    _fill(mixer);
+    _fill(mixer); // sustaining at 0.5
+    test_assert(_near(_last(), 0.5));
+    if (stopped) {
+      snd_voice_stop(voice);
+    }
+    snd_voice_start(voice);
+    _fill(mixer);
+    test_assert(_near(_first(), 0.5));
+    test_assert(_near(_envelope(BLOCK / 4), 0.75));
+  }
 
   // An attack of 0: at once
   snd_voice_stop(voice);
