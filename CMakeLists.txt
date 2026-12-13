@@ -168,6 +168,10 @@ if(DEFINED PICO_BOARD)
         ${CMAKE_CURRENT_LIST_DIR}/src/runtime/pico/mbedtls.c
     )
     set(_pico_sdk_bundle_headers pico_binary_info_headers pico_runtime_headers)
+    # lwIP's loopback, which lwIP itself calls, so it's in the bundle with it
+    if(PICO_CYW43_SUPPORTED AND PICOFUSE_WIFI)
+        list(APPEND _pico_sdk_bundle_sources ${CMAKE_CURRENT_LIST_DIR}/src/runtime/pico/lwip.c)
+    endif()
     if(PICOFUSE_STDIO_USB AND NOT PICOFUSE_USB)
         list(APPEND _pico_sdk_bundle_sources
             ${PICO_SDK_PATH}/src/rp2_common/pico_stdio_usb/stdio_usb_descriptors.c)
