@@ -132,23 +132,22 @@ extern bool net_http_request_add_header(net_http_request_t *req, const char *key
  * @ingroup NetworkHTTP
  * @param req The request.
  * @param name The key to find, compared without case, or NULL for any.
- * @param key NULL to find the first; then the last one found, to find the next.
- * Set to the key found.
- * @param value Set to its value, or NULL to leave it.
- * @return false if there are no more, with key and value left as they are.
+ * @param key Points to NULL to find the first; then to the last key found, to
+ * find the next. Set to the key found, and left as it is if there are no more.
+ * @return The value found, or NULL if there are no more.
  *
  * @code
- * const char *key = NULL, *value = NULL;
- * if (net_http_request_header_iter(&req, "Host", &key, &value)) {
- *   // the first Host header's value
- * }
- * for (key = NULL; net_http_request_header_iter(&req, NULL, &key, &value);) {
+ * const char *key = NULL;
+ * const char *host = net_http_request_header_iter(&req, "Host", &key);
+ *
+ * const char *value;
+ * for (key = NULL; (value = net_http_request_header_iter(&req, NULL, &key));) {
  *   // every header, in order
  * }
  * @endcode
  */
-extern bool net_http_request_header_iter(const net_http_request_t *req, const char *name,
-                                    const char **key, const char **value);
+extern const char *net_http_request_header_iter(const net_http_request_t *req,
+                                                const char *name, const char **key);
 
 /**
  * @brief Write a request's head to a stream, as much as it takes.
@@ -204,9 +203,8 @@ extern bool net_http_response_add_header(net_http_response_t *resp,
  * @brief Find a header, or the next, as net_http_request_header_iter().
  * @ingroup NetworkHTTP
  */
-extern bool net_http_response_header_iter(const net_http_response_t *resp,
-                                     const char *name, const char **key,
-                                     const char **value);
+extern const char *net_http_response_header_iter(const net_http_response_t *resp,
+                                                 const char *name, const char **key);
 
 /**
  * @brief Write a response's head to a stream, as net_http_request_write().

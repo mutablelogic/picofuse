@@ -170,11 +170,11 @@ static bool _add(net_http_header_t *h, const char *key, const char *value) {
 }
 
 // The next header after *key, or the first if it's NULL, whose key is name,
-// ignoring case, or any if name is NULL
-static bool _header(const net_http_header_t *h, const char *name, const char **key,
-                    const char **value) {
+// ignoring case, or any if name is NULL: its value, or NULL if there's none
+static const char *_header(const net_http_header_t *h, const char *name,
+                           const char **key) {
   if (h == NULL || key == NULL) {
-    return false;
+    return NULL;
   }
   size_t at = h->start;
   if (*key != NULL) {
@@ -186,14 +186,11 @@ static bool _header(const net_http_header_t *h, const char *name, const char **k
     const char *v = k + strlen(k) + 1;
     if (name == NULL || _equal_fold(k, name)) {
       *key = k;
-      if (value != NULL) {
-        *value = v;
-      }
-      return true;
+      return v;
     }
     at = (size_t)(v + strlen(v) + 1 - h->buf);
   }
-  return false;
+  return NULL;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -228,8 +225,8 @@ static void _emit_version(_emit_t *e, uint8_t version) {
 
 // The headers and the blank line, then 1 if the stream's taken it all
 static int _emit_end(_emit_t *e, net_http_header_t *h) {
-  const char *k = NULL, *v = NULL;
-  while (_header(h, NULL, &k, &v)) {
+  const char *k = NULL, *v;
+  while ((v = _header(h, NULL, &k)) != NULL) {
     _emit_str(e, k);
     _emit_str(e, ": ");
     _emit_str(e, v);
@@ -425,9 +422,9 @@ bool net_http_request_add_header(net_http_request_t *req, const char *key,
   return req != NULL && _add(req->headers, key, value);
 }
 
-bool net_http_request_header_iter(const net_http_request_t *req, const char *name,
-                             const char **key, const char **value) {
-  return req != NULL && _header(req->headers, name, key, value);
+const char *net_http_request_header_iter(const net_http_request_t *req,
+                                         const char *name, const char **key) {
+  return req != NULL ? _header(req->headers, name, key) : NULL;
 }
 
 int net_http_request_write(sys_iostream_t *s, net_http_request_t *req) {
@@ -492,9 +489,9 @@ bool net_http_response_add_header(net_http_response_t *resp, const char *key,
   return resp != NULL && _add(resp->headers, key, value);
 }
 
-bool net_http_response_header_iter(const net_http_response_t *resp, const char *name,
-                              const char **key, const char **value) {
-  return resp != NULL && _header(resp->headers, name, key, value);
+const char *net_http_response_header_iter(const net_http_response_t *resp,
+                                          const char *name, const char **key) {
+  return resp != NULL ? _header(resp->headers, name, key) : NULL;
 }
 
 int net_http_response_write(sys_iostream_t *s, net_http_response_t *resp) {

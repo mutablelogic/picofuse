@@ -7,13 +7,13 @@
 
 // A header's first value, or NULL
 static const char *_req_header(const net_http_request_t *req, const char *name) {
-  const char *key = NULL, *value = NULL;
-  return net_http_request_header_iter(req, name, &key, &value) ? value : NULL;
+  const char *key = NULL;
+  return net_http_request_header_iter(req, name, &key);
 }
 
 static const char *_resp_header(const net_http_response_t *resp, const char *name) {
-  const char *key = NULL, *value = NULL;
-  return net_http_response_header_iter(resp, name, &key, &value) ? value : NULL;
+  const char *key = NULL;
+  return net_http_response_header_iter(resp, name, &key);
 }
 
 // Write a request or response through streams which take at most 'step'
@@ -90,26 +90,24 @@ test_main_sys(0) {
   test_assert_strequal(_req_header(&req, "ACCEPT"), "*/*");
   test_assert(_req_header(&req, "Missing") == NULL);
   size_t count = 0;
-  const char *key = NULL, *value = NULL;
-  while (net_http_request_header_iter(&req, NULL, &key, &value)) {
+  const char *key = NULL, *value, *last_value = NULL;
+  while ((value = net_http_request_header_iter(&req, NULL, &key)) != NULL) {
+    last_value = value;
     count++;
   }
   test_assert(count == 3);
   test_assert_strequal(key, "Accept");
-  test_assert_strequal(value, "text/plain");
+  test_assert_strequal(last_value, "text/plain");
 
   // A repeated header, and no more: key and value left as they were
   key = NULL;
-  test_assert(net_http_request_header_iter(&req, "accept", &key, &value));
-  test_assert_strequal(value, "*/*");
-  test_assert(net_http_request_header_iter(&req, "accept", &key, &value));
-  test_assert_strequal(value, "text/plain");
+  test_assert_strequal(net_http_request_header_iter(&req, "accept", &key), "*/*");
+  test_assert_strequal(net_http_request_header_iter(&req, "accept", &key), "text/plain");
   const char *last = key;
-  test_assert(!net_http_request_header_iter(&req, "accept", &key, &value));
+  test_assert(net_http_request_header_iter(&req, "accept", &key) == NULL);
   test_assert(key == last);
-  test_assert_strequal(value, "text/plain");
   key = NULL;
-  test_assert(net_http_request_header_iter(&req, "Host", &key, NULL));
+  test_assert_strequal(net_http_request_header_iter(&req, "host", &key), "example.com");
   test_assert_strequal(key, "Host");
 
   // What can't be written
@@ -161,12 +159,13 @@ test_main_sys(0) {
   test_assert_strequal(_req_header(&req, "X-SPACED"), "spaced value");
   test_assert_strequal(_req_header(&req, "Empty"), "");
   count = 0;
-  for (key = NULL; net_http_request_header_iter(&req, NULL, &key, &value);) {
+  for (key = NULL; (value = net_http_request_header_iter(&req, NULL, &key));) {
     count++;
+    last_value = value;
   }
   test_assert(count == 4);
   test_assert_strequal(key, "x-spaced");
-  test_assert_strequal(value, "two");
+  test_assert_strequal(last_value, "two");
 
   // A header added after it's read, and the target parsed as a URL in place
   test_assert(net_http_request_add_header(&req, "Added", "yes"));
