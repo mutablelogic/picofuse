@@ -40,7 +40,7 @@
 
 typedef enum {
   _snd_voice_free = 0,
-  _snd_voice_claimed, // being initialized
+  _snd_voice_claimed, // being initialized, or freed
   _snd_voice_stopped,
   _snd_voice_playing,
   _snd_voice_releasing, // deinitialized, fading out to be freed
@@ -233,25 +233,40 @@ typedef struct {
   bool empty;    // caught up, before its end
 } _snd_cursor_t;
 
+// Takes the whole frames a stream voice's position has moved past, those
+// that are held
+static inline uint32_t _snd_voice_skip_owed(snd_voice_t *voice,
+                                            _snd_cursor_t *at) {
+  uint32_t held = at->head - at->tail;
+  uint64_t owed = voice->position >> 16;
+  uint32_t taken = owed < held ? (uint32_t)owed : held;
+  at->tail += taken;
+  voice->position -= (uint64_t)taken << 16;
+  return held - taken;
+}
+
 // A stream's next sample for each channel, interpolated between its frames:
 // silence while it's empty, or false once it's ended and played through. A
-// stereo stream's mixed together for a mono mixer
+// stereo stream's mixed together for a mono mixer. Whole frames its position
+// moves past, beyond those held, are owed, and taken once they're written
 static inline bool _snd_voice_next_stream(snd_voice_t *voice,
                                           _snd_cursor_t *at, uint8_t channels,
                                           int32_t s[2]) {
   const snd_stream_t *stream = voice->stream;
-  uint32_t held = at->head - at->tail;
+  uint32_t held = _snd_voice_skip_owed(voice, at);
   if (held == 0) {
-    // Its end, once it's played every frame: written since the block began?
-    if (sys_atomic_get(&stream->ended) == 0) {
+    // Written since it was last looked at? Its end's read first, so that
+    // frames written before it are seen
+    bool ended = sys_atomic_get(&stream->ended) != 0;
+    at->head = sys_atomic_get(&stream->head);
+    held = _snd_voice_skip_owed(voice, at);
+    if (held == 0) {
+      if (ended) {
+        return false;
+      }
       at->empty = true;
       s[0] = s[1] = 0;
       return true;
-    }
-    at->head = sys_atomic_get(&stream->head);
-    held = at->head - at->tail;
-    if (held == 0) {
-      return false;
     }
   }
   uint8_t sc = stream->channels;
@@ -271,11 +286,17 @@ static inline bool _snd_voice_next_stream(snd_voice_t *voice,
   } else {
     s[0] = (v[0] + v[1]) >> 1;
   }
-  uint32_t position = (uint32_t)(voice->position & 0xFFFFu) + voice->step;
-  uint32_t advance = position >> 16;
-  at->tail += advance < held ? advance : held;
-  voice->position = position & 0xFFFFu;
+  voice->position += voice->step;
   return true;
+}
+
+// Whether a stream's ended, and its every frame's been played
+static inline bool _snd_voice_stream_done(snd_voice_t *voice,
+                                          _snd_cursor_t *at) {
+  const snd_stream_t *stream = voice->stream;
+  bool ended = sys_atomic_get(&stream->ended) != 0;
+  at->head = sys_atomic_get(&stream->head);
+  return _snd_voice_skip_owed(voice, at) == 0 && ended;
 }
 
 // Adds a voice to the block, shaped by its envelope, each channel's level
@@ -311,6 +332,11 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   }
   for (size_t i = 0; i < frames; i++) {
     int32_t s[2];
+    // Faded out: a stream's frames are left for when it starts again
+    if (voice->kind == _snd_voice_stream &&
+        voice->stage == _snd_envelope_idle) {
+      break;
+    }
     if (voice->kind == _snd_voice_wave) {
       s[0] = s[1] = _snd_wave_next(&voice->wave);
     } else if (voice->kind == _snd_voice_sample) {
@@ -336,6 +362,11 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
       }
       block[i * channels + c] += (((s[c] * e) >> 15) * level[c]) >> 15;
     }
+  }
+  // A stream that's played through on the block's last frame
+  if (sounding && voice->kind == _snd_voice_stream &&
+      _snd_voice_stream_done(voice, &at)) {
+    sounding = false;
   }
   // What's been taken, and whether it ran short
   if (voice->kind == _snd_voice_stream) {
@@ -364,15 +395,16 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
 }
 
 // Frees a released voice, unless it's been freed already, and lets go of its
-// stream
+// stream. It's claimed first, so that it's not taken again until it's let go
 static void _snd_voice_reclaim(snd_voice_t *voice) {
-  snd_stream_t *stream =
-      voice->kind == _snd_voice_stream ? voice->stream : NULL;
   uint32_t expected = _snd_voice_releasing;
-  if (sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free) &&
-      stream != NULL) {
-    sys_atomic_set(&stream->voice, 0);
+  if (!sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_claimed)) {
+    return;
   }
+  if (voice->kind == _snd_voice_stream) {
+    sys_atomic_set(&voice->stream->voice, 0);
+  }
+  sys_atomic_set(&voice->state, _snd_voice_free);
 }
 
 // Whether a gain and pan are in range: written so that NaN's refused too
