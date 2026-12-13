@@ -72,8 +72,10 @@ static void _test_mixer(snd_output_t *output) {
     snd_voice_start(voice);
     bool sounded = false;
     for (size_t block = 0; block < 10; block++) {
+      // Zeros where it should mix, so only mixing sounds; something where
+      // it should be silent, and past the frames
       for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
-        samples[i] = 0x5555;
+        samples[i] = mixed == channels && i < 32u * channels ? 0 : 0x5555;
       }
       snd_mixer_fill(output, samples, 32, mixer);
       for (size_t i = 0; i < 32u * channels; i++) {
