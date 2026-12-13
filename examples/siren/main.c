@@ -31,7 +31,7 @@ int main(int argc, char *argv[]) {
     sys_exit();
     return 1;
   }
-  snd_voice_t *voice = snd_voice_init_sine(mixer, LOW, 0.5f);
+  snd_voice_t *voice = snd_voice_init_wave(mixer, snd_wave_sine, LOW, 0.5f);
 #if defined(SYSTEM_NAME_PICO)
   hw_gpio_t *data = hw_gpio_init(0, 9, hw_gpio_none);
   hw_gpio_t *bclk = hw_gpio_init(0, 10, hw_gpio_none);

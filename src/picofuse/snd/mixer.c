@@ -9,9 +9,12 @@
 // initialized. Mixers and their voices come from a static pool; each mixer's
 // block from the heap, as its size is the caller's.
 //
-// A voice's source is a wave (see wave.c), or a sample in memory, read at a
-// step a frame and interpolated between its frames. Started, a sample plays
-// from its start; once it's played through, unless it loops, it stops.
+// A voice's source is a wave (see wave.c), a sample in memory, or a stream
+// (see stream.c): a sample's or a stream's frames are read at a step a frame,
+// and interpolated between. Started, a sample plays from its start; once it's
+// played through, unless it loops, it stops. A stream plays on from where it
+// is, silence while it's empty, until it's ended and played through. A stream
+// can be stereo, so a voice makes a sample for each channel.
 //
 // A voice's envelope shapes it: started, it rises over its attack to full,
 // then falls over its decay to its sustain level, which it holds until it's
@@ -27,7 +30,8 @@
 //
 // A deinitialized voice is released, and freed when it's silent and the mixer
 // can't be mixing it: by the mixer, or at once if the mixer isn't filling. So
-// its slot isn't reused while it's being mixed. Its state, level and pending
+// its slot isn't reused while it's being mixed; and a stream's let go then,
+// for it to be freed. Its state, level and pending
 // values are all that's shared between the mixer and the caller: its other
 // fields are one or the other's, or written only while it's claimed.
 
@@ -36,7 +40,7 @@
 
 typedef enum {
   _snd_voice_free = 0,
-  _snd_voice_claimed, // being initialized
+  _snd_voice_claimed, // being initialized, or freed
   _snd_voice_stopped,
   _snd_voice_playing,
   _snd_voice_releasing, // deinitialized, fading out to be freed
@@ -45,6 +49,7 @@ typedef enum {
 typedef enum {
   _snd_voice_wave = 0,
   _snd_voice_sample,
+  _snd_voice_stream,
 } _snd_voice_kind_t;
 
 typedef enum {
@@ -71,11 +76,12 @@ struct snd_voice_t {
   sys_atomic_t state;
   snd_mixer_t *mixer;
   uint8_t kind;
-  snd_sample_t sample; // for a sample
+  snd_sample_t sample;  // for a sample, or a stream's rate
+  snd_stream_t *stream; // for a stream
 
   // The mixer's: 1 is 32768
   _snd_wave_t wave;   // a wave's, its step and duty taken from pending
-  uint64_t position;  // a sample's: a frame is 2^16
+  uint64_t position;  // a sample's: a frame is 2^16; a stream's, within one
   uint32_t step;      // a sample's position a frame
   int32_t target[2];  // each channel's level: its gain and pan
   int32_t current[2]; // and now
@@ -220,6 +226,79 @@ static inline bool _snd_voice_next_sample(snd_voice_t *voice, int32_t *out) {
   return true;
 }
 
+// Where the mixer is in a stream, through a block
+typedef struct {
+  uint32_t head; // written, as last seen
+  uint32_t tail; // taken
+  bool empty;    // caught up, before its end
+} _snd_cursor_t;
+
+// Takes the whole frames a stream voice's position has moved past, those
+// that are held
+static inline uint32_t _snd_voice_skip_owed(snd_voice_t *voice,
+                                            _snd_cursor_t *at) {
+  uint32_t held = at->head - at->tail;
+  uint64_t owed = voice->position >> 16;
+  uint32_t taken = owed < held ? (uint32_t)owed : held;
+  at->tail += taken;
+  voice->position -= (uint64_t)taken << 16;
+  return held - taken;
+}
+
+// A stream's next sample for each channel, interpolated between its frames:
+// silence while it's empty, or false once it's ended and played through. A
+// stereo stream's mixed together for a mono mixer. Whole frames its position
+// moves past, beyond those held, are owed, and taken once they're written
+static inline bool _snd_voice_next_stream(snd_voice_t *voice,
+                                          _snd_cursor_t *at, uint8_t channels,
+                                          int32_t s[2]) {
+  const snd_stream_t *stream = voice->stream;
+  uint32_t held = _snd_voice_skip_owed(voice, at);
+  if (held == 0) {
+    // Written since it was last looked at? Its end's read first, so that
+    // frames written before it are seen
+    bool ended = sys_atomic_get(&stream->ended) != 0;
+    at->head = sys_atomic_get(&stream->head);
+    held = _snd_voice_skip_owed(voice, at);
+    if (held == 0) {
+      if (ended) {
+        return false;
+      }
+      at->empty = true;
+      s[0] = s[1] = 0;
+      return true;
+    }
+  }
+  uint8_t sc = stream->channels;
+  const int16_t *a = stream->frames + (at->tail & stream->mask) * sc;
+  const int16_t *b =
+      held > 1 ? stream->frames + ((at->tail + 1u) & stream->mask) * sc : a;
+  int32_t frac = (int32_t)((voice->position & 0xFFFFu) >> 1);
+  int32_t v[2];
+  for (uint8_t c = 0; c < sc; c++) {
+    v[c] = a[c] + (((b[c] - a[c]) * frac) >> 15);
+  }
+  if (sc == 1) {
+    s[0] = s[1] = v[0];
+  } else if (channels == 2) {
+    s[0] = v[0];
+    s[1] = v[1];
+  } else {
+    s[0] = (v[0] + v[1]) >> 1;
+  }
+  voice->position += voice->step;
+  return true;
+}
+
+// Whether a stream's ended, and its every frame's been played
+static inline bool _snd_voice_stream_done(snd_voice_t *voice,
+                                          _snd_cursor_t *at) {
+  const snd_stream_t *stream = voice->stream;
+  bool ended = sys_atomic_get(&stream->ended) != 0;
+  at->head = sys_atomic_get(&stream->head);
+  return _snd_voice_skip_owed(voice, at) == 0 && ended;
+}
+
 // Adds a voice to the block, shaped by its envelope, each channel's level
 // ramping to its target. False if it's a sample which has played through: it's
 // silent from there
@@ -246,16 +325,32 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   bool sounding = true;
   uint32_t smooth = (uint32_t)fade_step << 15;
   int32_t level[2] = {voice->current[0], voice->current[1]};
+  _snd_cursor_t at = {0};
+  if (voice->kind == _snd_voice_stream) {
+    at.head = sys_atomic_get(&voice->stream->head);
+    at.tail = sys_atomic_get(&voice->stream->tail);
+  }
   for (size_t i = 0; i < frames; i++) {
-    int32_t s;
+    int32_t s[2];
+    // Faded out: a stream's frames are left for when it starts again
+    if (voice->kind == _snd_voice_stream &&
+        voice->stage == _snd_envelope_idle) {
+      break;
+    }
     if (voice->kind == _snd_voice_wave) {
-      s = _snd_wave_next(&voice->wave);
-    } else if (!_snd_voice_next_sample(voice, &s)) {
+      s[0] = s[1] = _snd_wave_next(&voice->wave);
+    } else if (voice->kind == _snd_voice_sample) {
+      if (!_snd_voice_next_sample(voice, &s[0])) {
+        sounding = false;
+        break;
+      }
+      s[1] = s[0];
+    } else if (!_snd_voice_next_stream(voice, &at, channels, s)) {
       sounding = false;
       break;
     }
     env = _snd_envelope_next(voice, env, smooth);
-    s = (s * (int32_t)(env >> 15)) >> 15;
+    int32_t e = (int32_t)(env >> 15);
     for (uint8_t c = 0; c < channels; c++) {
       int32_t target = voice->target[c];
       if (level[c] < target) {
@@ -265,7 +360,21 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
         level[c] =
             level[c] - fade_step > target ? level[c] - fade_step : target;
       }
-      block[i * channels + c] += (s * level[c]) >> 15;
+      block[i * channels + c] += (((s[c] * e) >> 15) * level[c]) >> 15;
+    }
+  }
+  // A stream that's played through on the block's last frame
+  if (sounding && voice->kind == _snd_voice_stream &&
+      _snd_voice_stream_done(voice, &at)) {
+    sounding = false;
+  }
+  // What's been taken, and whether it ran short
+  if (voice->kind == _snd_voice_stream) {
+    snd_stream_t *stream = voice->stream;
+    sys_atomic_set(&stream->tail, at.tail);
+    if (at.empty) {
+      sys_atomic_set(&stream->underruns,
+                     sys_atomic_get(&stream->underruns) + 1u);
     }
   }
   // A one-shot that's played through on the block's last frame
@@ -283,6 +392,19 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   sys_atomic_set(&voice->level,
                  voice->stage == _snd_envelope_idle ? 0 : (env >> 15) | 1u);
   return sounding;
+}
+
+// Frees a released voice, unless it's been freed already, and lets go of its
+// stream. It's claimed first, so that it's not taken again until it's let go
+static void _snd_voice_reclaim(snd_voice_t *voice) {
+  uint32_t expected = _snd_voice_releasing;
+  if (!sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_claimed)) {
+    return;
+  }
+  if (voice->kind == _snd_voice_stream) {
+    sys_atomic_set(&voice->stream->voice, 0);
+  }
+  sys_atomic_set(&voice->state, _snd_voice_free);
 }
 
 // Whether a gain and pan are in range: written so that NaN's refused too
@@ -448,7 +570,12 @@ void snd_mixer_deinit(snd_mixer_t *mixer) {
     return;
   }
   for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
-    sys_atomic_set(&mixer->voices[i].state, _snd_voice_free);
+    snd_voice_t *voice = &mixer->voices[i];
+    if (sys_atomic_get(&voice->state) != _snd_voice_free &&
+        voice->kind == _snd_voice_stream) {
+      sys_atomic_set(&voice->stream->voice, 0);
+    }
+    sys_atomic_set(&voice->state, _snd_voice_free);
   }
   sys_free(mixer->block);
   mixer->block = NULL;
@@ -490,9 +617,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
       }
 
       // Silent, once deinitialized: free
-      uint32_t expected = _snd_voice_releasing;
       if (state == _snd_voice_releasing && sys_atomic_get(&voice->level) == 0) {
-        sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free);
+        _snd_voice_reclaim(voice);
       }
     }
     for (size_t i = 0; i < n * channels; i++) {
@@ -512,7 +638,8 @@ void snd_mixer_fill(snd_output_t *output, int16_t *samples, size_t frames,
 // Claims a voice in the mixer, and sets it up: NULL if there's none free
 static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
                                     snd_wave_t wave, const snd_sample_t *sample,
-                                    float frequency, float gain) {
+                                    snd_stream_t *stream, float frequency,
+                                    float gain) {
   for (size_t i = 0; i < SND_MIXER_VOICES; i++) {
     snd_voice_t *voice = &mixer->voices[i];
     uint32_t expected = _snd_voice_free;
@@ -528,6 +655,7 @@ static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
     if (sample != NULL) {
       voice->sample = *sample;
     }
+    voice->stream = stream;
     // Each voice's noise differs
     _snd_wave_init(&voice->wave, wave, 0x9E3779B9u * (uint32_t)(i + 1));
     voice->duty = 0.5f;
@@ -553,12 +681,8 @@ snd_voice_t *snd_voice_init_wave(snd_mixer_t *mixer, snd_wave_t wave,
                        &step)) {
     return NULL;
   }
-  return _snd_voice_init(mixer, _snd_voice_wave, wave, NULL, frequency, gain);
-}
-
-snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
-                                 float gain) {
-  return snd_voice_init_wave(mixer, snd_wave_sine, frequency, gain);
+  return _snd_voice_init(mixer, _snd_voice_wave, wave, NULL, NULL, frequency,
+                         gain);
 }
 
 snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
@@ -577,7 +701,29 @@ snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
     return NULL;
   }
   return _snd_voice_init(mixer, _snd_voice_sample, snd_wave_sine, sample,
-                         frequency, gain);
+                         NULL, frequency, gain);
+}
+
+snd_voice_t *snd_voice_init_stream(snd_mixer_t *mixer, snd_stream_t *stream,
+                                   float gain) {
+  // Played at its rate, as a sample without a root frequency is
+  snd_sample_t rate = {.rate = stream != NULL ? stream->rate : 0};
+  uint32_t step;
+  if (mixer == NULL || mixer->block == NULL || stream == NULL ||
+      !_snd_voice_valid(gain, 0.0f) ||
+      !_snd_voice_step(mixer, _snd_voice_stream, 0, &rate, 0.0f, &step)) {
+    return NULL;
+  }
+  uint32_t expected = 0;
+  if (!sys_atomic_compare_swap(&stream->voice, &expected, 1)) {
+    return NULL;
+  }
+  snd_voice_t *voice = _snd_voice_init(mixer, _snd_voice_stream,
+                                       snd_wave_sine, &rate, stream, 0.0f, gain);
+  if (voice == NULL) {
+    sys_atomic_set(&stream->voice, 0);
+  }
+  return voice;
 }
 
 void snd_voice_deinit(snd_voice_t *voice) {
@@ -600,8 +746,7 @@ void snd_voice_deinit(snd_voice_t *voice) {
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   if (sys_atomic_get(&voice->mixer->filling) == 0 &&
       sys_atomic_get(&voice->level) == 0) {
-    expected = _snd_voice_releasing;
-    sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_free);
+    _snd_voice_reclaim(voice);
   }
 }
 
@@ -621,9 +766,10 @@ void snd_voice_stop(snd_voice_t *voice) {
 
 bool snd_voice_set_frequency(snd_voice_t *voice, float frequency) {
   uint32_t step;
-  // A sample without a root frequency only plays as recorded
+  // A sample without a root frequency only plays as recorded, and a stream
+  // at its rate
   if (voice == NULL || !_snd_voice_alive(voice) ||
-      (voice->kind == _snd_voice_sample && voice->sample.root == 0.0f) ||
+      (voice->kind != _snd_voice_wave && voice->sample.root == 0.0f) ||
       !_snd_voice_step(voice->mixer, voice->kind, voice->wave.shape,
                        &voice->sample, frequency, &step)) {
     return false;

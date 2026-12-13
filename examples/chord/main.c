@@ -29,7 +29,7 @@ int main(int argc, char *argv[]) {
   snd_voice_t *voices[NOTES];
   for (size_t i = 0; i < NOTES; i++) {
     // Their gains add up to less than 1, so it's never clipped
-    voices[i] = snd_voice_init_sine(mixer, _notes[i], 0.3f);
+    voices[i] = snd_voice_init_wave(mixer, snd_wave_sine, _notes[i], 0.3f);
     snd_voice_set_envelope(voices[i], &(snd_envelope_t){.attack_ms = 5,
                                                         .decay_ms = 300,
                                                         .sustain = 0.3f,

@@ -258,6 +258,7 @@ add_subdirectory(examples/chord)
 add_subdirectory(examples/sampler)
 add_subdirectory(examples/waves)
 add_subdirectory(examples/siren)
+add_subdirectory(examples/mp3)
 if(NOT DEFINED PICO_BOARD)
     # A --server command-line argument doesn't fit Pico (no argv, no
     # interactive terminal) - host-only, like test/CMakeLists.txt's own

@@ -4,7 +4,7 @@
  * @defgroup SoundVoice Voices
  * @ingroup Sound
  *
- * A voice makes a sound in a mixer, a wave or a sample, and plays once
+ * A voice makes a sound in a mixer, a wave, a sample or a stream, and plays once
  * it's started, until it's stopped. Starting and stopping it take effect from
  * the mixer's next block, shaped by its envelope (see
  * snd_voice_set_envelope()): without one, it fades in and out over
@@ -13,6 +13,7 @@
  */
 #pragma once
 #include "mixer.h"
+#include "stream.h"
 #include <stdbool.h>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -79,19 +80,6 @@ typedef struct snd_voice_t snd_voice_t;
 // LIFECYCLE
 
 /**
- * @brief Add a sine wave to a mixer, stopped: snd_voice_init_wave() with
- * snd_wave_sine.
- * @ingroup SoundVoice
- * @param mixer The mixer.
- * @param frequency Its frequency in Hz, above 0 and below half the rate.
- * @param gain Its gain, from 0 to 1.
- * @return The voice, or NULL if an argument's wrong, or the mixer has
- * SND_MIXER_VOICES already.
- */
-snd_voice_t *snd_voice_init_sine(snd_mixer_t *mixer, float frequency,
-                                 float gain);
-
-/**
  * @brief Add a wave to a mixer, stopped.
  * @ingroup SoundVoice
  * @param mixer The mixer.
@@ -124,6 +112,28 @@ snd_voice_t *snd_voice_init_wave(snd_mixer_t *mixer, snd_wave_t wave,
  */
 snd_voice_t *snd_voice_init_sample(snd_mixer_t *mixer,
                                    const snd_sample_t *sample, float gain);
+
+/**
+ * @brief Add a stream to a mixer, stopped.
+ * @ingroup SoundVoice
+ * @param mixer The mixer.
+ * @param stream The stream, which only this voice can play: it stays put
+ * until the voice has been deinitialized and has finished releasing (see
+ * snd_stream_deinit()).
+ * @param gain Its gain, from 0 to 1.
+ * @return The voice, or NULL if an argument's wrong, another voice has the
+ * stream, it would play more than 65535 times faster than its rate, or the
+ * mixer has SND_MIXER_VOICES already.
+ *
+ * Started, it plays the stream's frames as they're written, converted to the
+ * mixer's rate: a stereo stream's left and right to the mixer's, with its pan
+ * as their balance, or mixed together for a mono mixer. Stopped, it goes on
+ * taking them while it releases. With none written yet, it plays silence;
+ * once the stream's ended and it's played every frame, it stops. It can't be
+ * set to another frequency.
+ */
+snd_voice_t *snd_voice_init_stream(snd_mixer_t *mixer, snd_stream_t *stream,
+                                   float gain);
 
 /**
  * @brief Remove a voice from its mixer.
