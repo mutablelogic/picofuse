@@ -1,3 +1,4 @@
+#include <math.h>
 #include <picofuse/snd.h>
 #include <picofuse/sys.h>
 #include <test/test.h>
@@ -5,8 +6,8 @@
 // snd_voice_set_frequency(), snd_voice_set_gain(), snd_voice_set_pan():
 // refused for a NULL or deinitialized voice, or out of range. Mixed by calling
 // the output's callback here, each takes effect from the next block: a new
-// frequency, without a jump; a new gain, ramped to; a pan which turns down
-// the channel it's away from, and which mono ignores. Set while stopped,
+// frequency, without a jump; a new gain, ramped to; a pan at constant power,
+// as loud wherever it's panned, which mono ignores. Set while stopped,
 // they're what it starts with.
 
 #define RATE 48000
@@ -30,6 +31,15 @@ static _measure_t _measure(uint8_t channels, uint8_t channel) {
     }
   }
   return m;
+}
+
+// Within 1% of what's expected
+static bool _near(double value, double expected) {
+  if (value > expected * 0.99 && value < expected * 1.01) {
+    return true;
+  }
+  sys_printf("%.0f, not %.0f\n", value, expected);
+  return false;
 }
 
 // No jump between samples, in one channel, bigger than limit
@@ -120,7 +130,7 @@ test_main_sys(0) {
   test_assert(!snd_voice_set_pan(voice, 0.0f));
   snd_mixer_deinit(mixer);
 
-  // Stereo: centred, both at the gain
+  // Stereo: centred, both at 0.707 of the gain
   config.channels = 2;
   mixer = snd_mixer_init(&config);
   test_assert(mixer != NULL);
@@ -128,22 +138,31 @@ test_main_sys(0) {
   snd_voice_start(voice);
   _fill(mixer);
   _fill(mixer);
-  test_assert(_measure(2, 0).max > 16300 && _measure(2, 1).max > 16300);
+  test_assert(_near(_measure(2, 0).max, 11585) &&
+              _near(_measure(2, 1).max, 11585));
 
-  // Left: the right turned down, ramped
+  // Left: the left at the gain, the right silent, ramped
   test_assert(snd_voice_set_pan(voice, -1.0f));
   _fill(mixer);
   _fill(mixer);
-  test_assert(_measure(2, 0).max > 16300);
+  test_assert(_near(_measure(2, 0).max, 16384));
   test_assert(_measure(2, 1).max == 0);
 
-  // Half right: the left at half, the right at the gain
+  // Half right: the left at cos(3 pi/8), the right at sin(3 pi/8)
   test_assert(snd_voice_set_pan(voice, 0.5f));
   _fill(mixer);
   _fill(mixer);
-  m = _measure(2, 0);
-  test_assert(m.max > 8150 && m.max <= 8192);
-  test_assert(_measure(2, 1).max > 16300);
+  test_assert(_near(_measure(2, 0).max, 6270));
+  test_assert(_near(_measure(2, 1).max, 15137));
+
+  // As loud wherever it's panned: the channels' power adds up the same
+  for (int p = -4; p <= 4; p++) {
+    test_assert(snd_voice_set_pan(voice, (float)p / 4.0f));
+    _fill(mixer);
+    _fill(mixer);
+    double l = _measure(2, 0).max, r = _measure(2, 1).max;
+    test_assert(_near(sqrt(l * l + r * r), 16384));
+  }
 
   // Its mixer deinitialized: refused
   snd_mixer_deinit(mixer);

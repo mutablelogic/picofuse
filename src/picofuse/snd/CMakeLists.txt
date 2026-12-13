@@ -35,6 +35,9 @@ picofuse_library(
 target_include_directories(picofuse-snd PRIVATE ${CMAKE_SOURCE_DIR}/include
     ${_pvmp3}/include ${_pvmp3}/src)
 target_link_libraries(picofuse-snd PRIVATE picofuse-sys picofuse-hw)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(picofuse-snd PRIVATE m) # a pan's sinf and cosf
+endif()
 if(SDL3_FOUND)
     target_link_libraries(picofuse-snd PRIVATE PkgConfig::SDL3)
 endif()
