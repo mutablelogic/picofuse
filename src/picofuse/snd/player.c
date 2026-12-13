@@ -553,7 +553,7 @@ static void _snd_player_move(snd_player_t *player, uint32_t ms) {
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-snd_player_t *snd_player_init(sys_event_queue_t *queue, snd_mixer_t *mixer,
+snd_player_t *snd_player_init_mp3(sys_event_queue_t *queue, snd_mixer_t *mixer,
                               snd_player_callback_t callback, void *user) {
   if (queue == NULL || mixer == NULL) {
     return NULL;

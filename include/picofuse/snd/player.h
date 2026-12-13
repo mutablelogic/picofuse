@@ -26,7 +26,7 @@
  *   }
  * }
  *
- * snd_player_t *player = snd_player_init(queue, mixer, NULL, NULL);
+ * snd_player_t *player = snd_player_init_mp3(queue, mixer, NULL, NULL);
  * snd_player_play(player, fs_file_open(...));
  * sys_runloop_run(1, queue, NULL, handle, NULL, NULL);
  * @endcode
@@ -99,7 +99,7 @@ typedef struct {
  * @headerfile player.h picofuse/snd.h
  * @param player The player.
  * @param state What it's doing now, and where it is.
- * @param user What was passed to snd_player_init().
+ * @param user What was passed to snd_player_init_mp3().
  *
  * Called from snd_player_pump(), on the run loop's worker, after it's acted
  * on what it's been asked: it can play another. A change undone before then,
@@ -113,7 +113,7 @@ typedef void (*snd_player_callback_t)(snd_player_t *player,
 // LIFECYCLE
 
 /**
- * @brief Make a player.
+ * @brief Make a player of MP3s.
  * @ingroup SoundPlayer
  * @param queue The run loop's queue, which it posts its events to.
  * @param mixer The mixer its voice plays in.
@@ -124,7 +124,7 @@ typedef void (*snd_player_callback_t)(snd_player_t *player,
  * decoder takes about 31 KB of the heap, and once it plays, its voice's
  * stream about 16 KB.
  */
-snd_player_t *snd_player_init(sys_event_queue_t *queue, snd_mixer_t *mixer,
+snd_player_t *snd_player_init_mp3(sys_event_queue_t *queue, snd_mixer_t *mixer,
                               snd_player_callback_t callback, void *user);
 
 /**

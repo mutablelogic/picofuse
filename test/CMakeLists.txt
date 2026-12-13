@@ -888,7 +888,7 @@ picofuse_test(snd_008
 	LIBRARIES picofuse-snd
 )
 
-# snd_player_init(): MP3s played from streams of their bytes, through the
+# snd_player_init_mp3(): MP3s played from streams of their bytes, through the
 # run loop's events: to their end, sought, paused, stopped, replaced, and what
 # isn't an MP3 - see snd_009/main.c
 picofuse_test(snd_009

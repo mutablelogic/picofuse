@@ -115,7 +115,7 @@ int main(int argc, char *argv[]) {
   snd_config_t config = {.rate = RATE, .channels = 2};
   snd_mixer_t *mixer = snd_mixer_init(&config);
   sys_event_queue_t *queue = sys_event_queue_init(16);
-  _player = snd_player_init(queue, mixer, _changed, NULL);
+  _player = snd_player_init_mp3(queue, mixer, _changed, NULL);
   if (_player == NULL) {
     sys_puts("No mixer or player.\n");
     hw_exit();

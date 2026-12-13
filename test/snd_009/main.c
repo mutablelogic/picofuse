@@ -7,9 +7,9 @@
 #include "../snd_007/low_mp3.h"
 #include "../snd_007/vbr_mp3.h"
 
-// snd_player_init(): MP3s played from streams of their bytes, with the mixer
-// filled a block at a time, and the player's events handled between them, as
-// a run loop would, its callback called with each change, as its state
+// snd_player_init_mp3(): MP3s played from streams of their bytes, with the
+// mixer filled a block at a time, and the player's events handled between
+// them, as a run loop would, its callback called with each change, as its state
 // says. Refused with wrong arguments, and a second player, as there's one.
 // Played to its end, having played every frame, without an underrun, and
 // ended; another, at another rate and channels, then sought in, paused where
@@ -122,8 +122,8 @@ test_main_sys(0) {
   test_assert(_mixer != NULL);
 
   // Refused
-  test_assert(snd_player_init(NULL, _mixer, NULL, NULL) == NULL);
-  test_assert(snd_player_init(_queue, NULL, NULL, NULL) == NULL);
+  test_assert(snd_player_init_mp3(NULL, _mixer, NULL, NULL) == NULL);
+  test_assert(snd_player_init_mp3(_queue, NULL, NULL, NULL) == NULL);
   test_assert(!snd_player_play(NULL, _source(0, _vbr_mp3, _vbr_mp3_len)));
   test_assert(_event(NULL) == snd_player_stopped);
   test_assert(_position(NULL) == 0);
@@ -132,9 +132,9 @@ test_main_sys(0) {
   test_assert(!snd_player_event_owned((sys_event_t)_buffers));
   test_assert(!snd_player_pump((sys_event_t)_buffers));
 
-  snd_player_t *player = snd_player_init(_queue, _mixer, _callback, NULL);
+  snd_player_t *player = snd_player_init_mp3(_queue, _mixer, _callback, NULL);
   test_assert(player != NULL);
-  test_assert(snd_player_init(_queue, _mixer, NULL, NULL) == NULL);
+  test_assert(snd_player_init_mp3(_queue, _mixer, NULL, NULL) == NULL);
   test_assert(!snd_player_play(player, NULL));
   test_assert(!snd_player_seek(player, 0));
   test_assert(!snd_player_set_gain(player, 1.5f));
@@ -237,7 +237,7 @@ test_main_sys(0) {
   snd_player_deinit(player);
   _mixer = snd_mixer_init(&config);
   test_assert(_mixer != NULL);
-  player = snd_player_init(_queue, _mixer, _callback, NULL);
+  player = snd_player_init_mp3(_queue, _mixer, _callback, NULL);
   test_assert(player != NULL);
   snd_mixer_deinit(_mixer);
   snd_player_deinit(player);
