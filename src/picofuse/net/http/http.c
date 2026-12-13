@@ -409,7 +409,7 @@ bool net_http_request_init(net_http_request_t *req, size_t cap) {
   return req->headers != NULL;
 }
 
-void net_http_request_finish(net_http_request_t *req) {
+void net_http_request_deinit(net_http_request_t *req) {
   if (req != NULL) {
     sys_free(req->headers);
     req->headers = NULL;
@@ -480,7 +480,7 @@ bool net_http_response_init(net_http_response_t *resp, size_t cap) {
   return resp->headers != NULL;
 }
 
-void net_http_response_finish(net_http_response_t *resp) {
+void net_http_response_deinit(net_http_response_t *resp) {
   if (resp != NULL) {
     sys_free(resp->headers);
     resp->headers = NULL;

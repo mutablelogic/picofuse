@@ -38,8 +38,8 @@
  * }
  * // resp.status, net_http_response_header(&resp, "Content-Type"), then the
  * // body from conn
- * net_http_response_finish(&resp);
- * net_http_request_finish(&req);
+ * net_http_response_deinit(&resp);
+ * net_http_request_deinit(&req);
  * @endcode
  */
 #pragma once
@@ -66,7 +66,7 @@ typedef struct net_http_header_t net_http_header_t;
  * @ingroup NetworkHTTP
  *
  * Set method and target to write one. Once one's read, they point into its
- * headers' buffer, until it's reset or finished.
+ * headers' buffer, until it's reset or deinitialized.
  */
 typedef struct {
   const char *method;         ///< "GET", say: a token
@@ -80,7 +80,7 @@ typedef struct {
  * @ingroup NetworkHTTP
  *
  * Set status, and maybe reason, to write one. Once one's read, reason points
- * into its headers' buffer, until it's reset or finished.
+ * into its headers' buffer, until it's reset or deinitialized.
  */
 typedef struct {
   uint8_t version;            ///< 10 or 11 for HTTP/1.0 or 1.1; 0 writes 11
@@ -108,7 +108,7 @@ extern bool net_http_request_init(net_http_request_t *req, size_t cap);
  * @param req The request, or one which wasn't initialized or failed to be
  * (a no-op).
  */
-extern void net_http_request_finish(net_http_request_t *req);
+extern void net_http_request_deinit(net_http_request_t *req);
 
 /**
  * @brief Empty a request, to read or write another, on the same connection
@@ -178,10 +178,10 @@ extern int net_http_request_read(sys_iostream_t *s, net_http_request_t *req);
 extern bool net_http_response_init(net_http_response_t *resp, size_t cap);
 
 /**
- * @brief Free a response's headers, as net_http_request_finish().
+ * @brief Free a response's headers, as net_http_request_deinit().
  * @ingroup NetworkHTTP
  */
-extern void net_http_response_finish(net_http_response_t *resp);
+extern void net_http_response_deinit(net_http_response_t *resp);
 
 /**
  * @brief Empty a response, as net_http_request_reset(). Its reason is set to

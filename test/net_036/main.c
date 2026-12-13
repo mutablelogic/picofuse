@@ -106,9 +106,9 @@ test_main_sys(0) {
   test_assert(net_http_request_init(&small, 8));
   test_assert(net_http_request_add_header(&small, "A", "bcde"));
   test_assert(!net_http_request_add_header(&small, "F", ""));
-  net_http_request_finish(&small);
+  net_http_request_deinit(&small);
   test_assert(small.headers == NULL);
-  net_http_request_finish(&small);
+  net_http_request_deinit(&small);
 
   // A request, read whole: empty lines first, OWS, an empty value, a bare LF,
   // and the body left in the stream
@@ -183,8 +183,8 @@ test_main_sys(0) {
   s = sys_string_read("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
   test_assert(net_http_request_read(s, &small) == -1);
   sys_iostream_close(s);
-  net_http_request_finish(&small);
-  net_http_request_finish(&req);
+  net_http_request_deinit(&small);
+  net_http_request_deinit(&req);
 
   // A response, written with the usual reason and a few bytes at a time, and
   // read back
@@ -222,5 +222,5 @@ test_main_sys(0) {
 
   net_http_response_reset(&resp);
   test_assert(resp.status == 0 && resp.reason == NULL);
-  net_http_response_finish(&resp);
+  net_http_response_deinit(&resp);
 }
