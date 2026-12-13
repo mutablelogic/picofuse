@@ -95,6 +95,10 @@ and summarized here:
     and `src/pvmp3_reorder.cpp`: mixed blocks' long blocks end at line 72
     for MPEG-2.5 at 8 kHz, not 36
   - `src/pvmp3_dec_defs.h`: a 2 KB main data buffer, not 8 KB
+  - `src/pvmp3_dequantize_sample.cpp`, `src/pvmp3_stereo_proc.cpp` and
+    `src/pvmp3_mpeg2_stereo_proc.cpp`: mixed blocks' first long band has
+    its scale factor, and their intensity stereo starts after the band with
+    the last line, and covers short band 12 alone
 
 ## Pimoroni Presto ST7701 driver
 

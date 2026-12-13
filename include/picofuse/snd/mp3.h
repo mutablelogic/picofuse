@@ -134,8 +134,10 @@ void snd_mp3_deinit(snd_mp3_t *mp3);
  * reached, and takes and drops whatever's written after.
  *
  * With NULL, at the end of what there is to write: it calls back with what
- * it's holding, a frame's worth a call, and then with the end, if it hasn't
- * already. After that, what's written's a new MP3.
+ * it's holding, a frame's worth a call, including a last frame with nothing
+ * after it, and then with the end, if it hasn't already. After the call which
+ * calls back with the end, or has nothing to call back with, what's written's
+ * a new MP3.
  */
 size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n);
 

@@ -32,7 +32,9 @@
 // at its end, with the end; what's written after that is taken. An Info
 // header without its table of contents still has its LAME tag read. Without
 // an Info header, its length isn't known: written to the end, it calls back
-// with the rest, and the end; and then decodes another MP3 from its start.
+// with the rest, and the end; and then decodes another MP3 from its start,
+// as it does after flushing one whose length is known. A packet alone, with
+// nothing after it, is decoded when flushed.
 
 #define CBR_FRAMES 88200
 #define VBR_FRAMES 22050
@@ -317,6 +319,34 @@ test_main_sys(0) {
   _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &again, UINT64_MAX);
   test_assert(again.first == 0 && again.info.frames == CBR_FRAMES);
   test_assert(again.frames == CBR_FRAMES && again.checksum == whole.checksum);
+  snd_mp3_deinit(mp3);
+
+  // Written whole, packets still held, and flushed: the rest, and its end
+  // with them; then the whole MP3 again, from its start
+  mp3 = snd_mp3_init(_callback, &_into);
+  _sink_t held = {.channels = 2};
+  _into = &held;
+  for (size_t written = 0; written < _cbr_mp3_len;) {
+    written += snd_mp3_write(mp3, _cbr_mp3 + written, _cbr_mp3_len - written);
+  }
+  test_assert(held.frames < CBR_FRAMES && !held.ended);
+  _flush(mp3, &held);
+  test_assert(held.frames == CBR_FRAMES && held.checksum == whole.checksum);
+  _sink_t next = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &next, UINT64_MAX);
+  test_assert(next.first == 0 && next.frames == CBR_FRAMES &&
+              next.checksum == whole.checksum);
+  snd_mp3_deinit(mp3);
+
+  // One packet alone, with nothing after it to find it by: flushed, its
+  // frames, and its end
+  size_t one = audio + 144000u * 128u / 44100u + ((head[audio + 2] >> 1) & 1u);
+  mp3 = snd_mp3_init(_callback, &_into);
+  _sink_t alone = {.channels = 2};
+  _decode(mp3, head, one, audio, one - audio, &alone, UINT64_MAX);
+  test_assert(alone.calls == 0);
+  _flush(mp3, &alone);
+  test_assert(alone.frames == 1152 && alone.end == 1152);
   snd_mp3_deinit(mp3);
 
   // Seeking ahead, past what's been written: from the last packet noted,

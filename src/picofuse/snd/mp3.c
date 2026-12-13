@@ -62,6 +62,7 @@ struct snd_mp3_t {
   uint64_t skip; // bytes still to skip, of a tag
   bool head;     // at the MP3's start, where there might be a tag
   bool synced;   // in[0]'s a packet's start
+  bool flushing; // at the end of what's written
 
   // What it is, from its first packet
   bool known;
@@ -175,7 +176,8 @@ static void _snd_mp3_head(snd_mp3_t *mp3) {
 }
 
 // Finds a packet's start: one like the MP3's, with another like it after
-// it. False if there isn't one yet, keeping what might be
+// it, or held whole when flushing, as nothing comes after it. False if there
+// isn't one yet, keeping what might be
 static bool _snd_mp3_sync(snd_mp3_t *mp3) {
   _snd_mp3_packet_t packet, next;
   for (size_t i = 0; i + 4 <= mp3->in_len; i++) {
@@ -184,6 +186,14 @@ static bool _snd_mp3_sync(snd_mp3_t *mp3) {
       continue;
     }
     if (i + packet.length + 4 > mp3->in_len) {
+      if (mp3->flushing) {
+        if (i + packet.length > mp3->in_len) {
+          continue; // not whole, so not one
+        }
+        _snd_mp3_drop(mp3, i);
+        mp3->synced = true;
+        return true;
+      }
       _snd_mp3_drop(mp3, i); // can't tell yet
       return false;
     }
@@ -438,9 +448,12 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
     return 0;
   }
   // What's held first
+  mp3->flushing = data == NULL;
   bool called = _snd_mp3_take(mp3);
+  mp3->flushing = false;
   if (data == NULL) {
-    if (!called) {
+    // Once there's nothing more, or it's called back with its end
+    if (!called || mp3->finished) {
       _snd_mp3_finish(mp3);
       _snd_mp3_reset(mp3);
     }

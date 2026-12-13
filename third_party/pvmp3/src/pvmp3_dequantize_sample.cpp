@@ -224,6 +224,15 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
         }
 
         global_gain =  gr_info->global_gain;
+
+        /* Changed for picofuse: a mixed block's first long band has its
+         * scale factor, as the long bands after it do */
+        if (gr_info->mixed_block_flag)
+        {
+            global_gain -= (1 + gr_info->scalefac_scale) *
+                           (scalefac->l[0] + gr_info->preflag * pretab[0]) << 1;
+        }
+
         int32 two_raise_one_fourth = pow_2_1_fourth[global_gain&0x3];
         global_gain = 12 + (global_gain >> 2);
 

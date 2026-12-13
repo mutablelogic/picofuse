@@ -335,9 +335,15 @@ void pvmp3_stereo_proc(int32 xr[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                         sfb = 0;
                     }
 
-                    while (mp3_sfBandIndex[sfreq].l[sfb] < sb)
+                    /* Changed for picofuse: past the band with the last
+                     * line that isn't 0, as for long blocks; none if
+                     * they're all 0 */
+                    if (sb)
                     {
-                        sfb++;
+                        while (mp3_sfBandIndex[sfreq].l[sfb] <= sb)
+                        {
+                            sfb++;
+                        }
                     }
 
                     /* from that sfb on intensity stereo */
