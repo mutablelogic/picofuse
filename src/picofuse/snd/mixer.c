@@ -24,6 +24,10 @@
 // channel's level, its gain and pan, ramps to a change at full scale over
 // SND_MIXER_FADE_MS too.
 //
+// Started again, as each snd_voice_start() is counted, its attack starts
+// again from where its envelope is. A sample that's still sounding fades out
+// over SND_MIXER_FADE_MS first, then plays from its start; a stream plays on.
+//
 // Its frequency, gain, pan and envelope are changed through its pending
 // values, which the mixer takes at the start of each block: a sequence count,
 // odd while they're being written, makes sure it takes them whole.
@@ -58,6 +62,7 @@ typedef enum {
   _snd_envelope_decay,
   _snd_envelope_sustain,
   _snd_envelope_release,
+  _snd_envelope_restart, // a sample fading out, to start again from its start
 } _snd_envelope_stage_t;
 
 // Full scale for an envelope
@@ -88,7 +93,9 @@ struct snd_voice_t {
   _snd_envelope_steps_t envelope;
   uint32_t env; // the envelope now, 0 to _SND_ENVELOPE_FULL
   uint8_t stage;
+  uint32_t started;   // starts, as last acted on
   sys_atomic_t level; // above 0 unless the envelope's idle
+  sys_atomic_t starts; // snd_voice_start() calls, each one a start
 
   // Pending, for the mixer to take
   sys_atomic_t seq; // odd while they're being written
@@ -189,6 +196,16 @@ static uint32_t _snd_envelope_next(snd_voice_t *voice, uint32_t env,
     } else {
       env = 0;
       voice->stage = _snd_envelope_idle;
+    }
+    break;
+  case _snd_envelope_restart:
+    // Faded out, it's started again from its start, from the next frame
+    if (env > smooth) {
+      env -= smooth;
+    } else {
+      env = 0;
+      voice->stage = _snd_envelope_attack;
+      voice->position = 0;
     }
     break;
   default:
@@ -329,11 +346,22 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
     voice->current[1] = voice->target[1];
   }
 
-  // Started, or stopped, from the start of the block
+  // Started, or started again, or stopped, from the start of the block. A
+  // stream plays on from where it is, so starting it again changes nothing.
+  // A sample that's still sounding fades out first, rather than jumping to
+  // its start, which would click; a wave rises from where it is
+  uint32_t starts = sys_atomic_get(&voice->starts);
+  bool again = starts != voice->started && voice->kind != _snd_voice_stream;
   if (playing && (voice->stage == _snd_envelope_idle ||
-                  voice->stage == _snd_envelope_release)) {
-    voice->stage = _snd_envelope_attack;
-    voice->position = 0;
+                  voice->stage == _snd_envelope_release || again)) {
+    voice->started = starts;
+    if (voice->kind == _snd_voice_sample &&
+        voice->stage != _snd_envelope_idle && voice->env > 0) {
+      voice->stage = _snd_envelope_restart;
+    } else if (voice->stage != _snd_envelope_restart) {
+      voice->stage = _snd_envelope_attack;
+      voice->position = 0;
+    }
   } else if (!playing && voice->stage != _snd_envelope_idle &&
              voice->stage != _snd_envelope_release) {
     voice->stage = _snd_envelope_release;
@@ -359,8 +387,15 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
       s[0] = s[1] = _snd_wave_next(&voice->wave);
     } else if (voice->kind == _snd_voice_sample) {
       if (!_snd_voice_next_sample(voice, &s[0])) {
-        sounding = false;
-        break;
+        if (voice->stage != _snd_envelope_restart) {
+          sounding = false;
+          break;
+        }
+        // Played through while it faded out: started again now
+        voice->stage = _snd_envelope_attack;
+        voice->position = 0;
+        env = 0;
+        _snd_voice_next_sample(voice, &s[0]);
       }
       s[1] = s[0];
     } else if (!_snd_voice_next_stream(voice, &at, channels, s)) {
@@ -397,6 +432,7 @@ static bool _snd_voice_render(snd_voice_t *voice, int32_t *block, size_t frames,
   }
   // A one-shot that's played through on the block's last frame
   if (sounding && voice->kind == _snd_voice_sample && !voice->sample.loop &&
+      voice->stage != _snd_envelope_restart &&
       (voice->position >> 16) >= voice->sample.length) {
     sounding = false;
   }
@@ -699,6 +735,7 @@ static snd_voice_t *_snd_voice_init(snd_mixer_t *mixer, uint8_t kind,
     voice->target[0] = voice->target[1] = 0;
     voice->env = 0;
     voice->stage = _snd_envelope_idle;
+    voice->started = sys_atomic_get(&voice->starts);
     sys_atomic_set(&voice->level, 0);
     _snd_voice_put(voice, frequency, gain, 0.0f, &_snd_envelope_default);
     sys_atomic_set(&voice->state, _snd_voice_stopped);
@@ -786,10 +823,18 @@ void snd_voice_deinit(snd_voice_t *voice) {
 }
 
 void snd_voice_start(snd_voice_t *voice) {
-  uint32_t expected = _snd_voice_stopped;
-  if (voice != NULL) {
-    sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_playing);
+  if (voice == NULL) {
+    return;
   }
+  uint32_t state = sys_atomic_get(&voice->state);
+  if (state != _snd_voice_stopped && state != _snd_voice_playing) {
+    return;
+  }
+  // Counted before it's playing, so the mixer sees the count when it sees
+  // that: a stop and a start before its next block start it again
+  sys_atomic_inc(&voice->starts);
+  uint32_t expected = _snd_voice_stopped;
+  sys_atomic_compare_swap(&voice->state, &expected, _snd_voice_playing);
 }
 
 void snd_voice_stop(snd_voice_t *voice) {
