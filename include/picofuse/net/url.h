@@ -92,7 +92,10 @@ typedef enum {
  * and every '%' followed by two hex digits.
  * @param url Where to put the parts, which point into out. Left unchanged
  * unless it's parsed.
- * @param out Where the parts are written, each NUL-terminated.
+ * @param out Where the parts are written, each NUL-terminated. It may be str
+ * itself, parsing in place - a request's target in the buffer it was received
+ * in, say - since no part is written later in out than it's found in str. The
+ * byte after str's length may then be overwritten.
  * @param cap Capacity of out. One more than str's length always fits.
  * @return true if it's parsed, false if it isn't a URL, a part decodes to a
  * NUL, the port is more than 65535, or out is too small. On false, out may
@@ -114,6 +117,19 @@ extern bool net_url_parse(const char *str, size_t len, net_url_t *url,
  * as an authority, or as a scheme - is written with "/." or "./" before it.
  */
 extern size_t net_url_to_string(const net_url_t *url, char *buf, size_t cap);
+
+/**
+ * @brief Write a URL's host and port, as for an HTTP request's Host header.
+ * @ingroup NetworkURL
+ * @param url The URL.
+ * @param buf Destination buffer, or NULL to just get the length.
+ * @param cap Capacity of buf, including the NUL terminator, which is always
+ * written if cap is more than 0.
+ * @return The length, as net_url_to_string(): the host, escaped, or in
+ * brackets if it's an IPv6 address, then ':' and the port if it has one. 0,
+ * with nothing written, if it has no host.
+ */
+extern size_t net_url_to_host(const net_url_t *url, char *buf, size_t cap);
 
 /**
  * @brief Write the target of an HTTP request for a URL: its path and query.

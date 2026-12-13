@@ -109,6 +109,21 @@ static void _put_port(_builder_t *b, uint16_t port) {
   }
 }
 
+// The host, in brackets if it's an IPv6 address, and the port if there's one
+static void _put_host(_builder_t *b, const net_url_t *url) {
+  if (strchr(url->host, ':') != NULL) {
+    _put(b, '[');
+    _puts(b, url->host);
+    _put(b, ']');
+  } else {
+    _put_escaped(b, url->host, strlen(url->host), net_url_part_host);
+  }
+  if (url->port != 0) {
+    _put(b, ':');
+    _put_port(b, url->port);
+  }
+}
+
 static size_t _end(_builder_t *b) {
   if (b->buf != NULL && b->cap > 0) {
     b->buf[b->len < b->cap ? b->len : b->cap - 1] = '\0';
@@ -179,9 +194,32 @@ static const char *_find(const char *p, const char *end, const char *any) {
   return p;
 }
 
+// Where a part is in the string: absent when p is NULL
+typedef struct {
+  const char *p;
+  size_t n;
+} _slice_t;
+
+static _slice_t _slice(const char *from, const char *to) {
+  _slice_t s = {from, (size_t)(to - from)};
+  return s;
+}
+
+// Write a part, if it's there
+static bool _write_part(_writer_t *w, _slice_t s, net_url_part_t part, bool raw,
+                        const char **field) {
+  if (s.p == NULL) {
+    return true;
+  }
+  return (*field = _write(w, s.p, s.n, part, raw)) != NULL;
+}
+
 static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
   const char *p = str, *end = str + len;
-  net_url_t u = {0};
+  _slice_t scheme = {0}, user = {0}, password = {0}, host = {0}, path = {0},
+           query = {0}, fragment = {0};
+  bool host_raw = false;
+  uint32_t port = 0;
 
   // Every character is printable, and every escape is whole
   for (size_t i = 0; i < len; i++) {
@@ -194,6 +232,8 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
     }
   }
 
+  // Find every part before writing any, since out may be str
+
   // Scheme
   if (p < end && _is_alpha(*p)) {
     const char *s = p + 1;
@@ -202,14 +242,7 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
       s++;
     }
     if (s < end && *s == ':') {
-      char *scheme = _write(w, p, (size_t)(s - p), net_url_part_path, true);
-      if (scheme == NULL) {
-        return false;
-      }
-      for (char *c = scheme; *c != '\0'; c++) {
-        *c = _lower(*c);
-      }
-      u.scheme = scheme;
+      scheme = _slice(p, s);
       p = s + 1;
     }
   }
@@ -228,14 +261,9 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
     }
     if (at != NULL) {
       const char *colon = _find(p, at, ":");
-      if ((u.user = _write(w, p, (size_t)(colon - p), net_url_part_userinfo,
-                           false)) == NULL) {
-        return false;
-      }
-      if (colon < at &&
-          (u.password = _write(w, colon + 1, (size_t)(at - colon - 1),
-                               net_url_part_userinfo, false)) == NULL) {
-        return false;
+      user = _slice(p, colon);
+      if (colon < at) {
+        password = _slice(colon + 1, at);
       }
       p = at + 1;
     }
@@ -252,62 +280,72 @@ static bool _parse(const char *str, size_t len, net_url_t *url, _writer_t *w) {
           return false;
         }
       }
-      if ((u.host = _write(w, p + 1, (size_t)(close - p - 1), net_url_part_host,
-                           true)) == NULL) {
-        return false;
-      }
+      host = _slice(p + 1, close);
+      host_raw = true;
       q = close + 1;
       if (q < auth_end && *q != ':') {
         return false;
       }
     } else {
       q = _find(p, auth_end, ":");
-      if (_find(p, q, "[]") != q ||
-          (u.host = _write(w, p, (size_t)(q - p), net_url_part_host, false)) ==
-              NULL) {
+      if (_find(p, q, "[]") != q) {
         return false;
       }
+      host = _slice(p, q);
     }
 
     // Port, which may be empty
     if (q < auth_end) {
-      uint32_t port = 0;
       for (const char *s = q + 1; s < auth_end; s++) {
         if (!_is_digit(*s) || (port = port * 10 + (uint32_t)(*s - '0')) > 65535) {
           return false;
         }
       }
-      u.port = (uint16_t)port;
     }
     p = auth_end;
   }
 
-  // Path
+  // Path, absent when empty
   const char *path_end = _find(p, end, "?#");
-  if (path_end > p &&
-      (u.path = _write(w, p, (size_t)(path_end - p), net_url_part_path, false)) ==
-          NULL) {
-    return false;
+  if (path_end > p) {
+    path = _slice(p, path_end);
   }
   p = path_end;
 
   // Query, as written
   if (p < end && *p == '?') {
     const char *query_end = _find(p + 1, end, "#");
-    if ((u.query = _write(w, p + 1, (size_t)(query_end - p - 1), net_url_part_query,
-                          true)) == NULL) {
-      return false;
-    }
+    query = _slice(p + 1, query_end);
     p = query_end;
   }
 
   // Fragment
-  if (p < end &&
-      (u.fragment = _write(w, p + 1, (size_t)(end - p - 1), net_url_part_fragment,
-                           false)) == NULL) {
-    return false;
+  if (p < end) {
+    fragment = _slice(p + 1, end);
   }
 
+  // Write them in the order they were found. Each is written no later in out
+  // than it's found in str, so writing into str never overtakes what's still
+  // to be read: every part but the path has a delimiter which isn't written,
+  // and the path's NUL takes the place of the "//" before a host
+  net_url_t u = {0};
+  u.port = (uint16_t)port;
+  if (!_write_part(w, scheme, net_url_part_path, true, &u.scheme)) {
+    return false;
+  }
+  if (u.scheme != NULL) {
+    for (char *c = (char *)u.scheme; *c != '\0'; c++) {
+      *c = _lower(*c);
+    }
+  }
+  if (!_write_part(w, user, net_url_part_userinfo, false, &u.user) ||
+      !_write_part(w, password, net_url_part_userinfo, false, &u.password) ||
+      !_write_part(w, host, net_url_part_host, host_raw, &u.host) ||
+      !_write_part(w, path, net_url_part_path, false, &u.path) ||
+      !_write_part(w, query, net_url_part_query, true, &u.query) ||
+      !_write_part(w, fragment, net_url_part_fragment, false, &u.fragment)) {
+    return false;
+  }
   *url = u;
   return true;
 }
@@ -390,17 +428,7 @@ size_t net_url_to_string(const net_url_t *url, char *buf, size_t cap) {
       }
       _put(&b, '@');
     }
-    if (strchr(url->host, ':') != NULL) {
-      _put(&b, '[');
-      _puts(&b, url->host);
-      _put(&b, ']');
-    } else {
-      _put_escaped(&b, url->host, strlen(url->host), net_url_part_host);
-    }
-    if (url->port != 0) {
-      _put(&b, ':');
-      _put_port(&b, url->port);
-    }
+    _put_host(&b, url);
     if (path[0] != '\0' && path[0] != '/') {
       _put(&b, '/');
     }
@@ -422,6 +450,14 @@ size_t net_url_to_string(const net_url_t *url, char *buf, size_t cap) {
   if (url->fragment != NULL) {
     _put(&b, '#');
     _put_escaped(&b, url->fragment, strlen(url->fragment), net_url_part_fragment);
+  }
+  return _end(&b);
+}
+
+size_t net_url_to_host(const net_url_t *url, char *buf, size_t cap) {
+  _builder_t b = {buf, cap, 0};
+  if (url != NULL && url->host != NULL) {
+    _put_host(&b, url);
   }
   return _end(&b);
 }

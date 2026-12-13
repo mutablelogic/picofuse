@@ -105,6 +105,24 @@ test_main_sys(0) {
   test_assert(net_url_parse("p", 0, &url, tight, 2));
   test_assert(!net_url_parse("p", 0, &url, tight, 1));
 
+  // In place, with only the byte after it to spare, and from a request line
+  char line[] = "HTTP://u%41:p@[::1]:8080/a%20b/c?x=%41#f%20g";
+  test_assert(net_url_parse(line, 0, &url, line, sizeof(line)));
+  test_assert(_equal(url.scheme, "http") && _equal(url.user, "uA"));
+  test_assert(_equal(url.password, "p") && _equal(url.host, "::1"));
+  test_assert(url.port == 8080 && _equal(url.path, "/a b/c"));
+  test_assert(_equal(url.query, "x=%41") && _equal(url.fragment, "f g"));
+  net_url_to_string(&url, buf, sizeof(buf));
+  test_assert_strequal(buf, "http://uA:p@[::1]:8080/a%20b/c?x=%41#f%20g");
+  char request[] = "GET /a%2Fb/../c?k=v HTTP/1.1\r\n";
+  char *target = request + 4;
+  size_t target_len = strlen("/a%2Fb/../c?k=v");
+  test_assert(net_url_parse(target, target_len, &url, target,
+                            sizeof(request) - 4));
+  test_assert(_equal(url.path, "/a/b/../c") && _equal(url.query, "k=v"));
+  test_assert(url.scheme == NULL && url.host == NULL);
+  test_assert(strcmp(target + target_len + 1, "HTTP/1.1\r\n") == 0);
+
   // Building one, and the request
   net_url_t built = {.scheme = "http", .host = "example.com",
                      .path = "dir/a b?#%", .query = "k=v", .fragment = "x"};
@@ -113,6 +131,8 @@ test_main_sys(0) {
   test_assert_strequal(buf, "http://example.com/dir/a%20b%3F%23%25?k=v#x");
   net_url_to_request(&built, buf, sizeof(buf));
   test_assert_strequal(buf, "/dir/a%20b%3F%23%25?k=v");
+  test_assert(net_url_to_host(&built, buf, sizeof(buf)) == strlen("example.com"));
+  test_assert_strequal(buf, "example.com");
   built.path = NULL;
   built.query = NULL;
   test_assert(net_url_to_request(&built, buf, sizeof(buf)) == 1);
@@ -121,6 +141,11 @@ test_main_sys(0) {
   built.port = 80;
   net_url_to_string(&built, buf, sizeof(buf));
   test_assert_strequal(buf, "http://[fe80::1]:80#x");
+  net_url_to_host(&built, buf, sizeof(buf));
+  test_assert_strequal(buf, "[fe80::1]:80");
+  net_url_t no_host = {.path = "/"};
+  test_assert(net_url_to_host(&no_host, buf, sizeof(buf)) == 0);
+  test_assert_strequal(buf, "");
 
   // Truncation, as sys_sprintf()
   char tiny[5];
