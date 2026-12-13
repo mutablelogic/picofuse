@@ -292,7 +292,8 @@ static bool _start_line(net_http_header_t *h, char *line, size_t n, bool request
       return false;
     }
   }
-  h->status = (uint16_t)((status[0] - '0') * 100 + (status[1] - '0') * 10 + (status[2] - '0'));
+  h->status = (uint16_t)((status[0] - '0') * 100 + (status[1] - '0') * 10 +
+                         (status[2] - '0'));
   if (h->status < 100) {
     return false;
   }
@@ -503,7 +504,8 @@ int net_http_response_write(sys_iostream_t *s, net_http_response_t *resp) {
       (resp->version != 0 && resp->version != 10 && resp->version != 11)) {
     return -1;
   }
-  char status[5] = {(char)('0' + resp->status / 100), (char)('0' + resp->status / 10 % 10),
+  char status[5] = {(char)('0' + resp->status / 100),
+                    (char)('0' + resp->status / 10 % 10),
                     (char)('0' + resp->status % 10), ' ', '\0'};
   _emit_t e = {.s = s, .done = resp->headers->written};
   _emit_version(&e, resp->version);

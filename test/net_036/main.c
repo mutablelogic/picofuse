@@ -195,9 +195,13 @@ test_main_sys(0) {
 
   // Malformed, or too big
   const char *bad[] = {
-      "GET / HTTP/2.0\r\n\r\n",       "GET /a b HTTP/1.1\r\n\r\n",  "GET  / HTTP/1.1\r\n\r\n",
-      "G@T / HTTP/1.1\r\n\r\n",       "GET / HTTP/1.1\r\nNoColon\r\n\r\n",
-      "GET / HTTP/1.1\r\nKey : v\r\n\r\n", "GET / HTTP/1.1\r\nK: v\r\n folded\r\n\r\n",
+      "GET / HTTP/2.0\r\n\r\n",
+      "GET /a b HTTP/1.1\r\n\r\n",
+      "GET  / HTTP/1.1\r\n\r\n",
+      "G@T / HTTP/1.1\r\n\r\n",
+      "GET / HTTP/1.1\r\nNoColon\r\n\r\n",
+      "GET / HTTP/1.1\r\nKey : v\r\n\r\n",
+      "GET / HTTP/1.1\r\nK: v\r\n folded\r\n\r\n",
       "GET / HTTP/1.1\r\nK: a\rb\r\n\r\n",
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
