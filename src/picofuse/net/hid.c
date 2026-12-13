@@ -3,26 +3,9 @@
 #include <string.h>
 
 ///////////////////////////////////////////////////////////////////////////////
-// TYPES
-
-// A watched stream. Its pending flag's set by the stream's readiness callback,
-// which may be on another thread, or in lwIP's interrupt context on a Pico,
-// so it's only ever an atomic: a poll clears it, and queues an event.
-typedef struct {
-  sys_iostream_t *stream; // NULL if it's free, under the watch lock
-  sys_atomic_t pending;
-} _net_watch_t;
-
-// What a net_event_readable event carries
-typedef struct {
-  sys_iostream_t *stream;
-} _net_readable_t;
-
-///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
 static hid_device_t *_net_device = NULL;
-static _net_watch_t _net_watches[NET_WATCH_CAPACITY];
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE
@@ -54,25 +37,6 @@ bool _net_hid_queue_accept(hid_device_t *device, net_listener_t *listener,
                                 sizeof(accept), stream, _net_stream_free);
 }
 
-// Something arrived, or it ended: only the flag, as this can be in interrupt
-// context
-static void _net_watch_callback(sys_iostream_t *stream, sys_iostream_mode_t events,
-                                void *userdata) {
-  (void)stream;
-  (void)events;
-  sys_atomic_set(&((_net_watch_t *)userdata)->pending, 1);
-}
-
-void _net_watch_closed(sys_iostream_t *stream) {
-  _net_watch_lock();
-  for (size_t i = 0; i < NET_WATCH_CAPACITY; i++) {
-    if (_net_watches[i].stream == stream) {
-      _net_watches[i].stream = NULL;
-    }
-  }
-  _net_watch_unlock();
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
@@ -84,23 +48,6 @@ static bool _net_hid_read(hid_device_t *device, void *userdata) {
   if (device == _net_device) {
     queued |= _net_connect_poll(device);
     queued |= _net_listener_poll(device);
-    _net_watch_lock();
-    for (size_t i = 0; i < NET_WATCH_CAPACITY; i++) {
-      _net_watch_t *watch = &_net_watches[i];
-      if (watch->stream == NULL || sys_atomic_get(&watch->pending) == 0) {
-        continue;
-      }
-      // Cleared first, so what arrives while it's queued is another event
-      sys_atomic_set(&watch->pending, 0);
-      _net_readable_t readable = {.stream = watch->stream};
-      if (!hid_event_queue_custom(device, net_event_readable, &readable,
-                                  sizeof(readable), NULL, NULL)) {
-        sys_atomic_set(&watch->pending, 1);
-        break; // the next poll, when there's room
-      }
-      queued = true;
-    }
-    _net_watch_unlock();
   }
   _net_sync_shared_unlock();
   return queued;
@@ -150,53 +97,6 @@ hid_device_t *net_register_hid(hid_t *instance, void *userdata) {
   return device;
 }
 
-bool net_watch(sys_iostream_t *stream) {
-  if (stream == NULL) {
-    return false;
-  }
-  _net_watch_t *watch = NULL;
-  _net_watch_lock();
-  for (size_t i = 0; i < NET_WATCH_CAPACITY && watch == NULL; i++) {
-    if (_net_watches[i].stream == stream) {
-      _net_watch_unlock();
-      return true; // already
-    }
-  }
-  for (size_t i = 0; i < NET_WATCH_CAPACITY && watch == NULL; i++) {
-    if (_net_watches[i].stream == NULL) {
-      watch = &_net_watches[i];
-      watch->stream = stream;
-      // What arrived before it was watched
-      sys_atomic_set(&watch->pending, 1);
-    }
-  }
-  _net_watch_unlock();
-  if (watch == NULL) {
-    return false;
-  }
-  if (!sys_iostream_set_callback(stream, _net_watch_callback, watch)) {
-    _net_watch_closed(stream);
-    return false;
-  }
-  return true;
-}
-
-void net_unwatch(sys_iostream_t *stream) {
-  if (stream == NULL) {
-    return;
-  }
-  bool watched = false;
-  _net_watch_lock();
-  for (size_t i = 0; i < NET_WATCH_CAPACITY; i++) {
-    watched |= _net_watches[i].stream == stream;
-  }
-  _net_watch_unlock();
-  if (watched) {
-    sys_iostream_set_callback(stream, NULL, NULL);
-    _net_watch_closed(stream);
-  }
-}
-
 bool net_event_connection(const hid_event_t *event,
                           net_connection_t *connection) {
   const hid_custom_t *custom = _net_hid_event(event, net_event_connected);
@@ -218,16 +118,6 @@ bool net_event_accept(const hid_event_t *event, net_accept_t *accept) {
     memcpy(accept, custom->value, sizeof(*accept));
   }
   return true;
-}
-
-sys_iostream_t *net_event_ready(const hid_event_t *event) {
-  const hid_custom_t *custom = _net_hid_event(event, net_event_readable);
-  if (custom == NULL) {
-    return NULL;
-  }
-  _net_readable_t readable;
-  memcpy(&readable, custom->value, sizeof(readable));
-  return readable.stream;
 }
 
 sys_iostream_t *net_event_take_stream(hid_event_t *event) {

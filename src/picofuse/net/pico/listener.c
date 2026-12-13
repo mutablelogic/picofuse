@@ -56,7 +56,8 @@ static net_listener_t _net_listener_pool[NET_LISTENER_CAPACITY];
 // (unlike _net_conn_ctx_t) it needs no "gone" bookkeeping.
 typedef struct {
   sys_atomic_t claimed;
-  struct udp_pcb *pcb; // borrowed from the listener - never removed here
+  struct udp_pcb *pcb; // borrowed from the listener - never removed here -
+                       // or NULL once it's deinitialized, under lwIP's lock
   ip_addr_t remote_ip;
   u16_t remote_port;
   int last_byte; // see socket.c's _net_conn_ctx_t on why
@@ -135,7 +136,8 @@ static size_t _net_dgram_ops_write(sys_iostream_t *s, const char *buf,
   size_t want = (n > 0xFFFFu) ? 0xFFFFu : n;
   size_t written = 0;
   cyw43_arch_lwip_begin();
-  struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)want, PBUF_RAM);
+  struct pbuf *p =
+      ctx->pcb != NULL ? pbuf_alloc(PBUF_TRANSPORT, (u16_t)want, PBUF_RAM) : NULL;
   if (p != NULL) {
     pbuf_take(p, buf, (u16_t)want);
     if (udp_sendto(ctx->pcb, p, &ctx->remote_ip, ctx->remote_port) == ERR_OK) {
@@ -354,12 +356,23 @@ void net_listener_deinit(net_listener_t *listener) {
   if (listener == NULL) {
     return;
   }
-  _net_sync_shared_lock();
-  listener->queues = false; // a poll no longer reads it
-  _net_sync_shared_unlock();
+  // Only one without a callback is a poll's: one with a callback may be
+  // deinitialized from it, in lwIP's context, where the lock can't be taken
+  if (listener->callback == NULL) {
+    _net_sync_shared_lock();
+    listener->queues = false; // a poll no longer reads it
+    _net_sync_shared_unlock();
+  }
   cyw43_arch_lwip_begin();
   if (listener->proto == net_proto_udp) {
     udp_recv(listener->pcb.udp, NULL, NULL);
+    // Its datagrams' streams, which may outlive it, can't reply through it
+    for (size_t i = 0; i < NET_DGRAM_CAPACITY; i++) {
+      if (sys_atomic_get(&_net_dgram_pool[i].claimed) != 0 &&
+          _net_dgram_pool[i].pcb == listener->pcb.udp) {
+        _net_dgram_pool[i].pcb = NULL;
+      }
+    }
     udp_remove(listener->pcb.udp);
   } else {
     tcp_arg(listener->pcb.tcp, NULL);

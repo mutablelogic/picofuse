@@ -444,7 +444,6 @@ static void _net_conn_ctx_free(_net_conn_ctx_t *ctx) {
 // closed, and the thread frees the rest once that returns.
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
-  _net_watch_closed(s);
   sys_atomic_set(&ctx->running, 0);
   if (_net_conn_calling == ctx) {
     shutdown(ctx->fd, SHUT_RDWR); // the descriptor's the thread's until then

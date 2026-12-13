@@ -6,7 +6,7 @@
 
 // Sockets without waiting, as events of net_register_hid()'s device, over the
 // loopback: a connection made and one accepted, whose streams are taken and
-// watched, a ping and its pong, the peer's end, a port nothing listens on, a
+// watched with hid_register_iostream(), a ping and its pong, the peer's end, a port nothing listens on, a
 // connection cancelled, an accepted one whose event's freed with its stream,
 // UDP, and the device only once. No hid_poll() waits. Skips where there's no
 // real net backend.
@@ -55,7 +55,7 @@ static sys_iostream_t *_connected(uint32_t id) {
 // stream's readable events may come first, as one's queued once it's watched.
 static sys_iostream_t *_accepted(net_listener_t *listener, bool take) {
   hid_event_t *event = _next();
-  while (event != NULL && net_event_ready(event) != NULL) {
+  while (event != NULL && event->type == hid_event_type_iostream) {
     hid_event_free(event);
     event = _next();
   }
@@ -70,13 +70,34 @@ static sys_iostream_t *_accepted(net_listener_t *listener, bool take) {
   return stream;
 }
 
+// A stream watched with hid_register_iostream()
+static hid_device_t *_watch(sys_iostream_t *stream) {
+  hid_device_t *device = hid_register_iostream(g_hid, stream, NULL);
+  test_assert(device != NULL);
+  return device;
+}
+
+// Its device's deregistered before it's closed, as that detaches its callback
+static void _close(sys_iostream_t *stream, hid_device_t *device) {
+  test_assert(hid_deregister(g_hid, device));
+  sys_iostream_close(stream);
+}
+
+// Which watched stream an event says can be read, or NULL
+static sys_iostream_t *_ready(const hid_event_t *event) {
+  if (event->type != hid_event_type_iostream || !hid_event_current(event)) {
+    return NULL;
+  }
+  return (sys_iostream_t *)hid_device_handle(event->device);
+}
+
 // Reads n bytes from a watched stream, an event at a time
 static void _read(sys_iostream_t *stream, char *buf, size_t n) {
   size_t got = 0;
   while (got < n) {
     hid_event_t *event = _next();
     test_assert(event != NULL);
-    sys_iostream_t *ready = net_event_ready(event);
+    sys_iostream_t *ready = _ready(event);
     hid_event_free(event);
     if (ready == stream) {
       got += sys_iostream_read(stream, buf + got, n - got);
@@ -137,8 +158,8 @@ test_main_sys(0) {
   sys_iostream_t *client = _connected(id);
   test_assert(client != NULL);
   sys_iostream_t *server = _accepted(listener, true);
-  test_assert(net_watch(client) && net_watch(server));
-  test_assert(net_watch(client)); // already
+  hid_device_t *client_device = _watch(client);
+  hid_device_t *server_device = _watch(server);
 
   // A ping and its pong
   char buf[4];
@@ -150,18 +171,19 @@ test_main_sys(0) {
   test_assert(memcmp(buf, "pong", 4) == 0);
 
   // The client's end, which the server's told of
-  sys_iostream_close(client);
+  _close(client, client_device);
   _ended(server);
-  sys_iostream_close(server);
+  _close(server, server_device);
   sys_printf("[net_033] connected, accepted, ping and pong, ended\n");
 
   // An accepted connection whose event's freed is closed, as its peer sees
   id = net_connect(net_proto_tcp, &loopback, NET_033_PORT, 0);
   client = _connected(id);
-  test_assert(client != NULL && net_watch(client));
+  test_assert(client != NULL);
+  client_device = _watch(client);
   test_assert(_accepted(listener, false) == NULL);
   _ended(client);
-  sys_iostream_close(client);
+  _close(client, client_device);
   net_listener_deinit(listener);
 
   // A port nothing listens on, which fails

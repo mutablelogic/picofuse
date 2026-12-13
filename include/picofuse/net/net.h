@@ -187,8 +187,9 @@ void net_listener_deinit(net_listener_t *listener);
 // HID INTEGRATION
 
 /** @name Events
- * Connecting, accepting and reading without waiting: each is an event of
- * one HID device, which net_register_hid() registers.
+ * Connecting and accepting without waiting: each is an event of one HID
+ * device, which net_register_hid() registers. hid_register_iostream() tells
+ * when a stream can be read.
  * @{ */
 
 /**
@@ -211,22 +212,12 @@ void net_listener_deinit(net_listener_t *listener);
 #endif
 
 /**
- * @def NET_WATCH_CAPACITY
- * @ingroup Network
- * @brief Streams net_watch() can watch at once.
- */
-#ifndef NET_WATCH_CAPACITY
-#define NET_WATCH_CAPACITY 8
-#endif
-
-/**
  * @brief The kind of a custom HID event from net_register_hid()'s device.
  * @ingroup Network
  */
 typedef enum {
   net_event_connected = 1, ///< net_connect() ended: net_event_connection()
   net_event_accepted,      ///< A listener accepted one: net_event_accept()
-  net_event_readable,      ///< A watched stream can be read: net_event_ready()
 } net_event_t;
 
 /**
@@ -258,9 +249,10 @@ typedef struct {
  * @return The device, or NULL if it's registered already.
  *
  * Each poll queues a hid_event_type_custom event, of a kind in
- * @ref net_event_t, for each net_connect() which has ended, each
- * connection or datagram a listener without a callback has accepted, and
- * each watched stream with something to read; none waits. A connected or
+ * @ref net_event_t, for each net_connect() which has ended, and each
+ * connection or datagram a listener without a callback has accepted; none
+ * waits. To know when a stream can be read, register it with
+ * hid_register_iostream(). A connected or
  * accepted stream is its event's: net_event_take_stream() takes it, or it's
  * closed as the event's freed. When the HID queue is full, a connection is
  * closed: a net_connect() then reports it failed, and an accepted one's
@@ -293,29 +285,6 @@ uint32_t net_connect(net_proto_t proto, const net_addr_t *addr, uint16_t port,
 void net_connect_cancel(uint32_t id);
 
 /**
- * @brief Watch a stream from net_connect(), net_open() or a TCP listener:
- * a net_event_readable event is queued once there's something to read, or
- * it's ended, and again each time more arrives after a poll.
- * @ingroup Network
- * @param stream The stream, which takes over its readiness callback.
- * @retval true It's watched: an event's queued straight away, for whatever
- * arrived before.
- * @retval false It's NULL, can't be watched, as a datagram from a UDP
- * listener can't, or @ref NET_WATCH_CAPACITY are watched already.
- *
- * Closing it stops watching it. An event can come for a stream closed
- * since, so a consumer checks it's one of its own.
- */
-bool net_watch(sys_iostream_t *stream);
-
-/**
- * @brief Stop watching a stream, which keeps no readiness callback.
- * @ingroup Network
- * @param stream From net_watch(), or one not watched (a no-op).
- */
-void net_unwatch(sys_iostream_t *stream);
-
-/**
  * @brief Read how a net_connect() ended, from an event of
  * net_register_hid()'s device.
  * @ingroup Network
@@ -337,16 +306,6 @@ bool net_event_connection(const hid_event_t *event,
  * @retval false It's any other event, or NULL.
  */
 bool net_event_accept(const hid_event_t *event, net_accept_t *accept);
-
-/**
- * @brief Read which watched stream can be read, from an event of
- * net_register_hid()'s device.
- * @ingroup Network
- * @param event Any HID event.
- * @return The stream, which may have been closed since; or NULL if it's
- * any other event.
- */
-sys_iostream_t *net_event_ready(const hid_event_t *event);
 
 /**
  * @brief Take the stream from a net_event_connected or net_event_accepted

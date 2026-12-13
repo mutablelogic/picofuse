@@ -7,7 +7,8 @@
 
 // A real connection without waiting, as net_register_hid()'s events: to
 // 1.1.1.1's web server, which is asked for its headers, read as the stream's
-// watched, until it closes; and one to an address which doesn't answer, which
+// watched with hid_register_iostream(), until it closes; and one to an
+// address which doesn't answer, which
 // runs out of time. No hid_poll() waits. On a Pico it joins Wi-Fi first; it
 // skips where there's no Wi-Fi to join, or elsewhere, no route to the server.
 #define NET_034_WIFI_TIMEOUT_MS (30 * 1000)
@@ -15,6 +16,7 @@
 #define NET_034_POLL_MS 5
 #define NET_034_SLOW_MS 50
 #define NET_034_TIMEOUT_MS 1000
+#define NET_034_CONNECT_MS 5000 // less than an event's waited for
 
 static sys_event_queue_t *g_queue;
 static hid_t *g_hid;
@@ -111,33 +113,28 @@ test_main_hw(0) {
   hid_device_t *device = net_register_hid(g_hid, NULL);
   test_assert(device != NULL);
 
-  // The web server's headers, read as they arrive, until it closes
+  // The web server's headers, read as they arrive, until it closes. Within
+  // the time an event's waited for; an address which can't be reached fails at
+  // once.
   net_addr_t server = net_addr_v4(1, 1, 1, 1);
-  uint32_t id = net_connect(net_proto_tcp, &server, 80, 0);
-  test_assert(id != 0);
-  sys_iostream_t *stream = _connected(id);
+  uint32_t id = net_connect(net_proto_tcp, &server, 80, NET_034_CONNECT_MS);
+  sys_iostream_t *stream = id != 0 ? _connected(id) : NULL;
   if (stream == NULL) {
 #if defined(SYSTEM_NAME_PICO)
     test_assert(stream != NULL); // joined, so there's a route
 #endif
     sys_printf("[net_034] no route to 1.1.1.1, skipping\n");
   } else {
-    test_assert(net_watch(stream));
+    hid_device_t *watched = hid_register_iostream(g_hid, stream, NULL);
+    test_assert(watched != NULL);
     const char *request = "HEAD / HTTP/1.0\r\nHost: one.one.one.one\r\n\r\n";
     test_assert(sys_iostream_write(stream, request, strlen(request)) == strlen(request));
     char head[8];
     size_t got = 0, total = 0;
     unsigned events = 0;
-    char c;
-    while (!sys_iostream_eof(stream) || sys_iostream_read(stream, &c, 1) > 0) {
-      hid_event_t *event = _next();
-      test_assert(event != NULL);
-      sys_iostream_t *ready = net_event_ready(event);
-      hid_event_free(event);
-      if (ready != stream) {
-        continue;
-      }
-      events++;
+    for (;;) {
+      // Whether it's ended is read first: once it has, all it sent is there
+      bool ended = sys_iostream_eof(stream);
       char buf[64];
       size_t n;
       while ((n = sys_iostream_read(stream, buf, sizeof(buf))) > 0) {
@@ -146,9 +143,19 @@ test_main_hw(0) {
         }
         total += n;
       }
+      if (ended) {
+        break;
+      }
+      hid_event_t *event = _next();
+      test_assert(event != NULL);
+      if (event->type == hid_event_type_iostream && event->device == watched) {
+        events++;
+      }
+      hid_event_free(event);
     }
     sys_printf("[net_034] %u bytes of headers, in %u events\n", (unsigned)total, events);
     test_assert(got == sizeof(head) && memcmp(head, "HTTP/1.", 7) == 0);
+    test_assert(hid_deregister(g_hid, watched));
     sys_iostream_close(stream);
 
     // An address which doesn't answer, so it runs out of time, though nothing

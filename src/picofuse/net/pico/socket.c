@@ -152,6 +152,21 @@ static _net_conn_ctx_t *_net_conn_alloc(void) {
 ///////////////////////////////////////////////////////////////////////////////
 // CONNECTED STREAM CALLBACKS
 
+/** Tells the stream's readiness callback it can be read, or has ended: in
+ * lwIP's context. A connection which isn't a stream yet, as net_connect()'s
+ * isn't until a poll, keeps what arrives for when it is. */
+static void _net_conn_notify(_net_conn_ctx_t *ctx) {
+  sys_iostream_t *stream = ctx->stream;
+  if (stream == NULL) {
+    return;
+  }
+  sys_iostream_callback_t callback = stream->backend.net.callback;
+  void *userdata = stream->backend.net.userdata;
+  if (callback != NULL) {
+    callback(stream, sys_iostream_event_read, userdata);
+  }
+}
+
 /** TCP receive callback for a _net_conn_ctx_t. */
 static err_t _net_conn_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb,
                                    struct pbuf *p, err_t err) {
@@ -179,11 +194,7 @@ static err_t _net_conn_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb,
     // canonical raw-API pattern (see e.g. lwip/contrib/apps/tcpecho_raw/
     // tcpecho_raw.c's own tcpecho_raw_recv()).
     ctx->fin_received = true;
-    sys_iostream_callback_t callback = ctx->stream->backend.net.callback;
-    void *userdata = ctx->stream->backend.net.userdata;
-    if (callback != NULL) {
-      callback(ctx->stream, sys_iostream_event_read, userdata);
-    }
+    _net_conn_notify(ctx);
     return ERR_OK;
   }
   if (ctx->rx.tcp_rx == NULL) {
@@ -191,17 +202,16 @@ static err_t _net_conn_tcp_recv_cb(void *arg, struct tcp_pcb *tpcb,
   } else {
     pbuf_cat(ctx->rx.tcp_rx, p);
   }
-  sys_iostream_callback_t callback = ctx->stream->backend.net.callback;
-  void *userdata = ctx->stream->backend.net.userdata;
-  if (callback != NULL) {
-    callback(ctx->stream, sys_iostream_event_read, userdata);
-  }
+  _net_conn_notify(ctx);
   return ERR_OK;
 }
 
 /** TCP error callback for a _net_conn_ctx_t. */
 static void _net_conn_tcp_err_cb(void *arg, err_t err) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)arg;
+  if (ctx == NULL) {
+    return;
+  }
   // lwIP has already freed tpcb by the time this fires - never touch it
   // again (see tcp_err()'s own doc).
   ctx->gone = true;
@@ -209,6 +219,7 @@ static void _net_conn_tcp_err_cb(void *arg, err_t err) {
     ctx->connect_err = (err != ERR_OK) ? err : ERR_ABRT;
     ctx->connect_done = true;
   }
+  _net_conn_notify(ctx); // reset, so it's ended
 }
 
 /** TCP connected callback for a _net_conn_ctx_t. */
@@ -414,7 +425,6 @@ static bool _net_conn_ops_set_callback(sys_iostream_t *s,
 /** Closes a _net_conn_ctx_t, releasing any associated resources. */
 static void _net_conn_ops_close(sys_iostream_t *s) {
   _net_conn_ctx_t *ctx = (_net_conn_ctx_t *)s->backend.net.instance;
-  _net_watch_closed(s);
   cyw43_arch_lwip_begin();
   if (!ctx->gone) {
     if (ctx->kind == _net_conn_tcp) {
@@ -460,6 +470,10 @@ static sys_iostream_t *_net_conn_finish(_net_conn_ctx_t *ctx) {
     cyw43_arch_lwip_begin();
     if (ctx->kind == _net_conn_tcp) {
       tcp_abort(ctx->pcb.tcp);
+      if (ctx->rx.tcp_rx != NULL) {
+        pbuf_free(ctx->rx.tcp_rx);
+        ctx->rx.tcp_rx = NULL;
+      }
     } else {
       udp_remove(ctx->pcb.udp);
     }
@@ -467,10 +481,13 @@ static sys_iostream_t *_net_conn_finish(_net_conn_ctx_t *ctx) {
     sys_atomic_dec(&ctx->claimed);
     return NULL;
   }
-  ctx->stream = stream;
   stream->backend.net.instance = ctx;
   stream->backend.net.callback = NULL;
   stream->backend.net.userdata = NULL;
+  // Published under lwIP's lock, as its callbacks read it
+  cyw43_arch_lwip_begin();
+  ctx->stream = stream;
+  cyw43_arch_lwip_end();
   return stream;
 }
 
@@ -541,6 +558,9 @@ static bool _net_conn_start_tcp(_net_conn_ctx_t *ctx, const ip_addr_t *ip,
   if (pcb != NULL) {
     tcp_arg(pcb, ctx);
     tcp_err(pcb, _net_conn_tcp_err_cb);
+    // From the start, so what arrives before it's a stream is kept, rather
+    // than taken and freed by lwIP's own handler
+    tcp_recv(pcb, _net_conn_tcp_recv_cb);
     if (tcp_connect(pcb, ip, port, _net_conn_tcp_connected_cb) != ERR_OK) {
       tcp_abort(pcb);
       pcb = NULL;
@@ -571,20 +591,17 @@ static void _net_conn_abort_tcp(_net_conn_ctx_t *ctx) {
   if (!ctx->gone) {
     tcp_abort(ctx->pcb.tcp);
   }
+  if (ctx->rx.tcp_rx != NULL) {
+    pbuf_free(ctx->rx.tcp_rx);
+    ctx->rx.tcp_rx = NULL;
+  }
   cyw43_arch_lwip_end();
   sys_atomic_dec(&ctx->claimed);
 }
 
 // A TCP handshake which succeeded: its stream, or NULL, with it aborted
 static sys_iostream_t *_net_conn_connected_tcp(_net_conn_ctx_t *ctx) {
-  sys_iostream_t *stream = _net_conn_finish(ctx);
-  if (stream == NULL) {
-    return NULL; // _net_conn_finish() already aborted pcb on failure
-  }
-  cyw43_arch_lwip_begin();
-  tcp_recv(ctx->pcb.tcp, _net_conn_tcp_recv_cb);
-  cyw43_arch_lwip_end();
-  return stream;
+  return _net_conn_finish(ctx); // which aborts pcb on failure
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -721,10 +738,9 @@ void _net_connect_cancel_all(void) {
 // Each which has connected, failed or run out of time is queued, and nothing
 // waits. One whose event can't be queued is kept, as failed if its stream was
 // made, for the next poll.
+// Under the poll architecture, hw_poll() drives lwIP, not this: it's called
+// with the shared lock held, which lwIP's callbacks may take.
 bool _net_connect_poll(hid_device_t *device) {
-#if PICO_CYW43_ARCH_POLL
-  cyw43_arch_poll();
-#endif
   bool queued = false;
   uint64_t now = sys_timestamp_ms();
   for (size_t i = 0; i < NET_CONNECT_CAPACITY; i++) {

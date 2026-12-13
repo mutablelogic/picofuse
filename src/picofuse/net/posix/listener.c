@@ -92,6 +92,7 @@ static ptrdiff_t _net_dgram_ops_seek(sys_iostream_t *s, ptrdiff_t offset,
 
 static void _net_dgram_ops_close(sys_iostream_t *s) {
   _net_dgram_ctx_t *ctx = (_net_dgram_ctx_t *)s->backend.net.instance;
+  close(ctx->fd);
   sys_free(ctx);
 }
 
@@ -259,12 +260,20 @@ static void _net_listener_udp_thread(void *arg) {
       continue;
     }
 
-    ctx->fd = listener->fd;
+    // Its own descriptor, as its stream may outlive the listener, whose own
+    // is closed then, and its number reused
+    ctx->fd = dup(listener->fd);
+    if (ctx->fd < 0) {
+      sys_free(ctx);
+      continue;
+    }
+    fcntl(ctx->fd, F_SETFD, FD_CLOEXEC);
     ctx->remote_len = sizeof(ctx->remote);
     ssize_t got = recvfrom(listener->fd, ctx->payload, sizeof(ctx->payload),
                            0, (struct sockaddr *)&ctx->remote,
                            &ctx->remote_len);
     if (got < 0) {
+      close(ctx->fd);
       sys_free(ctx);
       if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
         continue;
@@ -276,6 +285,7 @@ static void _net_listener_udp_thread(void *arg) {
 
     sys_iostream_t *stream = _sys_iostream_alloc(&_net_dgram_ops);
     if (stream == NULL) {
+      close(ctx->fd);
       sys_free(ctx);
       continue;
     }

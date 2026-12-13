@@ -8,11 +8,6 @@
 void _net_sync_shared_lock(void);
 void _net_sync_shared_unlock(void);
 
-/** @brief The watched streams' lock (lock.c), taken after the shared one if
- * both are: closing a stream takes it, and a stream can be closed with the
- * shared one held. */
-void _net_watch_lock(void);
-void _net_watch_unlock(void);
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
@@ -43,9 +38,6 @@ bool _net_hid_queue_connection(hid_device_t *device, uint32_t id,
 bool _net_hid_queue_accept(hid_device_t *device, net_listener_t *listener,
                            sys_iostream_t *stream, const net_addr_t *remote,
                            uint16_t remote_port);
-
-/** @brief A stream's closing, so it's no longer watched. Without the lock. */
-void _net_watch_closed(sys_iostream_t *stream);
 
 /** @brief Moves connections being made on, and queues each which ends. With
  * the shared lock held. @return true if any was queued. */
