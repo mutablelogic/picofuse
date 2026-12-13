@@ -49,16 +49,20 @@ static sys_iostream_t *_source(void) {
   return _clip();
 }
 
-// Played to its end: the file's done, or the clip's played again
-static void _ended(snd_player_t *player, snd_player_event_t event,
-                   void *user) {
+// What it's doing, as it changes. Played to its end, the file's done, or
+// the clip's played again
+static void _changed(snd_player_t *player, const snd_player_state_t *state,
+                     void *user) {
   (void)user;
-  sys_printf("%s, %u underruns\n",
-             event == snd_player_ended ? "Ended" : "Not an MP3",
-             (unsigned)snd_player_underruns(player));
-  if (_path != NULL || event != snd_player_ended) {
-    sys_runloop_shutdown(event == snd_player_ended ? 0 : 1);
-  } else {
+  static const char *events[] = {"Stopped", "Playing", "Paused", "Ended",
+                                 "Failed"};
+  sys_printf("%s, at %u ms of %u, %u underruns\n", events[state->event],
+             (unsigned)state->position_ms, (unsigned)state->duration_ms,
+             (unsigned)state->underruns);
+  if (state->event == snd_player_failed ||
+      (state->event == snd_player_ended && _path != NULL)) {
+    sys_runloop_shutdown(state->event == snd_player_ended ? 0 : 1);
+  } else if (state->event == snd_player_ended) {
     snd_player_play(player, _clip());
   }
 }
@@ -76,8 +80,8 @@ static void _poll(void) {
     uint32_t at_ms;
     const char *what;
   } script[] = {
-      {3000, "Paused"},
-      {4000, "Resumed"},
+      {3000, "Pausing"},
+      {4000, "Resuming"},
       {6000, "Back to one second"},
   };
   uint32_t step = sys_atomic_get(&_step);
@@ -86,9 +90,8 @@ static void _poll(void) {
       !sys_atomic_compare_swap(&_step, &step, step + 1)) {
     return;
   }
-  sys_printf("%s, at %u ms of %u\n", script[step].what,
-             (unsigned)snd_player_position_ms(_player),
-             (unsigned)snd_player_duration_ms(_player));
+  sys_printf("%s, at %u ms\n", script[step].what,
+             (unsigned)snd_player_state(_player).position_ms);
   switch (step) {
   case 0:
     snd_player_pause(_player);
@@ -112,7 +115,7 @@ int main(int argc, char *argv[]) {
   snd_config_t config = {.rate = RATE, .channels = 2};
   snd_mixer_t *mixer = snd_mixer_init(&config);
   sys_event_queue_t *queue = sys_event_queue_init(16);
-  _player = snd_player_init(queue, mixer, _ended, NULL);
+  _player = snd_player_init(queue, mixer, _changed, NULL);
   if (_player == NULL) {
     sys_puts("No mixer or player.\n");
     hw_exit();

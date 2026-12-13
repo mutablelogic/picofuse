@@ -9,14 +9,14 @@
 
 // snd_player_init(): MP3s played from streams of their bytes, with the mixer
 // filled a block at a time, and the player's events handled between them, as
-// a run loop would. Refused with wrong arguments, and a second player, as
-// there's one. Played to its end, called back once, and stopped, having
-// played every frame, without an underrun; another, at another rate and
-// channels, then sought in, paused where it is and resumed, sought past its
-// end, playing on, and played to its end. Stopped, without calling back, and
-// silent. What isn't an MP3 fails. Played instead of what's playing, called
-// back once, for that. Its gain to 0, silent. Freed, once its mixer's let go
-// of it, it's made again.
+// a run loop would, its callback called with each change, as its state
+// says. Refused with wrong arguments, and a second player, as there's one.
+// Played to its end, having played every frame, without an underrun, and
+// ended; another, at another rate and channels, then sought in, paused where
+// it is and resumed, sought past its end, playing on, and played to its end.
+// Stopped, and silent. What isn't an MP3 fails. Played instead of what's
+// playing: ended once, for that. Its gain to 0, silent. Freed, once its
+// mixer's let go of it, it's made again.
 
 #define RATE 48000
 #define BLOCK 256
@@ -26,17 +26,43 @@ static int16_t _samples[BLOCK * 2];
 static sys_event_queue_t *_queue;
 static snd_mixer_t *_mixer;
 static size_t _ended, _failed;
+static snd_player_event_t _told[64]; // what it's called back with
+static size_t _tells;
 static char _buffers[3][2600];
 
-static void _callback(snd_player_t *player, snd_player_event_t event,
+static void _callback(snd_player_t *player, const snd_player_state_t *state,
                       void *user) {
-  (void)player;
   (void)user;
-  if (event == snd_player_ended) {
+  test_assert(snd_player_state(player).event == state->event);
+  test_assert(_tells < sizeof(_told) / sizeof(_told[0]));
+  _told[_tells++] = state->event;
+  if (state->event == snd_player_ended) {
     _ended++;
-  } else {
+  } else if (state->event == snd_player_failed) {
     _failed++;
   }
+}
+
+// What it's been called back with since, in order, and nothing else
+static void _was_told(size_t n, const snd_player_event_t *events) {
+  test_assert(_tells == n);
+  for (size_t i = 0; i < n; i++) {
+    test_assert(_told[i] == events[i]);
+  }
+  _tells = 0;
+}
+#define _WAS_TOLD(...)                                                         \
+  do {                                                                         \
+    const snd_player_event_t _e[] = {__VA_ARGS__};                             \
+    _was_told(sizeof(_e) / sizeof(_e[0]), _e);                                 \
+  } while (0)
+
+static snd_player_event_t _event(const snd_player_t *player) {
+  return snd_player_state(player).event;
+}
+
+static uint32_t _position(const snd_player_t *player) {
+  return snd_player_state(player).position_ms;
 }
 
 // A stream of bytes
@@ -82,10 +108,10 @@ static size_t _until_called(size_t calls) {
 }
 
 static void _until_position(snd_player_t *player, uint32_t ms) {
-  for (size_t i = 0; i < LIMIT && snd_player_position_ms(player) < ms; i++) {
+  for (size_t i = 0; i < LIMIT && _position(player) < ms; i++) {
     _block();
   }
-  test_assert(snd_player_position_ms(player) >= ms);
+  test_assert(_position(player) >= ms);
 }
 
 test_main_sys(0) {
@@ -99,8 +125,9 @@ test_main_sys(0) {
   test_assert(snd_player_init(NULL, _mixer, NULL, NULL) == NULL);
   test_assert(snd_player_init(_queue, NULL, NULL, NULL) == NULL);
   test_assert(!snd_player_play(NULL, _source(0, _vbr_mp3, _vbr_mp3_len)));
-  test_assert(snd_player_state(NULL) == snd_player_stopped);
-  test_assert(snd_player_position_ms(NULL) == 0);
+  test_assert(_event(NULL) == snd_player_stopped);
+  test_assert(_position(NULL) == 0);
+  test_assert(snd_player_state(NULL).duration_ms == 0);
   test_assert(!snd_player_event_owned(NULL));
   test_assert(!snd_player_event_owned((sys_event_t)_buffers));
   test_assert(!snd_player_pump((sys_event_t)_buffers));
@@ -112,75 +139,80 @@ test_main_sys(0) {
   test_assert(!snd_player_seek(player, 0));
   test_assert(!snd_player_set_gain(player, 1.5f));
   test_assert(!snd_player_set_gain(player, NAN));
-  test_assert(snd_player_state(player) == snd_player_stopped);
+  test_assert(_event(player) == snd_player_stopped);
 
   // Played to its end: every frame, then called back, and stopped
   test_assert(snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
-  test_assert(snd_player_state(player) == snd_player_playing);
+  test_assert(_event(player) == snd_player_playing);
   test_assert(!snd_player_seek(player, 500)); // not decoding yet
   size_t sounded = _until_called(1);
   test_assert(_ended == 1 && _failed == 0);
-  test_assert(snd_player_state(player) == snd_player_stopped);
-  test_assert(snd_player_duration_ms(player) == 1000);
+  test_assert(_event(player) == snd_player_ended);
+  _WAS_TOLD(snd_player_playing, snd_player_ended);
+  test_assert(snd_player_state(player).duration_ms == 1000);
   sys_printf("vbr: %u ms, %u blocks sounded\n",
-             (unsigned)snd_player_position_ms(player), (unsigned)sounded);
-  test_assert(snd_player_position_ms(player) >= 990 &&
-              snd_player_position_ms(player) <= 1000);
+             (unsigned)_position(player), (unsigned)sounded);
+  test_assert(_position(player) >= 990 &&
+              _position(player) <= 1000);
   test_assert(sounded >= RATE / BLOCK - 2 && sounded <= RATE / BLOCK + 4);
-  test_assert(snd_player_underruns(player) == 0);
+  test_assert(snd_player_state(player).underruns == 0);
   test_assert(!snd_player_seek(player, 0));
 
   // Another, at another rate and channels, sought in
   test_assert(snd_player_play(player, _source(1, _low_mp3, _low_mp3_len)));
   _until_position(player, 500);
-  test_assert(snd_player_duration_ms(player) == 2000);
+  test_assert(snd_player_state(player).duration_ms == 2000);
   test_assert(snd_player_seek(player, 1500));
   _blocks(20);
-  uint32_t at = snd_player_position_ms(player);
+  uint32_t at = _position(player);
   sys_printf("low: sought to 1500, at %u ms after 20 blocks\n", (unsigned)at);
   test_assert(at >= 1500 && at < 1500 + 20 * BLOCK * 1000 / RATE);
 
   // Paused where it is, and resumed
   snd_player_pause(player);
   _blocks(10);
-  test_assert(snd_player_state(player) == snd_player_paused);
-  at = snd_player_position_ms(player);
+  test_assert(_event(player) == snd_player_paused);
+  at = _position(player);
   _blocks(10);
-  test_assert(snd_player_position_ms(player) == at);
+  test_assert(_position(player) == at);
   test_assert(_block() == 0);
   snd_player_resume(player);
   _blocks(10);
-  test_assert(snd_player_state(player) == snd_player_playing);
-  test_assert(snd_player_position_ms(player) > at);
+  test_assert(_event(player) == snd_player_playing);
+  test_assert(_position(player) > at);
 
   // Sought past its end: played on, to its end
-  at = snd_player_position_ms(player);
+  at = _position(player);
   test_assert(snd_player_seek(player, 5000));
   _blocks(5);
-  test_assert(snd_player_position_ms(player) > at &&
-              snd_player_position_ms(player) < 2000);
+  test_assert(_position(player) > at &&
+              _position(player) < 2000);
   _until_called(2);
   test_assert(_ended == 2 && _failed == 0);
-  test_assert(snd_player_position_ms(player) >= 1990);
-  test_assert(snd_player_underruns(player) == 0);
+  test_assert(_position(player) >= 1990);
+  _WAS_TOLD(snd_player_playing, snd_player_paused, snd_player_playing,
+            snd_player_ended);
+  test_assert(snd_player_state(player).underruns == 0);
 
   // Stopped, without calling back, and silent
   test_assert(snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
   _blocks(30);
-  test_assert(snd_player_position_ms(player) > 0);
+  test_assert(_position(player) > 0);
   snd_player_stop(player);
-  test_assert(snd_player_state(player) == snd_player_stopped);
+  test_assert(_event(player) == snd_player_stopped);
   test_assert(!snd_player_seek(player, 0));
   _blocks(10);
   test_assert(_block() == 0);
   test_assert(_ended == 2 && _failed == 0);
+  _WAS_TOLD(snd_player_playing, snd_player_stopped);
 
   // What isn't an MP3
   static const unsigned char _text[] = "this isn't an MP3, it's some text";
   test_assert(snd_player_play(player, _source(0, _text, sizeof(_text))));
   _until_called(3);
   test_assert(_failed == 1);
-  test_assert(snd_player_state(player) == snd_player_stopped);
+  test_assert(_event(player) == snd_player_failed);
+  _WAS_TOLD(snd_player_playing, snd_player_failed);
 
   // Played instead of what's playing: called back for that only
   test_assert(snd_player_play(player, _source(0, _vbr_mp3, _vbr_mp3_len)));
@@ -188,8 +220,9 @@ test_main_sys(0) {
   test_assert(snd_player_play(player, _source(1, _low_mp3, _low_mp3_len)));
   _until_called(4);
   test_assert(_ended == 3 && _failed == 1);
-  test_assert(snd_player_duration_ms(player) == 2000);
-  test_assert(snd_player_position_ms(player) >= 1990);
+  _WAS_TOLD(snd_player_playing, snd_player_ended);
+  test_assert(snd_player_state(player).duration_ms == 2000);
+  test_assert(_position(player) >= 1990);
 
   // Its gain to 0: silent, once it's ramped there
   test_assert(snd_player_play(player, _source(2, _low_mp3, _low_mp3_len)));

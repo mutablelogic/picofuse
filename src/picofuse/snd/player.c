@@ -97,7 +97,7 @@ struct snd_player_t {
   sys_atomic_t moving_ms; // its position, until they're done
 
   // For any thread
-  sys_atomic_t state;
+  sys_atomic_t state; // a snd_player_event_t: what it's doing
   sys_atomic_t wants;      // what it's waiting for
   sys_atomic_t drained;    // its voice has played its stream's end
   sys_atomic_t rate;       // its stream's, or 0
@@ -119,6 +119,7 @@ struct snd_player_t {
   uint32_t action_ms;
   sys_iostream_t *action_source;
   uint32_t taken; // how many plays, stops and seeks it's taken
+  uint32_t told;  // the event its callback was last called with
   bool read;     // its source's been read to its end
   bool decoded;  // the decoder's called back with its end
   bool known;    // its first frames have been decoded
@@ -139,6 +140,11 @@ static snd_player_t _snd_player_pool[SND_PLAYER_POOL_CAPACITY];
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// Whether it's stopped: ended and failed are, too
+static inline bool _snd_player_halted(uint32_t event) {
+  return event != snd_player_playing && event != snd_player_paused;
+}
 
 // Posts its event, unless one's posted already
 static void _snd_player_post(snd_player_t *player) {
@@ -355,10 +361,7 @@ static void _snd_player_act(snd_player_t *player) {
         // The decoder's moved, but the source can't: it's lost its place
         _snd_player_close_source(player);
         _snd_player_restart(player, 0);
-        sys_atomic_set(&player->state, snd_player_stopped);
-        if (player->callback != NULL) {
-          player->callback(player, snd_player_failed, player->user);
-        }
+        sys_atomic_set(&player->state, snd_player_failed);
       }
     } else if (sys_atomic_get(&player->state) == snd_player_playing) {
       snd_voice_start(player->voice); // on where it was
@@ -444,18 +447,15 @@ static void _snd_player_step(snd_player_t *player) {
   if (sys_atomic_get(&player->drained) != 0) {
     sys_atomic_set(&player->drained, 0);
     if (player->decoded && player->action == _snd_player_none &&
-        state != snd_player_stopped && stream != NULL &&
+        !_snd_player_halted(state) && stream != NULL &&
         sys_atomic_get(&stream->head) == sys_atomic_get(&stream->tail)) {
       _snd_player_close_source(player);
-      sys_atomic_set(&player->state, snd_player_stopped);
-      state = snd_player_stopped;
-      if (player->callback != NULL) {
-        player->callback(player, snd_player_ended, player->user);
-      }
+      sys_atomic_set(&player->state, snd_player_ended);
+      state = snd_player_ended;
     }
   }
   // An MP3 frame at most, from its source
-  bool decoding = state != snd_player_stopped &&
+  bool decoding = !_snd_player_halted(state) &&
                   player->action == _snd_player_none && !player->decoded;
   if (decoding &&
       (stream == NULL || snd_stream_room(stream) >= _SND_PLAYER_MOST)) {
@@ -487,12 +487,9 @@ static void _snd_player_step(snd_player_t *player) {
   // Not an MP3, once it's all been decoded, or nothing to play it with
   state = sys_atomic_get(&player->state);
   if (((player->decoded && !player->known) || player->broken) &&
-      state != snd_player_stopped) {
+      !_snd_player_halted(state)) {
     _snd_player_close_source(player);
-    sys_atomic_set(&player->state, snd_player_stopped);
-    if (player->callback != NULL) {
-      player->callback(player, snd_player_failed, player->user);
-    }
+    sys_atomic_set(&player->state, snd_player_failed);
   }
 
   // Its voice started, once there's enough of this MP3 to play: written
@@ -517,12 +514,21 @@ static void _snd_player_step(snd_player_t *player) {
   if (player->action != _snd_player_none) {
     wants |= _SND_PLAYER_QUIET;
   }
-  if (sys_atomic_get(&player->state) != snd_player_stopped &&
+  if (!_snd_player_halted(sys_atomic_get(&player->state)) &&
       player->action == _snd_player_none && !player->decoded &&
       !player->waiting) {
     wants |= _SND_PLAYER_ROOM;
   }
   sys_atomic_set(&player->wants, wants);
+
+  // What it's doing now, if it's changed
+  snd_player_state_t now = snd_player_state(player);
+  if (now.event != player->told) {
+    player->told = now.event;
+    if (player->callback != NULL) {
+      player->callback(player, &now, player->user);
+    }
+  }
 }
 
 // Whether the caller can ask something of it
@@ -688,7 +694,7 @@ void snd_player_stop(snd_player_t *player) {
 
 bool snd_player_seek(snd_player_t *player, uint32_t ms) {
   if (!_snd_player_alive(player) ||
-      sys_atomic_get(&player->state) == snd_player_stopped ||
+      _snd_player_halted(sys_atomic_get(&player->state)) ||
       sys_atomic_get(&player->seekable) == 0) {
     return false;
   }
@@ -717,16 +723,9 @@ bool snd_player_set_gain(snd_player_t *player, float gain) {
 ///////////////////////////////////////////////////////////////////////////////
 // STATE
 
-snd_player_state_t snd_player_state(const snd_player_t *player) {
-  return _snd_player_alive(player)
-             ? (snd_player_state_t)sys_atomic_get(&player->state)
-             : snd_player_stopped;
-}
-
-uint32_t snd_player_position_ms(const snd_player_t *player) {
-  if (!_snd_player_alive(player)) {
-    return 0;
-  }
+// Where it is in what's playing, in milliseconds: where it's been asked to
+// move to, until it has
+static uint32_t _snd_player_position_ms(const snd_player_t *player) {
   uint32_t moving = sys_atomic_get(&player->moving_ms);
   if (moving != _SND_PLAYER_NOWHERE) {
     return moving;
@@ -745,12 +744,15 @@ uint32_t snd_player_position_ms(const snd_player_t *player) {
   return (uint32_t)(frame * 1000u / rate);
 }
 
-uint32_t snd_player_duration_ms(const snd_player_t *player) {
-  return _snd_player_alive(player) ? sys_atomic_get(&player->duration_ms) : 0;
-}
-
-uint32_t snd_player_underruns(const snd_player_t *player) {
-  return _snd_player_alive(player) ? sys_atomic_get(&player->underruns) : 0;
+snd_player_state_t snd_player_state(const snd_player_t *player) {
+  snd_player_state_t state = {.event = snd_player_stopped};
+  if (_snd_player_alive(player)) {
+    state.event = (snd_player_event_t)sys_atomic_get(&player->state);
+    state.position_ms = _snd_player_position_ms(player);
+    state.duration_ms = sys_atomic_get(&player->duration_ms);
+    state.underruns = sys_atomic_get(&player->underruns);
+  }
+  return state;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -6,7 +6,8 @@
  *
  * A player plays MP3s from a stream of bytes, such as a file, through a
  * voice in a mixer: played, paused, resumed, stopped, and sought, from any
- * thread, with its position and length as it plays. It decodes as it plays,
+ * thread, with its position and length as it plays, and a callback when it
+ * starts, pauses, stops, ends or fails. It decodes as it plays,
  * a little ahead, in events it posts to a run loop's queue, so the run loop
  * has to dispatch them (see snd_player_event_owned() and snd_player_pump()):
  * one at a time, on whichever worker takes it, each decoding one MP3 frame at
@@ -60,39 +61,53 @@
 typedef struct snd_player_t snd_player_t;
 
 /**
- * @brief What a player's doing.
+ * @brief What a player's doing, or has done.
  * @ingroup SoundPlayer
  * @headerfile player.h picofuse/snd.h
+ *
+ * Ended and failed are stopped, too.
  */
 typedef enum {
   snd_player_stopped = 0, ///< Nothing to play, or stopped
   snd_player_playing,     ///< Playing, or about to, once it's decoded a little
   snd_player_paused,      ///< Paused, where it was
-} snd_player_state_t;
-
-/**
- * @brief What a player tells its callback.
- * @ingroup SoundPlayer
- * @headerfile player.h picofuse/snd.h
- */
-typedef enum {
-  snd_player_ended = 0, ///< It's played an MP3 to its end, and stopped
-  snd_player_failed,    ///< What it was given to play wasn't an MP3
+  snd_player_ended,       ///< Played an MP3 to its end, and stopped
+  snd_player_failed,      ///< Stopped, as what it was given wasn't an MP3, or
+                          ///< there wasn't the memory to play it
 } snd_player_event_t;
 
 /**
- * @brief Called when a player's played an MP3 to its end, or couldn't.
+ * @brief What a player's doing, and where it is.
+ * @ingroup SoundPlayer
+ * @headerfile player.h picofuse/snd.h
+ */
+typedef struct {
+  snd_player_event_t event; ///< What it's doing
+  uint32_t position_ms;     ///< Where it is in what's playing, as it's heard
+  uint32_t duration_ms;     ///< How long what's playing is, once its first
+                            ///< frame's decoded and if it says (see
+                            ///< snd_mp3_info_t), or 0
+  uint32_t underruns;       ///< How many of the mixer's blocks have had
+                            ///< silence for want of frames, since it was
+                            ///< made, a source that's slow to read, such as
+                            ///< a socket, included
+} snd_player_state_t;
+
+/**
+ * @brief Called when what a player's doing changes.
  * @ingroup SoundPlayer
  * @headerfile player.h picofuse/snd.h
  * @param player The player.
- * @param event What happened.
+ * @param state What it's doing now, and where it is.
  * @param user What was passed to snd_player_init().
  *
- * Called from snd_player_pump(), on the run loop's worker: it can play
- * another.
+ * Called from snd_player_pump(), on the run loop's worker, after it's acted
+ * on what it's been asked: it can play another. A change undone before then,
+ * such as a pause and a resume at once, isn't called back.
  */
 typedef void (*snd_player_callback_t)(snd_player_t *player,
-                                      snd_player_event_t event, void *user);
+                                      const snd_player_state_t *state,
+                                      void *user);
 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
@@ -102,7 +117,7 @@ typedef void (*snd_player_callback_t)(snd_player_t *player,
  * @ingroup SoundPlayer
  * @param queue The run loop's queue, which it posts its events to.
  * @param mixer The mixer its voice plays in.
- * @param callback Called when it's played an MP3 to its end, or NULL.
+ * @param callback Called when what it's doing changes, or NULL.
  * @param user Passed to it.
  * @return The player, or NULL if an argument's NULL, there are
  * SND_PLAYER_POOL_CAPACITY already, or there's not enough memory: its
@@ -187,39 +202,14 @@ bool snd_player_set_gain(snd_player_t *player, float gain);
 // STATE
 
 /**
- * @brief What the player's doing.
+ * @brief What the player's doing, and where it is.
  * @ingroup SoundPlayer
  * @param player The player.
- * @return Its state; stopped if it's NULL.
+ * @return Its state: stopped, and zeros, if it's NULL. What it's been asked
+ * is there at once: playing after snd_player_play(), and the position after
+ * snd_player_seek().
  */
 snd_player_state_t snd_player_state(const snd_player_t *player);
-
-/**
- * @brief Where it is in what's playing.
- * @ingroup SoundPlayer
- * @param player The player.
- * @return Milliseconds from its start, as it's heard; 0 if it's NULL.
- */
-uint32_t snd_player_position_ms(const snd_player_t *player);
-
-/**
- * @brief How long what's playing is.
- * @ingroup SoundPlayer
- * @param player The player.
- * @return Milliseconds, once its first frame's decoded and if it says (see
- * snd_mp3_info_t); 0 if not, or it's NULL.
- */
-uint32_t snd_player_duration_ms(const snd_player_t *player);
-
-/**
- * @brief How many times decoding has fallen behind playing.
- * @ingroup SoundPlayer
- * @param player The player.
- * @return How many of the mixer's blocks have had silence for want of
- * frames, since it was made; 0 if it's NULL. A source that's slow to be
- * read, such as a socket, counts too.
- */
-uint32_t snd_player_underruns(const snd_player_t *player);
 
 ///////////////////////////////////////////////////////////////////////////////
 // EVENTS
