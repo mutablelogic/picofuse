@@ -2062,7 +2062,7 @@ picofuse_test(net_032
 # streams, and what's closed with an event - see net_033/main.c
 picofuse_test(net_033
 	net_033/main.c
-	LIBRARIES picofuse-net picofuse-hid
+	LIBRARIES picofuse-hw picofuse-net picofuse-hid
 	TESTRUNNER_TIMEOUT 30
 )
 

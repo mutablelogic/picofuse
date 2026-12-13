@@ -92,6 +92,22 @@ extern void _net_dhcp_send(uint8_t state, uint8_t msg_type) __attribute__((weak)
     }                                                                           \
   } while (0)
 
+// Loopback: 127.0.0.1 and ::1 on their own interface, and an interface's own
+// address. lwIP queues each packet for netif_poll(), and without an OS, it only
+// asks for one in its "multithreaded" mode, through tcpip_try_callback(): here
+// that sets hw's async context worker pending, which polls in lwIP's context -
+// see hw/pico/init.c. Packets queued per interface are capped, as each is a
+// copy from the heap.
+#define LWIP_HAVE_LOOPIF 1
+#define LWIP_NETIF_LOOPBACK 1
+#define LWIP_LOOPBACK_MAX_PBUFS 8
+#define LWIP_NETIF_LOOPBACK_MULTITHREADING 1
+#if !defined(__ASSEMBLER__)
+typedef void (*tcpip_callback_fn)(void *ctx);
+extern int _hw_lwip_poll_loopback(tcpip_callback_fn function, void *ctx);
+#define tcpip_try_callback(function, ctx) _hw_lwip_poll_loopback((function), (ctx))
+#endif
+
 // A UDP socket for each lookup waiting, and NTP's, besides an application's own
 #define MEMP_NUM_UDP_PCB 8
 #define LWIP_TCP_KEEPALIVE 1

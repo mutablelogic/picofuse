@@ -3,6 +3,7 @@
 #include <picofuse/sys.h>
 
 #if PICO_CYW43_SUPPORTED
+#include <lwip/netif.h>
 #include <pico/cyw43_arch.h>
 #endif
 
@@ -38,6 +39,35 @@ extern void _hw_watchdog_poll(void);
 static sys_atomic_t _hw_poll_wifi;
 #endif
 
+#if PICO_CYW43_SUPPORTED
+///////////////////////////////////////////////////////////////////////////////
+// LOOPBACK
+
+// Each interface's loopback queue is delivered in lwIP's context, as cyw43's
+// async context runs a worker which is pending
+static void _hw_lwip_loopback_work(async_context_t *context,
+                                   async_when_pending_worker_t *worker) {
+  (void)context;
+  (void)worker;
+  struct netif *netif;
+  NETIF_FOREACH(netif) { netif_poll(netif); }
+}
+
+static async_when_pending_worker_t _hw_lwip_loopback_worker = {
+    .do_work = _hw_lwip_loopback_work,
+};
+
+// lwIP's request, with a packet queued, for netif_poll(): see lwipopts.h. In
+// lwIP's context, so the worker's added already. Returns 0, ERR_OK.
+int _hw_lwip_poll_loopback(tcpip_callback_fn function, void *ctx) {
+  (void)function;
+  (void)ctx;
+  async_context_set_work_pending(cyw43_arch_async_context(),
+                                 &_hw_lwip_loopback_worker);
+  return 0;
+}
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
@@ -53,6 +83,10 @@ void hw_init(void) {
   if (cyw43_arch_init()) {
     sys_panicf("cyw43_arch_init failed");
   }
+  if (!async_context_add_when_pending_worker(cyw43_arch_async_context(),
+                                             &_hw_lwip_loopback_worker)) {
+    sys_panicf("hw_init: no loopback worker");
+  }
 #endif
 }
 
@@ -63,6 +97,8 @@ void hw_exit(void) {
   _hw_watchdog_module_exit();
   _hw_flash_module_exit();
 #if PICO_CYW43_SUPPORTED
+  async_context_remove_when_pending_worker(cyw43_arch_async_context(),
+                                           &_hw_lwip_loopback_worker);
   cyw43_arch_deinit();
 #endif
 }
