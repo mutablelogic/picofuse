@@ -4,6 +4,9 @@ picofuse_executable(
     SOURCES main.c
 )
 target_include_directories(player PRIVATE ${CMAKE_SOURCE_DIR}/include)
+if(NOT DEFINED PICO_BOARD)
+    target_link_libraries(player PRIVATE picofuse-net) # tcp:address:port
+endif()
 
 # examples/mp3/clip.mp3 as a C array, clip_mp3.h, in the build directory
 set(_clip ${CMAKE_SOURCE_DIR}/examples/mp3/clip.mp3)

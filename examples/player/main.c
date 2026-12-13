@@ -1,19 +1,27 @@
 #include <picofuse/hw.h>
+#if !defined(SYSTEM_NAME_PICO)
+#include <picofuse/net.h>
+#endif
 #include <picofuse/snd.h>
 #include <picofuse/sys.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "clip_mp3.h"
 
 // Plays an MP3 with a player, which decodes it in events it posts to the run
 // loop, on either core. On a Mac or Linux, the one named, read from its file
-// as it's ready; or else, as on a Pico, the 8-second clip from examples/mp3,
-// over and over, from a stream of its bytes. On a Pico through a Pico Audio
-// Pack (data on GP9, BCLK on GP10, LRCLK on GP11), elsewhere through the
-// default playback device.
+// as it's ready; from a TCP connection, named as tcp:address:port, such as
+// one from `nc -l 8000 < some.mp3` (then tcp:127.0.0.1:8000); from an
+// http:// URL, such as an internet radio station's, which plays until it's
+// stopped with ctrl-C; or else, as on
+// a Pico, the 8-second clip from examples/mp3, over and over, from a stream
+// of its bytes. On a Pico through a Pico Audio Pack (data on GP9, BCLK on
+// GP10, LRCLK on GP11), elsewhere through the default playback device.
 //
 // Three seconds in, it's paused for one, and at six seconds it goes back to
-// one second, the first time through.
+// one second, the first time through: a connection can't, so it plays on.
 
 #define RATE 44100
 #define WORKERS 2
@@ -40,8 +48,124 @@ static sys_iostream_t *_clip(void) {
   return source;
 }
 
+#if !defined(SYSTEM_NAME_PICO)
+// A connection, from tcp:address:port
+static sys_iostream_t *_connect(const char *name) {
+  char address[64];
+  const char *colon = strrchr(name, ':');
+  size_t n = colon != NULL ? (size_t)(colon - name) : 0;
+  if (n == 0 || n >= sizeof(address)) {
+    return NULL;
+  }
+  memcpy(address, name, n);
+  address[n] = '\0';
+  net_addr_t addr;
+  int port = atoi(colon + 1);
+  if (!net_addr_parse(address, &addr) || port <= 0 || port > 65535) {
+    return NULL;
+  }
+  return net_open(net_proto_tcp, &addr, (uint16_t)port, 0);
+}
+#endif
+
+#if !defined(SYSTEM_NAME_PICO)
+// Waits for a byte from a connection, for a second at most
+static bool _byte(sys_iostream_t *conn, char *c) {
+  for (int i = 0; i < 200; i++) {
+    if (sys_iostream_read(conn, c, 1) == 1) {
+      return true;
+    }
+    if (sys_iostream_eof(conn)) {
+      return false;
+    }
+    sys_sleep_ms(5);
+  }
+  return false;
+}
+
+// An http:// URL's body: asked for, and its response's headers read a byte
+// at a time, so that what's after them is the player's. Plain HTTP only,
+// without redirects
+static sys_iostream_t *_http(const char *url) {
+  const char *host = url + 7;
+  const char *path = strchr(host, '/');
+  char name[128];
+  size_t n = path != NULL ? (size_t)(path - host) : strlen(host);
+  if (n == 0 || n >= sizeof(name)) {
+    return NULL;
+  }
+  memcpy(name, host, n);
+  name[n] = '\0';
+  uint16_t port = 80;
+  char *colon = strchr(name, ':');
+  if (colon != NULL) {
+    *colon = '\0';
+    port = (uint16_t)atoi(colon + 1);
+  }
+  net_dns_t *dns = net_dns_init(0);
+  net_addr_t addr;
+  bool found = dns != NULL &&
+               net_dns_resolve(dns, name, net_addr_family_v4, &addr);
+  net_dns_deinit(dns);
+  if (!found) {
+    sys_printf("Can't find %s\n", name);
+    return NULL;
+  }
+  sys_iostream_t *conn = net_open(net_proto_tcp, &addr, port, 0);
+  if (conn == NULL) {
+    return NULL;
+  }
+  char request[1024];
+  int len = snprintf(request, sizeof(request),
+                     "GET %s HTTP/1.0\r\nHost: %s\r\n"
+                     "User-Agent: picofuse\r\nAccept: */*\r\n\r\n",
+                     path != NULL ? path : "/", name);
+  if (len <= 0 || (size_t)len >= sizeof(request) ||
+      sys_iostream_write(conn, request, (size_t)len) != (size_t)len) {
+    sys_iostream_close(conn);
+    return NULL;
+  }
+  // Its status line, then the rest, to the blank line
+  char line[256];
+  size_t at = 0;
+  bool first = true, ok = false;
+  char c;
+  while (_byte(conn, &c)) {
+    if (c == '\r') {
+      continue;
+    }
+    if (c != '\n') {
+      if (at + 1 < sizeof(line)) {
+        line[at++] = c;
+      }
+      continue;
+    }
+    line[at] = '\0';
+    if (first) {
+      sys_printf("%s\n", line);
+      ok = strstr(line, " 200") != NULL;
+      first = false;
+    } else if (at == 0) {
+      if (ok) {
+        return conn;
+      }
+      break;
+    }
+    at = 0;
+  }
+  sys_iostream_close(conn);
+  return NULL;
+}
+#endif
+
 static sys_iostream_t *_source(void) {
 #if !defined(SYSTEM_NAME_PICO)
+  if (_path != NULL && strncmp(_path, "tcp:", 4) == 0) {
+    return _connect(_path + 4);
+  }
+  if (_path != NULL && strncmp(_path, "http://", 7) == 0) {
+    return _http(_path);
+  }
   if (_path != NULL) {
     return sys_file_open(_path, sys_iostream_event_read);
   }
@@ -65,6 +189,12 @@ static void _changed(snd_player_t *player, const snd_player_state_t *state,
   } else if (state->event == snd_player_ended) {
     snd_player_play(player, _clip());
   }
+}
+
+// Ctrl-C, or asked to stop: the run loop ends
+static void _signal(sys_env_signal_t signal) {
+  (void)signal;
+  sys_runloop_shutdown(0);
 }
 
 static void _event(sys_event_t event) {
@@ -100,7 +230,9 @@ static void _poll(void) {
     snd_player_resume(_player);
     break;
   default:
-    snd_player_seek(_player, 1000);
+    if (!snd_player_seek(_player, 1000)) {
+      sys_puts("Can't seek: playing on\n");
+    }
     break;
   }
 }
@@ -145,6 +277,7 @@ int main(int argc, char *argv[]) {
   if (source == NULL) {
     sys_printf("Can't open %s\n", _path != NULL ? _path : "the clip");
   } else {
+    sys_env_signalhandler(sys_env_signal_int | sys_env_signal_term, _signal);
     _start_ms = sys_timestamp_ms();
     snd_player_play(_player, source);
     sys_runloop_run(WORKERS, queue, NULL, _event, _poll, NULL);
