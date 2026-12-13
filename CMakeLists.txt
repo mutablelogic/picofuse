@@ -254,6 +254,7 @@ add_compile_options(
 add_subdirectory(src/picofuse)
 
 # Examples
+add_subdirectory(examples/blink)
 add_subdirectory(examples/flags)
 add_subdirectory(examples/stdin)
 add_subdirectory(examples/pitft)

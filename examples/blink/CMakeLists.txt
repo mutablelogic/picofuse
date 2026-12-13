@@ -1,6 +1,6 @@
 picofuse_executable(
     NAME blink
-    LIBRARIES picosdk picofuse-sys
-    HEADERS pico_stdlib_headers
-    SOURCES blink.c
+    LIBRARIES picofuse-hw
+    SOURCES main.c
 )
+target_include_directories(blink PRIVATE ${CMAKE_SOURCE_DIR}/include)
