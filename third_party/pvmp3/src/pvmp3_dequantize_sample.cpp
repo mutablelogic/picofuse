@@ -209,6 +209,10 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
             mixstart = 6;                                   /* different value in MPEG2 LSF */
         }
 
+        /* Changed for picofuse: where mixed blocks' long blocks end, 36 but
+         * for MPEG-2.5 at 8 kHz, 72 */
+        int32 mixend = mp3_sfBandIndex[sfreq].l[mixstart];
+
         if (gr_info->mixed_block_flag)
         {
             next_cb_boundary = mp3_sfBandIndex[sfreq].l[1];  /* LONG blocks: 0,1,3 */
@@ -250,7 +254,7 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                         cb_begin = mp3_sfBandIndex[sfreq].s[cb] * 3;
                     }
 
-                    if (ss < 2*FILTERBANK_BANDS)
+                    if (ss < mixend)
                     {   /*  1st 2 subbands of switched blocks */
                         global_gain  = (gr_info->global_gain);
                         global_gain -= (1 + gr_info->scalefac_scale) *
@@ -270,7 +274,7 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
             }   /*  end-if ( ss == next_cb_boundary) */
 
             /* Do long/short dependent scaling operations. */
-            if ((gr_info->mixed_block_flag == 0) || (gr_info->mixed_block_flag && (ss >= 2*FILTERBANK_BANDS)))
+            if ((gr_info->mixed_block_flag == 0) || (gr_info->mixed_block_flag && (ss >= mixend)))
             {
                 int32 temp2 = fxp_mul32_Q32((ss - cb_begin) << 16, mp3_shortwindBandWidths[sfreq][cb_width]);
                 temp2 = (temp2 + 1) >> 15;

@@ -167,9 +167,14 @@ int32 pvmp3_huffman_parsing(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
     }
     else
     {          /* Find region boundary for long block case. */
+        /* Changed for picofuse: the regions' ends, from the side
+         * information, kept within the table (22 bands) */
         i = grInfo->region0_count + 1;
+        i = i < 22 ? i : 22;
         region1Start = mp3_sfBandIndex[sfreq].l[i];
-        region2Start = mp3_sfBandIndex[sfreq].l[i + grInfo->region1_count + 1];
+        i += grInfo->region1_count + 1;
+        i = i < 22 ? i : 22;
+        region2Start = mp3_sfBandIndex[sfreq].l[i];
     }
 
     /* Read bigvalues area. */
@@ -282,28 +287,39 @@ int32 pvmp3_huffman_parsing(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
 
     grBits     = part2_start + grInfo->part2_3_length;
 
+    /* Changed for picofuse: the last quad's decoded aside, and only as much
+     * of it as fits kept, as it might be past the 576 lines; a quad past
+     * the granule's bits is dropped, and nothing before it */
+    int32 quad = 0;  /* the last quad's lines */
+
     while ((pMainData->usedBits < grBits) &&
             (i < FILTERBANK_BANDS*SUBBANDS_NUMBER - 4))
     {
         pvmp3_huffman_quad_decoding(h, &is[i], pMainData);
         i += 4;
+        quad = 4;
     }
 
     if ((pMainData->usedBits < grBits) &&
             (i < FILTERBANK_BANDS*SUBBANDS_NUMBER))
     {
-        pvmp3_huffman_quad_decoding(h, &is[i], pMainData);
-        i += 4;
-
-        if ((i - 2) >= FILTERBANK_BANDS*SUBBANDS_NUMBER)
+        int32 last[4];
+        pvmp3_huffman_quad_decoding(h, last, pMainData);
+        for (quad = 0; quad < 4 && i < FILTERBANK_BANDS*SUBBANDS_NUMBER; quad++)
         {
-            i -= 2;
-            is[i] = 0;
-            is[(i+1)] = 0;
+            is[i++] = last[quad];
         }
     }
 
-    if (pMainData->usedBits > grBits)
+    if ((pMainData->usedBits > grBits) && (quad > 0))
+    {
+        i -= quad;
+        while (quad-- > 0)
+        {
+            is[i + quad] = 0;
+        }
+    }
+    else if (pMainData->usedBits > grBits)
     {
         i -= 4;
 

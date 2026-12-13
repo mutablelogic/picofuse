@@ -96,7 +96,8 @@ void snd_mp3_deinit(snd_mp3_t *mp3);
  * @return How many it's taken: fewer than n once it's holding a frame or
  * two, until they've been read with snd_mp3_read(). 0 if an argument's NULL.
  *
- * What isn't an MP3, such as a tag after it, is skipped.
+ * What isn't an MP3, such as a tag after it, is skipped. Once its length's
+ * known and it's all been written, the rest's taken and dropped.
  */
 size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n);
 

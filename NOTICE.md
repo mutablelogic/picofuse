@@ -86,8 +86,14 @@ and summarized here:
   The Android Open Source Project
 - License: Apache-2.0 (see `third_party/pvmp3/NOTICE`), with Google's
   disclaimer of patent rights in `third_party/pvmp3/patent_disclaimer.txt`
-- Changed for picofuse: `src/pv_mp3dec_fxd_op_c_equivalent.h`, whose
-  32-bit multiplies use 16-bit products, as its header describes
+- Changed for picofuse, each change marked "Changed for picofuse":
+  - `src/pv_mp3dec_fxd_op_c_equivalent.h`: 32-bit multiplies use 16-bit
+    products, as its header describes
+  - `src/pvmp3_huffman_parsing.cpp`: region ends kept within their table,
+    and no writes past a granule's 576 lines
+  - `src/pvmp3_dequantize_sample.cpp`, `src/pvmp3_mpeg2_stereo_proc.cpp`
+    and `src/pvmp3_reorder.cpp`: mixed blocks' long blocks end at line 72
+    for MPEG-2.5 at 8 kHz, not 36
 
 ## Pimoroni Presto ST7701 driver
 

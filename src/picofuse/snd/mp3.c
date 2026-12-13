@@ -17,9 +17,10 @@
 //
 // As packets go by, where some start is noted, about a second apart, so as
 // to seek back to them. A packet can be made partly from those before it
-// (its "bit reservoir", up to 511 bytes back), and its frames overlap the
-// last packet's: so after a seek, a few packets before the one sought are
-// decoded, and their frames dropped.
+// (its "bit reservoir", up to 511 bytes back, or 255 for MPEG-2 and 2.5),
+// and its frames overlap the last packet's: so after a seek, enough packets
+// before the one sought are decoded, by the least any packet's held so far,
+// and their frames dropped.
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
@@ -27,8 +28,7 @@
 #define _SND_MP3_INPUT 2048    // more than the largest packet, 1441 bytes
 #define _SND_MP3_INDEX 512     // packet starts noted for seeking
 #define _SND_MP3_SAMPLES 1152  // a packet's frames, at most
-#define _SND_MP3_RESERVOIR 511 // bytes a packet can be made from before it
-#define _SND_MP3_BEFORE 16     // packets before one sought, at most, to decode
+#define _SND_MP3_BEFORE 257    // packets before one sought, at most, to decode
 #define _SND_MP3_DELAY 529     // the decoder's own delay, in frames
 
 // What stays the same from packet to packet: its sync, version, layer and
@@ -68,6 +68,7 @@ struct snd_mp3_t {
   uint16_t samples; // frames a packet
   uint64_t start;   // the raw frame of its first
   uint64_t end;     // the raw frame after its last, or 0 for unknown
+  uint16_t least;   // the fewest bytes of main data a packet's had
 
   // Packets
   uint64_t packet; // the one at in[0], once synced
@@ -227,8 +228,7 @@ static bool _snd_mp3_first(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
   // The LAME tag, which FFmpeg writes too: its delay and padding, 12 bits
   // each, after its encoder's name and 12 bytes more
   uint64_t frames = packets * packet->samples;
-  if (frames > 0 && (flags & 15u) == 15u && p + 24 <= last && p[0] >= 'A' &&
-      p[0] <= 'Z') {
+  if (frames > 0 && p + 24 <= last && p[0] >= 'A' && p[0] <= 'Z') {
     uint32_t delay = (uint32_t)p[21] << 4 | p[22] >> 4;
     uint32_t padding = (uint32_t)(p[22] & 0x0F) << 8 | p[23];
     if (frames > (uint64_t)delay + padding) {
@@ -242,17 +242,26 @@ static bool _snd_mp3_first(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
   return true;
 }
 
-// How many packets before one sought to decode, from this one's size: those
-// it might be made from, and the one it overlaps
-static uint64_t _snd_mp3_before(const _snd_mp3_packet_t *packet) {
-  uint32_t main = packet->length > packet->side
-                      ? (uint32_t)(packet->length - packet->side)
-                      : 0;
-  if (main == 0) {
+// How many packets before one sought to decode: its frames need the last
+// granule before it whole, so that granule's packet, and the one before it
+// for MPEG-2 and 2.5, which have one granule a packet; and enough before
+// those for their bit reservoir, from the least main data seen
+static uint64_t _snd_mp3_before(const snd_mp3_t *mp3) {
+  bool lsf = mp3->samples == 576;
+  uint32_t reservoir = lsf ? 255 : 511;
+  if (mp3->least == 0) {
     return _SND_MP3_BEFORE;
   }
-  uint64_t before = 1u + (_SND_MP3_RESERVOIR + main - 1u) / main;
+  uint64_t before = (lsf ? 2u : 1u) + (reservoir + mp3->least - 1u) / mp3->least;
   return before < _SND_MP3_BEFORE ? before : _SND_MP3_BEFORE;
+}
+
+// Whether the packets up to the MP3's end have all been taken, or it's all
+// been read, if its end is known
+static bool _snd_mp3_ended(const snd_mp3_t *mp3) {
+  return mp3->known && mp3->end > 0 &&
+         (mp3->packet * mp3->samples >= mp3->end ||
+          mp3->start + mp3->position >= mp3->end);
 }
 
 // Notes where the packet at in[0] starts, if it's one to note. The index
@@ -333,10 +342,14 @@ static bool _snd_mp3_next(snd_mp3_t *mp3) {
     return true;
   }
   _snd_mp3_note(mp3);
+  if (packet.length > packet.side &&
+      (mp3->least == 0 || packet.length - packet.side < mp3->least)) {
+    mp3->least = (uint16_t)(packet.length - packet.side);
+  }
 
   // Before one sought: skipped, unless it's one of those it's made from
   if (mp3->packet < mp3->from &&
-      mp3->sought - mp3->packet <= _snd_mp3_before(&packet)) {
+      mp3->sought - mp3->packet <= _snd_mp3_before(mp3)) {
     mp3->from = mp3->packet;
   }
   if (mp3->packet >= mp3->from) {
@@ -345,6 +358,24 @@ static bool _snd_mp3_next(snd_mp3_t *mp3) {
   _snd_mp3_drop(mp3, packet.length);
   mp3->packet++;
   return true;
+}
+
+// What the MP3 is, from its first packet, once that's held whole
+static void _snd_mp3_know(snd_mp3_t *mp3) {
+  if (mp3->known || mp3->head || mp3->skip > 0) {
+    return;
+  }
+  if (!mp3->synced && !_snd_mp3_sync(mp3)) {
+    return;
+  }
+  _snd_mp3_packet_t packet;
+  if (mp3->in_len < 4 || !_snd_mp3_parse(mp3->in, &packet) ||
+      mp3->in_len < packet.length) {
+    return;
+  }
+  if (_snd_mp3_first(mp3, &packet)) {
+    _snd_mp3_drop(mp3, packet.length); // a header, not audio
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -383,6 +414,10 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
   const uint8_t *p = data;
   size_t taken = 0;
   while (taken < n) {
+    // What's after its end, such as a tag
+    if (_snd_mp3_ended(mp3)) {
+      return n;
+    }
     // The rest of a tag
     if (mp3->skip > 0) {
       size_t k = mp3->skip < n - taken ? (size_t)mp3->skip : n - taken;
@@ -404,6 +439,7 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
     mp3->in_len += k;
     taken += k;
     _snd_mp3_head(mp3);
+    _snd_mp3_know(mp3);
   }
   return taken;
 }
@@ -425,8 +461,7 @@ size_t snd_mp3_read(snd_mp3_t *mp3, int16_t *frames, size_t n) {
       read += k;
       continue;
     }
-    if ((mp3->end > 0 && mp3->start + mp3->position >= mp3->end) ||
-        !_snd_mp3_next(mp3)) {
+    if (_snd_mp3_ended(mp3) || !_snd_mp3_next(mp3)) {
       break;
     }
     channels = mp3->info.channels;
@@ -455,7 +490,8 @@ int64_t snd_mp3_seek(snd_mp3_t *mp3, uint64_t frame) {
   uint64_t sought = raw / mp3->samples;
 
   // The last noted that's far enough before it, or the last noted
-  uint64_t first = sought > _SND_MP3_BEFORE ? sought - _SND_MP3_BEFORE : 0;
+  uint64_t before = _snd_mp3_before(mp3);
+  uint64_t first = sought > before ? sought - before : 0;
   size_t i = (size_t)(first / mp3->every);
   i = i < mp3->indexed ? i : mp3->indexed - 1;
 

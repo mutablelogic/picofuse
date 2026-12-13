@@ -288,7 +288,9 @@ void pvmp3_mpeg2_stereo_proc(int32 xr[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                 }   /* now sb is the number of highest line with value != 0      */
                 /* can be between -1 (all lines zero) and 575 (no line zero) */
 
-                if (sb < 36)    /*  was (sb <= 36)  */
+                /* Changed for picofuse: where mixed blocks' long blocks
+                 * end, 36 but for MPEG-2.5 at 8 kHz, 72 */
+                if (sb < mp3_sfBandIndex[sfreq].l[6])    /*  was (sb <= 36)  */
                 {
                     /*
                      *  mixed blocks processing: intensity bound inside long blocks

@@ -135,7 +135,8 @@ void pvmp3_reorder(int32 xr[SUBBANDS_NUMBER*FILTERBANK_BANDS],
         {
             /* REORDERING FOR REST SWITCHED SHORT */
             sfb = 3;  /* no reorder for low 2 subbands */
-            src_line = 36;
+            /* Changed for picofuse: 36, but for MPEG-2.5 at 8 kHz, 72 */
+            src_line = mp3_sfBandIndex[sfreq].s[3] * 3;
         }
         else
         {  /* pure short */
