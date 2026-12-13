@@ -186,6 +186,5 @@ digraph modules {
   Sound -> SoundVoice;
   Sound -> SoundControl;
   Sound -> SoundMP3;
-  I2S -> SoundOutput;
 }
 \enddot
