@@ -3,6 +3,7 @@ picofuse_library(
     SOURCES
         ../addr/addr.c
         ../url/url.c
+        ../http/http.c
         ../lock.c
         ../hid.c
         ../ntp/ntp.c

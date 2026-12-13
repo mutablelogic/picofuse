@@ -2084,3 +2084,10 @@ picofuse_test(net_035
 	net_035/main.c
 	LIBRARIES picofuse-net
 )
+
+# HTTP heads written to and read from string streams, whole and a few bytes at
+# a time - pure logic, so it runs on every platform - see net_036/main.c
+picofuse_test(net_036
+	net_036/main.c
+	LIBRARIES picofuse-net
+)
