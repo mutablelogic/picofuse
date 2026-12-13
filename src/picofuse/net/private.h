@@ -36,8 +36,8 @@ bool _net_hid_queue_connection(hid_device_t *device, uint32_t id,
  * lock held.
  * @return false if there's no room: the stream's closed already. */
 bool _net_hid_queue_accept(hid_device_t *device, net_listener_t *listener,
-                           sys_iostream_t *stream, const net_addr_t *remote,
-                           uint16_t remote_port);
+                           void *userdata, sys_iostream_t *stream,
+                           const net_addr_t *remote, uint16_t remote_port);
 
 /** @brief Moves connections being made on, and queues each which ends. With
  * the shared lock held. @return true if any was queued. */

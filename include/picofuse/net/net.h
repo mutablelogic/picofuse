@@ -160,7 +160,9 @@ sys_iostream_t *net_open(net_proto_t proto, const net_addr_t *addr,
  * @param callback Called for each accepted connection or received
  * datagram (see @ref net_proto_t), for as long as the listener stays open;
  * or NULL, for each to be an event of net_register_hid()'s device instead.
- * @param userdata Opaque pointer passed through to @p callback.
+ * @param userdata Opaque pointer passed through to @p callback, or, without
+ * one, each net_accept_t: a listener can have the address of one which was
+ * deinitialized, whose connections may still be queued.
  * @return A listener handle, or NULL on failure (for example, the port is
  * already in use, @ref NET_LISTENER_CAPACITY listeners are already
  * open, or @p callback is NULL and there's no net_register_hid() device).
@@ -236,6 +238,8 @@ typedef struct {
  */
 typedef struct {
   net_listener_t *listener; ///< From net_listener_init(), without a callback
+  void *userdata;           ///< Its net_listener_init() userdata: as a slot's
+                            ///< reused, tells a listener from one before it
   net_addr_t remote;        ///< The peer's address
   uint16_t remote_port;     ///< The peer's port
 } net_accept_t;

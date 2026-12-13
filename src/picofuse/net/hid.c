@@ -29,10 +29,12 @@ bool _net_hid_queue_connection(hid_device_t *device, uint32_t id,
 }
 
 bool _net_hid_queue_accept(hid_device_t *device, net_listener_t *listener,
-                           sys_iostream_t *stream, const net_addr_t *remote,
-                           uint16_t remote_port) {
-  net_accept_t accept = {
-      .listener = listener, .remote = *remote, .remote_port = remote_port};
+                           void *userdata, sys_iostream_t *stream,
+                           const net_addr_t *remote, uint16_t remote_port) {
+  net_accept_t accept = {.listener = listener,
+                         .userdata = userdata,
+                         .remote = *remote,
+                         .remote_port = remote_port};
   return hid_event_queue_custom(device, net_event_accepted, &accept,
                                 sizeof(accept), stream, _net_stream_free);
 }

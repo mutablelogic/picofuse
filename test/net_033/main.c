@@ -62,12 +62,16 @@ static sys_iostream_t *_connected(uint32_t id) {
   return stream;
 }
 
+// The userdata each listener without a callback has, which its connections carry
+static int _listener_userdata;
+
 // A connection a listener accepted, taken, or left with its event
 static sys_iostream_t *_accepted(net_listener_t *listener, bool take) {
   hid_event_t *event = _next_net();
   net_accept_t accept;
   test_assert(event != NULL && net_event_accept(event, &accept));
   test_assert(accept.listener == listener && accept.remote_port != 0);
+  test_assert(accept.userdata == &_listener_userdata);
   test_assert(accept.remote.family == net_addr_family_v4 &&
               accept.remote.addr.v4[0] == 127);
   sys_iostream_t *stream = take ? net_event_take_stream(event) : NULL;
@@ -145,8 +149,8 @@ test_main_sys(0) {
 
   // Not without the device
   test_assert(net_connect(net_proto_tcp, &loopback, NET_033_PORT, 0) == 0);
-  test_assert(net_listener_init(net_proto_tcp, &loopback, NET_033_PORT, NULL, NULL) ==
-              NULL);
+  test_assert(net_listener_init(net_proto_tcp, &loopback, NET_033_PORT, NULL,
+                                &_listener_userdata) == NULL);
 
   g_queue = sys_event_queue_init(8);
   g_hid = hid_init(g_queue);
@@ -157,7 +161,8 @@ test_main_sys(0) {
 
   // A connection made, and the one accepted, each taken and watched
   net_listener_t *listener =
-      net_listener_init(net_proto_tcp, &loopback, NET_033_PORT, NULL, NULL);
+      net_listener_init(net_proto_tcp, &loopback, NET_033_PORT, NULL,
+                        &_listener_userdata);
   test_assert(listener != NULL);
   uint32_t id = net_connect(net_proto_tcp, &loopback, NET_033_PORT, 0);
   test_assert(id != 0);
