@@ -59,7 +59,10 @@
 ; DEFINES
 ; Include all pre-processor statements here.
 ----------------------------------------------------------------------------*/
-#define BUFSIZE   8192   // big enough to hold 4608 bytes == biggest mp3 frame
+/* Changed for picofuse: 2048, not 8192, for the main data's ring: the bit
+ * reservoir, 511 bytes at most, and a frame's own, 1420 at most (MPEG-1 at
+ * 320 kbit/s and 32 kHz), as picofuse doesn't take free-format frames */
+#define BUFSIZE   2048
 
 #define CHAN           2
 #define GRAN           2

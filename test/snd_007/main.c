@@ -27,20 +27,29 @@
 // read a few bytes and frames at a time, or after bytes which aren't an MP3,
 // it decodes the same. Seeking, it says where to write from, and reads what
 // it would have from the start, to the sample: back, and ahead past what's
-// been written. Refused before its first frame, or past its end. What it is
-// is known once its first frame's written, and what's written after its end
-// is taken. An Info header without its table of contents still has its LAME
-// tag read.
+// been written. Refused before its first frame, or past its end. Each write
+// calls back with one MP3 frame's worth at most, positions following on, and
+// at its end, with the end; what's written after that is taken. An Info
+// header without its table of contents still has its LAME tag read. Without
+// an Info header, its length isn't known: written to the end, it calls back
+// with the rest, and the end; and then decodes another MP3 from its start.
 
 #define CBR_FRAMES 88200
 #define VBR_FRAMES 22050
 #define LOW_FRAMES 48000
 #define WINDOW 256 // frames compared, after a seek
 
-// Where the decoder's read is checked, and how
+// Where the decoder's frames are checked, and how
 typedef struct {
   uint8_t channels;
-  uint64_t frames;   // read
+  uint64_t frames;   // called back with
+  uint64_t first;    // the first's position
+  uint64_t next;     // the next's position
+  size_t calls;      // with frames
+  bool ended;        // called back with the end
+  uint64_t end;      // its position
+  bool known;        // info, from the first frames
+  snd_mp3_info_t info;
   uint32_t checksum; // of every sample
   double error;      // squared, from its sines
   uint64_t errors;   // how many
@@ -55,7 +64,7 @@ typedef struct {
   size_t differ;
 } _sink_t;
 
-static int16_t _frames[1000 * 2];
+static _sink_t *_into; // where the callback puts them
 
 static const uint64_t _at[] = {
     0, 1, 1151, 1152, 30000, 60000, CBR_FRAMES - 100};
@@ -89,60 +98,94 @@ static void _sink(_sink_t *sink, uint64_t position, const int16_t *frames,
       }
     }
   }
-  sink->frames += n;
 }
 
-// Writes the MP3 from offset, chunk bytes at a time, reading up to frames at
-// a time after each, into the sink; until it's all written, or the sink has
-// limit frames
+static void _callback(const snd_mp3_info_t *info, uint64_t position,
+                      const int16_t *frames, size_t n, void *user) {
+  test_assert(user == &_into);
+  _sink_t *sink = *(_sink_t **)user;
+  test_assert(!sink->ended);
+  if (n == 0) {
+    test_assert(frames == NULL);
+    test_assert(sink->calls == 0 || position == sink->next);
+    sink->ended = true;
+    sink->end = position;
+    return;
+  }
+  test_assert(info != NULL && frames != NULL && n <= 1152);
+  test_assert(info->channels == sink->channels);
+  if (sink->calls == 0) {
+    sink->first = position;
+    sink->known = true;
+    sink->info = *info;
+  } else {
+    test_assert(position == sink->next);
+  }
+  sink->next = position + n;
+  sink->calls++;
+  sink->frames += n;
+  _sink(sink, position, frames, n);
+}
+
+// Writes the MP3 from offset, chunk bytes at a time, into the sink, and
+// then nothing, for what's held: until that calls back with no frames, or
+// the sink has limit frames. Each write calls back with frames once at
+// most, and either takes some, or calls back
 static void _decode(snd_mp3_t *mp3, const uint8_t *data, size_t len,
-                    size_t offset, size_t chunk, size_t frames, _sink_t *sink,
+                    size_t offset, size_t chunk, _sink_t *sink,
                     uint64_t limit) {
+  _into = sink;
+  while (offset < len && sink->frames < limit) {
+    size_t n = len - offset < chunk ? len - offset : chunk;
+    size_t calls = sink->calls;
+    bool ended = sink->ended;
+    size_t written = snd_mp3_write(mp3, data + offset, n);
+    test_assert(written <= n && sink->calls - calls <= 1);
+    test_assert(written > 0 || sink->calls > calls || sink->ended != ended);
+    offset += written;
+  }
   while (sink->frames < limit) {
-    size_t written = 0;
-    if (offset < len) {
-      size_t n = len - offset < chunk ? len - offset : chunk;
-      written = snd_mp3_write(mp3, data + offset, n);
-      offset += written;
-    }
-    size_t read = 0, k;
-    uint64_t position = snd_mp3_position(mp3);
-    while (sink->frames < limit &&
-           (k = snd_mp3_read(mp3, _frames,
-                             limit - sink->frames < frames
-                                 ? (size_t)(limit - sink->frames)
-                                 : frames)) > 0) {
-      _sink(sink, position, _frames, k);
-      position += k;
-      read += k;
-    }
-    if (written == 0 && read == 0) {
+    size_t calls = sink->calls;
+    test_assert(snd_mp3_write(mp3, data + len, 0) == 0);
+    test_assert(sink->calls - calls <= 1);
+    if (sink->calls == calls) {
       break;
     }
   }
 }
 
-// Seeks back to each window, after the MP3's been read whole into them:
-// exactly what was read
+// Says it's the end of what's written, until it's called back with the end
+static void _flush(snd_mp3_t *mp3, _sink_t *sink) {
+  _into = sink;
+  for (size_t i = 0; !sink->ended; i++) {
+    size_t calls = sink->calls;
+    test_assert(snd_mp3_write(mp3, NULL, 0) == 0);
+    test_assert(sink->calls - calls <= 1 && i < 100);
+  }
+}
+
+// Seeks back to each window, after the MP3's been decoded whole into them:
+// exactly what it was
 static void _back(snd_mp3_t *mp3, const uint8_t *data, size_t len,
                   uint8_t channels, uint64_t frames, const uint64_t *at,
                   size_t windows) {
   for (size_t w = 0; w < windows; w++) {
     int64_t offset = snd_mp3_seek(mp3, at[w]);
     test_assert(offset >= 0 && (size_t)offset < len);
-    test_assert(snd_mp3_position(mp3) == at[w]);
     _sink_t sink = {.channels = channels,
                     .at = &at[w],
                     .windows = 1,
                     .kept = &_kept[w],
                     .compare = true};
     uint64_t want = frames - at[w] < WINDOW ? frames - at[w] : WINDOW;
-    _decode(mp3, data, len, (size_t)offset, 512, 100, &sink, want);
-    if (sink.frames != want || sink.differ != 0) {
-      sys_printf("at %u: %u frames, %u differ\n", (unsigned)at[w],
-                 (unsigned)sink.frames, (unsigned)sink.differ);
+    _decode(mp3, data, len, (size_t)offset, 512, &sink, want);
+    if (sink.first != at[w] || sink.frames < want || sink.differ != 0) {
+      sys_printf("at %u: from %u, %u frames, %u differ\n", (unsigned)at[w],
+                 (unsigned)sink.first, (unsigned)sink.frames,
+                 (unsigned)sink.differ);
     }
-    test_assert(sink.frames == want && sink.differ == 0);
+    test_assert(sink.calls > 0 && sink.first == at[w]);
+    test_assert(sink.frames >= want && sink.differ == 0);
   }
 }
 
@@ -160,18 +203,19 @@ static const uint64_t _low_at[] = {0, 1, 575, 576, 24000, LOW_FRAMES - 100};
 
 test_main_sys(0) {
   // Refused
+  test_assert(snd_mp3_init(NULL, NULL) == NULL);
   test_assert(snd_mp3_write(NULL, "x", 1) == 0);
-  test_assert(snd_mp3_read(NULL, _frames, 1) == 0);
   test_assert(snd_mp3_seek(NULL, 0) == -1);
   snd_mp3_deinit(NULL);
-  snd_mp3_t *mp3 = snd_mp3_init();
+  snd_mp3_t *mp3 = snd_mp3_init(_callback, &_into);
   test_assert(mp3 != NULL);
-  snd_mp3_info_t info;
-  test_assert(!snd_mp3_info(mp3, &info));
   test_assert(snd_mp3_seek(mp3, 0) == -1);
-  test_assert(snd_mp3_write(mp3, NULL, 1) == 0);
+  // The end of nothing: no info, at 0
+  _sink_t none = {.channels = 2};
+  _flush(mp3, &none);
+  test_assert(none.calls == 0 && none.end == 0);
 
-  // CBR, a frame's worth at a time: its length, its sines, and its windows
+  // CBR, 512 bytes at a time: its length, its sines, and its windows
   _sink_t whole = {.channels = 2,
                    .freq = _cbr_freq,
                    .amp = _cbr_amp,
@@ -179,41 +223,59 @@ test_main_sys(0) {
                    .at = _at,
                    .windows = WINDOWS,
                    .kept = _kept};
-  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, 1000, &whole, UINT64_MAX);
-  test_assert(snd_mp3_info(mp3, &info));
-  test_assert(info.rate == 44100 && info.channels == 2 &&
-              info.frames == CBR_FRAMES && info.bitrate == 128);
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &whole, UINT64_MAX);
+  test_assert(whole.known);
+  test_assert(whole.info.rate == 44100 && whole.info.channels == 2 &&
+              whole.info.frames == CBR_FRAMES && whole.info.bitrate == 128);
   sys_printf("cbr: %u frames, %.1f from its sines\n", (unsigned)whole.frames,
              _rms(&whole));
-  test_assert(whole.frames == CBR_FRAMES);
-  test_assert(snd_mp3_position(mp3) == CBR_FRAMES);
+  test_assert(whole.first == 0 && whole.frames == CBR_FRAMES);
+  test_assert(whole.ended && whole.end == CBR_FRAMES);
   test_assert(_rms(&whole) < 600.0);
   static const int16_t ffmpeg[] = {72, 250, 908, 964, 1959, 1881};
   for (size_t i = 0; i < 6; i++) {
     test_assert(abs(_kept[0][i] - ffmpeg[i]) <= 4);
   }
-  test_assert(snd_mp3_read(mp3, _frames, 1000) == 0);
-
-  // Seeking back, to each window: exactly what was read
-  test_assert(snd_mp3_seek(mp3, CBR_FRAMES + 1) == -1);
-  _back(mp3, _cbr_mp3, _cbr_mp3_len, 2, CBR_FRAMES, _at, WINDOWS);
-  // To its end: nothing more
-  test_assert(snd_mp3_seek(mp3, CBR_FRAMES) >= 0);
-  test_assert(snd_mp3_read(mp3, _frames, 1000) == 0);
-  // After its end: taken, more than it holds, and nothing read
+  // After its end: taken, more than it holds, and no frames
   static uint8_t after_end[4096];
   test_assert(snd_mp3_write(mp3, after_end, sizeof(after_end)) ==
               sizeof(after_end));
   test_assert(snd_mp3_write(mp3, after_end, sizeof(after_end)) ==
               sizeof(after_end));
-  test_assert(snd_mp3_read(mp3, _frames, 1000) == 0);
+
+  // Seeking back, to each window: exactly what it was
+  test_assert(snd_mp3_seek(mp3, CBR_FRAMES + 1) == -1);
+  _back(mp3, _cbr_mp3, _cbr_mp3_len, 2, CBR_FRAMES, _at, WINDOWS);
+  // To its end: the end, and nothing more
+  int64_t offset = snd_mp3_seek(mp3, CBR_FRAMES);
+  test_assert(offset >= 0);
+  _sink_t to_end = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, (size_t)offset, 512, &to_end,
+          UINT64_MAX);
+  test_assert(to_end.calls == 0 && to_end.ended && to_end.end == CBR_FRAMES);
   snd_mp3_deinit(mp3);
 
-  // What it is: once its first frame's written, before reading
-  mp3 = snd_mp3_init();
-  test_assert(snd_mp3_write(mp3, _cbr_mp3, 2048) == 2048);
-  test_assert(snd_mp3_info(mp3, &info));
-  test_assert(info.rate == 44100 && info.frames == CBR_FRAMES);
+  // A few bytes at a time: the same
+  mp3 = snd_mp3_init(_callback, &_into);
+  _sink_t bits = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 7, &bits, UINT64_MAX);
+  test_assert(bits.frames == CBR_FRAMES && bits.checksum == whole.checksum);
+  snd_mp3_deinit(mp3);
+
+  // After bytes which aren't an MP3, which hide its tag: the same, its
+  // packets found after them
+  static uint8_t junk[512];
+  uint32_t seed = 1;
+  for (size_t i = 0; i < sizeof(junk); i++) {
+    seed = seed * 1664525u + 1013904223u;
+    junk[i] = (uint8_t)(seed >> 24);
+  }
+  mp3 = snd_mp3_init(_callback, &_into);
+  _sink_t after = {.channels = 2};
+  _decode(mp3, junk, sizeof(junk), 0, 512, &after, UINT64_MAX);
+  test_assert(after.calls == 0);
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &after, UINT64_MAX);
+  test_assert(after.frames == CBR_FRAMES && after.checksum == whole.checksum);
   snd_mp3_deinit(mp3);
 
   // Its Info header without the table of contents, and its LAME tag moved
@@ -229,45 +291,41 @@ test_main_sys(0) {
   uint8_t *toc = tag + 8 + 4 + 4;
   memmove(toc, toc + 100, 40);
   memset(toc + 40, 0, 100);
-  mp3 = snd_mp3_init();
-  test_assert(snd_mp3_write(mp3, head, sizeof(head)) == sizeof(head));
+  mp3 = snd_mp3_init(_callback, &_into);
   _sink_t untoc = {.channels = 2};
-  _decode(mp3, _cbr_mp3, _cbr_mp3_len, sizeof(head), 512, 1000, &untoc,
-          UINT64_MAX);
-  test_assert(snd_mp3_info(mp3, &info) && info.frames == CBR_FRAMES);
+  _decode(mp3, head, sizeof(head), 0, sizeof(head), &untoc, UINT64_MAX);
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, sizeof(head), 512, &untoc, UINT64_MAX);
+  test_assert(untoc.info.frames == CBR_FRAMES);
   test_assert(untoc.frames == CBR_FRAMES && untoc.checksum == whole.checksum);
   snd_mp3_deinit(mp3);
 
-  // A few bytes and frames at a time: the same
-  mp3 = snd_mp3_init();
-  _sink_t bits = {.channels = 2};
-  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 7, 33, &bits, UINT64_MAX);
-  test_assert(bits.frames == CBR_FRAMES && bits.checksum == whole.checksum);
-  snd_mp3_deinit(mp3);
-
-  // After bytes which aren't an MP3, which hide its tag: the same, its
-  // packets found after them
-  static uint8_t junk[512];
-  uint32_t seed = 1;
-  for (size_t i = 0; i < sizeof(junk); i++) {
-    seed = seed * 1664525u + 1013904223u;
-    junk[i] = (uint8_t)(seed >> 24);
-  }
-  mp3 = snd_mp3_init();
-  test_assert(snd_mp3_write(mp3, junk, sizeof(junk)) == sizeof(junk));
-  test_assert(snd_mp3_read(mp3, _frames, 1000) == 0);
-  _sink_t after = {.channels = 2};
-  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, 1000, &after, UINT64_MAX);
-  test_assert(after.frames == CBR_FRAMES && after.checksum == whole.checksum);
+  // Without its Info header, from the packet after it: its length not known,
+  // nor its delay; written to the end, the rest and the end. Then the whole
+  // MP3 again, from its start
+  size_t info = (size_t)(tag - head) - 36; // after the header, side info
+  size_t audio = info + 144000u * 128u / 44100u + ((head[info + 2] >> 1) & 1u);
+  test_assert(head[audio] == 0xFF && (head[audio + 1] & 0xE0) == 0xE0);
+  mp3 = snd_mp3_init(_callback, &_into);
+  _sink_t unknown = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, audio, 512, &unknown, UINT64_MAX);
+  test_assert(unknown.info.frames == 0 && !unknown.ended);
+  _flush(mp3, &unknown);
+  sys_printf("without its header: %u frames\n", (unsigned)unknown.frames);
+  test_assert(unknown.frames > CBR_FRAMES && unknown.frames % 1152 == 0);
+  test_assert(unknown.end == unknown.frames);
+  _sink_t again = {.channels = 2};
+  _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &again, UINT64_MAX);
+  test_assert(again.first == 0 && again.info.frames == CBR_FRAMES);
+  test_assert(again.frames == CBR_FRAMES && again.checksum == whole.checksum);
   snd_mp3_deinit(mp3);
 
   // Seeking ahead, past what's been written: from the last packet noted,
   // skipping ahead
   for (size_t w = 4; w < WINDOWS; w++) {
-    mp3 = snd_mp3_init();
+    mp3 = snd_mp3_init(_callback, &_into);
     _sink_t start = {.channels = 2};
-    _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, 1000, &start, 1000);
-    int64_t offset = snd_mp3_seek(mp3, _at[w]);
+    _decode(mp3, _cbr_mp3, _cbr_mp3_len, 0, 512, &start, 1000);
+    offset = snd_mp3_seek(mp3, _at[w]);
     test_assert(offset >= 0 && (size_t)offset < 4096);
     _sink_t sink = {.channels = 2,
                     .at = &_at[w],
@@ -275,34 +333,34 @@ test_main_sys(0) {
                     .kept = &_kept[w],
                     .compare = true};
     uint64_t want = CBR_FRAMES - _at[w] < WINDOW ? CBR_FRAMES - _at[w] : WINDOW;
-    _decode(mp3, _cbr_mp3, _cbr_mp3_len, (size_t)offset, 512, 100, &sink, want);
-    test_assert(sink.frames == want && sink.differ == 0);
+    _decode(mp3, _cbr_mp3, _cbr_mp3_len, (size_t)offset, 512, &sink, want);
+    test_assert(sink.first == _at[w]);
+    test_assert(sink.frames >= want && sink.differ == 0);
     snd_mp3_deinit(mp3);
   }
 
   // VBR, MPEG-2 mono: its length and its sine
-  mp3 = snd_mp3_init();
+  mp3 = snd_mp3_init(_callback, &_into);
   _sink_t vbr = {
       .channels = 1, .freq = _vbr_freq, .amp = _vbr_amp, .rate = 22050};
-  _decode(mp3, _vbr_mp3, _vbr_mp3_len, 0, 512, 1000, &vbr, UINT64_MAX);
-  test_assert(snd_mp3_info(mp3, &info));
-  test_assert(info.rate == 22050 && info.channels == 1 &&
-              info.frames == VBR_FRAMES);
+  _decode(mp3, _vbr_mp3, _vbr_mp3_len, 0, 512, &vbr, UINT64_MAX);
+  test_assert(vbr.info.rate == 22050 && vbr.info.channels == 1 &&
+              vbr.info.frames == VBR_FRAMES);
   sys_printf("vbr: %u frames, %.1f from its sine\n", (unsigned)vbr.frames,
              _rms(&vbr));
-  test_assert(vbr.frames == VBR_FRAMES);
+  test_assert(vbr.frames == VBR_FRAMES && vbr.ended);
   test_assert(_rms(&vbr) < 400.0);
   snd_mp3_deinit(mp3);
 
-  // 8 kbit/s: its length, and seeking back, to each window, exactly
-  mp3 = snd_mp3_init();
+  // 8 kbit/s, many packets to a write: its length, and seeking back, to
+  // each window, exactly
+  mp3 = snd_mp3_init(_callback, &_into);
   _sink_t low = {
       .channels = 2, .at = _low_at, .windows = LOW_WINDOWS, .kept = _kept};
-  _decode(mp3, _low_mp3, _low_mp3_len, 0, 512, 1000, &low, UINT64_MAX);
-  test_assert(snd_mp3_info(mp3, &info));
-  test_assert(info.rate == 24000 && info.channels == 2 &&
-              info.frames == LOW_FRAMES);
-  test_assert(low.frames == LOW_FRAMES);
+  _decode(mp3, _low_mp3, _low_mp3_len, 0, 512, &low, UINT64_MAX);
+  test_assert(low.info.rate == 24000 && low.info.channels == 2 &&
+              low.info.frames == LOW_FRAMES);
+  test_assert(low.frames == LOW_FRAMES && low.ended);
   _back(mp3, _low_mp3, _low_mp3_len, 2, LOW_FRAMES, _low_at, LOW_WINDOWS);
   snd_mp3_deinit(mp3);
 }

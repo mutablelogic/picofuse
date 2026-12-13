@@ -8,7 +8,7 @@
 // tell it from a frame of samples.
 //
 // What's written's held until there's a whole packet at the front, which is
-// decoded when frames are read. Packets are found by their headers: to start
+// decoded as it's written, one called back a write at most. Packets are found by their headers: to start
 // with, or after what isn't an MP3, a packet's only taken as one when another
 // like it follows it. Packets are counted from the first one of audio, after
 // a Xing or Info header, if there is one; the decoder's frames, from the
@@ -25,7 +25,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 // CONSTANTS
 
-#define _SND_MP3_INPUT 2048    // more than the largest packet, 1441 bytes
+#define _SND_MP3_INPUT 1448    // the largest packet, 1441 bytes, and a header
 #define _SND_MP3_INDEX 512     // packet starts noted for seeking
 #define _SND_MP3_SAMPLES 1152  // a packet's frames, at most
 #define _SND_MP3_BEFORE 257    // packets before one sought, at most, to decode
@@ -50,8 +50,10 @@ typedef struct {
 } _snd_mp3_packet_t;
 
 struct snd_mp3_t {
+  snd_mp3_callback_t callback;
+  void *user;
   tPVMP3DecoderExternal ext;
-  void *decoder; // its state
+  void *decoder; // its state, after this, in the same allocation
 
   // Written, not yet decoded: in[0]'s at offset in the MP3
   uint8_t in[_SND_MP3_INPUT];
@@ -76,10 +78,10 @@ struct snd_mp3_t {
   uint64_t sought; // the one with the frame sought
   uint64_t target; // raw frames before this are dropped
 
-  // Decoded, not yet read
+  // Decoded
   int16_t out[_SND_MP3_SAMPLES * 2];
-  size_t out_len, out_pos; // frames
-  uint64_t position;       // the next to read
+  uint64_t position; // the next to call back with
+  bool finished;     // called back with its end
 
   // Where packets start: every so many, from the first
   uint32_t index[_SND_MP3_INDEX];
@@ -259,7 +261,7 @@ static uint64_t _snd_mp3_before(const snd_mp3_t *mp3) {
 }
 
 // Whether the packets up to the MP3's end have all been taken, or it's all
-// been read, if its end is known
+// been called back with, if its end is known
 static bool _snd_mp3_ended(const snd_mp3_t *mp3) {
   return mp3->known && mp3->end > 0 &&
          (mp3->packet * mp3->samples >= mp3->end ||
@@ -287,10 +289,20 @@ static void _snd_mp3_note(snd_mp3_t *mp3) {
   }
 }
 
-// Decodes the packet at in[0] into what's to be read, dropping the frames
-// before the target, and after the end. A packet the decoder can't make
-// sense of is silence
-static void _snd_mp3_decode(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
+// Calls back with the end, once
+static void _snd_mp3_finish(snd_mp3_t *mp3) {
+  if (!mp3->finished) {
+    mp3->finished = true;
+    mp3->callback(mp3->known ? &mp3->info : NULL, mp3->position, NULL, 0,
+                  mp3->user);
+  }
+}
+
+// Decodes the packet at in[0], and calls back with its frames, but those
+// before the target, and after the end; and with the end, if that's
+// reached. A packet the decoder can't make sense of is silence. True if it
+// called back with frames
+static bool _snd_mp3_decode(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
   tPVMP3DecoderExternal *ext = &mp3->ext;
   ext->pInputBuffer = mp3->in;
   ext->inputBufferCurrentLength = packet->length;
@@ -310,16 +322,26 @@ static void _snd_mp3_decode(snd_mp3_t *mp3, const _snd_mp3_packet_t *packet) {
   if (mp3->end > 0 && last > mp3->end) {
     last = mp3->end > first ? mp3->end : first;
   }
-  mp3->out_pos =
+  size_t from =
       mp3->target > first
           ? (size_t)(mp3->target < last ? mp3->target - first : last - first)
           : 0;
-  mp3->out_len = (size_t)(last - first);
+  size_t n = (size_t)(last - first) - from;
+  if (n > 0) {
+    uint64_t position = mp3->position;
+    mp3->position += n;
+    mp3->callback(&mp3->info, position, mp3->out + from * channels, n,
+                  mp3->user);
+  }
+  if (mp3->end > 0 && mp3->start + mp3->position >= mp3->end) {
+    _snd_mp3_finish(mp3);
+  }
+  return n > 0;
 }
 
 // Takes the next packet: decoded, or skipped before a frame sought. False
-// if there isn't one yet
-static bool _snd_mp3_next(snd_mp3_t *mp3) {
+// if there isn't one yet; called set if it called back with frames
+static bool _snd_mp3_next(snd_mp3_t *mp3, bool *called) {
   // Not while a tag at its start might be coming
   if (mp3->head || mp3->skip > 0) {
     return false;
@@ -355,69 +377,82 @@ static bool _snd_mp3_next(snd_mp3_t *mp3) {
     mp3->from = mp3->packet;
   }
   if (mp3->packet >= mp3->from) {
-    _snd_mp3_decode(mp3, &packet);
+    *called = _snd_mp3_decode(mp3, &packet);
   }
   _snd_mp3_drop(mp3, packet.length);
   mp3->packet++;
   return true;
 }
 
-// What the MP3 is, from its first packet, once that's held whole
-static void _snd_mp3_know(snd_mp3_t *mp3) {
-  if (mp3->known || mp3->head || mp3->skip > 0) {
-    return;
+// Takes packets held, until one's called back with, or there's none whole.
+// True if one was
+static bool _snd_mp3_take(snd_mp3_t *mp3) {
+  bool called = false;
+  while (!called && !_snd_mp3_ended(mp3) && _snd_mp3_next(mp3, &called)) {
   }
-  if (!mp3->synced && !_snd_mp3_sync(mp3)) {
-    return;
-  }
-  _snd_mp3_packet_t packet;
-  if (mp3->in_len < 4 || !_snd_mp3_parse(mp3->in, &packet) ||
-      mp3->in_len < packet.length) {
-    return;
-  }
-  if (_snd_mp3_first(mp3, &packet)) {
-    _snd_mp3_drop(mp3, packet.length); // a header, not audio
-  }
+  return called;
+}
+
+// To a new MP3's start
+static void _snd_mp3_reset(snd_mp3_t *mp3) {
+  snd_mp3_callback_t callback = mp3->callback;
+  void *user = mp3->user;
+  void *decoder = mp3->decoder;
+  memset(mp3, 0, sizeof(snd_mp3_t));
+  mp3->callback = callback;
+  mp3->user = user;
+  mp3->decoder = decoder;
+  mp3->ext.equalizerType = flat;
+  mp3->ext.crcEnabled = false;
+  pvmp3_InitDecoder(&mp3->ext, mp3->decoder);
+  mp3->head = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-snd_mp3_t *snd_mp3_init(void) {
-  snd_mp3_t *mp3 = sys_malloc(sizeof(snd_mp3_t));
-  if (mp3 == NULL) {
+snd_mp3_t *snd_mp3_init(snd_mp3_callback_t callback, void *user) {
+  if (callback == NULL) {
     return NULL;
   }
-  memset(mp3, 0, sizeof(snd_mp3_t));
-  mp3->decoder = sys_malloc(pvmp3_decoderMemRequirements());
-  if (mp3->decoder == NULL) {
-    sys_free(mp3);
+  // The decoder's state after it, aligned
+  size_t size = (sizeof(snd_mp3_t) + 7u) & ~(size_t)7u;
+  uint8_t *mem = sys_malloc(size + pvmp3_decoderMemRequirements());
+  if (mem == NULL) {
     return NULL;
   }
-  mp3->ext.equalizerType = flat;
-  mp3->ext.crcEnabled = false;
-  pvmp3_InitDecoder(&mp3->ext, mp3->decoder);
-  mp3->head = true;
+  snd_mp3_t *mp3 = (snd_mp3_t *)mem;
+  mp3->callback = callback;
+  mp3->user = user;
+  mp3->decoder = mem + size;
+  _snd_mp3_reset(mp3);
   return mp3;
 }
 
 void snd_mp3_deinit(snd_mp3_t *mp3) {
-  if (mp3 == NULL) {
-    return;
-  }
-  sys_free(mp3->decoder);
   sys_free(mp3);
 }
 
 size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
-  if (mp3 == NULL || data == NULL) {
+  if (mp3 == NULL) {
     return 0;
   }
+  // What's held first
+  bool called = _snd_mp3_take(mp3);
+  if (data == NULL) {
+    if (!called) {
+      _snd_mp3_finish(mp3);
+      _snd_mp3_reset(mp3);
+    }
+    return 0;
+  }
+
   const uint8_t *p = data;
   size_t taken = 0;
   while (taken < n) {
     // What's after its end, such as a tag
     if (_snd_mp3_ended(mp3)) {
+      _snd_mp3_finish(mp3);
       return n;
     }
     // The rest of a tag
@@ -441,46 +476,11 @@ size_t snd_mp3_write(snd_mp3_t *mp3, const void *data, size_t n) {
     mp3->in_len += k;
     taken += k;
     _snd_mp3_head(mp3);
-    _snd_mp3_know(mp3);
+    if (!called) {
+      called = _snd_mp3_take(mp3);
+    }
   }
   return taken;
-}
-
-size_t snd_mp3_read(snd_mp3_t *mp3, int16_t *frames, size_t n) {
-  if (mp3 == NULL || frames == NULL) {
-    return 0;
-  }
-  size_t channels = mp3->info.channels;
-  size_t read = 0;
-  while (read < n) {
-    if (mp3->out_pos < mp3->out_len) {
-      size_t k = mp3->out_len - mp3->out_pos;
-      k = k < n - read ? k : n - read;
-      memcpy(frames + read * channels, mp3->out + mp3->out_pos * channels,
-             k * channels * sizeof(int16_t));
-      mp3->out_pos += k;
-      mp3->position += k;
-      read += k;
-      continue;
-    }
-    if (_snd_mp3_ended(mp3) || !_snd_mp3_next(mp3)) {
-      break;
-    }
-    channels = mp3->info.channels;
-  }
-  return read;
-}
-
-bool snd_mp3_info(const snd_mp3_t *mp3, snd_mp3_info_t *info) {
-  if (mp3 == NULL || info == NULL || !mp3->known) {
-    return false;
-  }
-  *info = mp3->info;
-  return true;
-}
-
-uint64_t snd_mp3_position(const snd_mp3_t *mp3) {
-  return mp3 != NULL ? mp3->position : 0;
 }
 
 int64_t snd_mp3_seek(snd_mp3_t *mp3, uint64_t frame) {
@@ -507,7 +507,7 @@ int64_t snd_mp3_seek(snd_mp3_t *mp3, uint64_t frame) {
   mp3->from = sought;
   mp3->sought = sought;
   mp3->target = raw;
-  mp3->out_len = mp3->out_pos = 0;
   mp3->position = frame;
+  mp3->finished = false;
   return (int64_t)mp3->offset;
 }
